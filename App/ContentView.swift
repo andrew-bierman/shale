@@ -47,6 +47,8 @@ struct ContentView: View {
     @State private var selectedHeadingID: String?
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var compactColumn: NavigationSplitViewColumn = .detail
+    @State private var showCompactOutline = false
+    @State private var pendingOutlineHeading: OutlineHeading?
     @State private var find = DocumentFind()
     @State private var showFind = false
     @State private var findFocusRequest = UUID()
@@ -83,29 +85,7 @@ struct ContentView: View {
     }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
-            List(headings) { heading in
-                Button { jump(to: heading) } label: {
-                    Text(heading.title)
-                        .font(heading.level == 1 ? .headline : .body)
-                        .padding(.leading, CGFloat(heading.level - 1) * 12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selectedHeadingID == heading.id ? .isSelected : [])
-            }
-            .navigationTitle("Outline")
-        } detail: {
-            detail
-                .navigationTitle(documentTitle)
-                #if os(macOS)
-                .toolbar {
-                    ToolbarItem(placement: .principal) { modePicker }
-                    ToolbarItemGroup(placement: .primaryAction) { documentActions }
-                }
-                #endif
-        }
+        workspaceNavigation
         .focusedSceneValue(\.vellumViewMode, $viewMode)
         .focusedSceneValue(\.vellumFindAction, openFind)
         .focusedSceneValue(\.vellumCommandPaletteAction, openPalette)
@@ -127,6 +107,8 @@ struct ContentView: View {
             selectedHeadingID = nil
             editorFocusRequest = nil
             pendingCommand = nil
+            pendingOutlineHeading = nil
+            showCompactOutline = false
             restoreEditorFocus = false
             showCommandPalette = false
         }
@@ -138,10 +120,80 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
+    private var workspaceNavigation: some View {
+        #if os(macOS)
+        splitWorkspace
+        #else
+        if horizontalSizeClass == .compact {
+            detail
+                .navigationTitle(documentTitle)
+                .navigationBarTitleDisplayMode(.inline)
+                .sheet(isPresented: $showCompactOutline, onDismiss: {
+                    if let pendingOutlineHeading { jump(to: pendingOutlineHeading) }
+                    pendingOutlineHeading = nil
+                }) {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("Outline").font(.headline)
+                            Spacer()
+                            Button("Done") { showCompactOutline = false }
+                        }
+                        .padding(16)
+                        outline { heading in
+                            pendingOutlineHeading = heading
+                            showCompactOutline = false
+                        }
+                    }
+                    .presentationDragIndicator(.visible)
+                }
+        } else {
+            splitWorkspace
+        }
+        #endif
+    }
+
+    private var splitWorkspace: some View {
+        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
+            outline(activate: jump)
+                .navigationTitle("Outline")
+        } detail: {
+            detail
+                .navigationTitle(documentTitle)
+                #if os(macOS)
+                .toolbar {
+                    ToolbarItem(placement: .principal) { modePicker }
+                    ToolbarItemGroup(placement: .primaryAction) { documentActions }
+                }
+                #else
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+        }
+    }
+
+    private func outline(activate: @escaping (OutlineHeading) -> Void) -> some View {
+        List(headings) { heading in
+            Button { activate(heading) } label: {
+                Text(heading.title)
+                    .font(heading.level == 1 ? .headline : .body)
+                    .padding(.leading, CGFloat(heading.level - 1) * 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selectedHeadingID == heading.id ? .isSelected : [])
+        }
+    }
+
     private var detail: some View {
         VStack(spacing: 0) {
             #if !os(macOS)
             HStack(spacing: 10) {
+                if horizontalSizeClass == .compact {
+                    documentAction("Outline", icon: "list.bullet.indent") {
+                        showCompactOutline = true
+                    }
+                }
                 modePicker
                 Spacer(minLength: 0)
                 documentActions
