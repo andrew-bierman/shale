@@ -10,8 +10,20 @@ struct SourceReveal: Equatable {
 final class SourceEditorAccess {
     fileprivate weak var view: NativeSourceTextView?
     fileprivate var handledFocus: UUID?
+    private(set) var inputEnabled = true
 
     var isFocused: Bool { view?.editorFocused ?? false }
+
+    func resignFocus() {
+        guard let view, view.editorFocused else { return }
+        view.resignEditorFocus()
+    }
+
+    func setInputEnabled(_ enabled: Bool) {
+        inputEnabled = enabled
+        if !enabled { resignFocus() }
+        view?.isEditable = enabled
+    }
 
     func displays(_ source: String) -> Bool {
         guard let view, view.window != nil, !view.isComposing else { return false }
@@ -99,6 +111,7 @@ struct SourceEditor {
     @MainActor
     fileprivate func attach(_ view: NativeSourceTextView, coordinator: Coordinator) {
         view.source = text
+        view.isEditable = access.inputEnabled
         access.view = view
         view.onReady = { [weak view, weak coordinator] in
             if let view { coordinator?.scheduleUpdate(in: view) }
@@ -182,6 +195,7 @@ final class NativeSourceTextView: NSTextView {
     }
 
     func focusEditor() { window?.makeFirstResponder(self) }
+    func resignEditorFocus() { window?.makeFirstResponder(nil) }
 
     func showMatch(_ range: NSRange?) {
         guard markedMatch != range else { return }
@@ -272,6 +286,7 @@ final class NativeSourceTextView: UITextView {
     }
 
     func focusEditor() { becomeFirstResponder() }
+    func resignEditorFocus() { resignFirstResponder() }
 
     func showMatch(_ range: NSRange?) {
         markedMatch = range

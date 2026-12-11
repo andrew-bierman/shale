@@ -9,9 +9,7 @@ struct DocumentSourceVersion: Equatable {
 @MainActor
 @Observable
 final class DocumentFind {
-    var query = ""
-    var caseSensitive = false
-    var regularExpression = false
+    private(set) var options = SourceSearch.Query("")
     var replacement = ""
     var literalReplacement = false
     private var result = SourceSearch.search("", for: .init(""))
@@ -36,8 +34,25 @@ final class DocumentFind {
         let onResult: () -> Void
     }
 
-    var options: SourceSearch.Query {
-        .init(query, caseSensitive: caseSensitive, regularExpression: regularExpression)
+    var query: String {
+        get { options.text }
+        set {
+            options = .init(newValue, caseSensitive: options.caseSensitive, regularExpression: options.regularExpression)
+        }
+    }
+
+    var caseSensitive: Bool {
+        get { options.caseSensitive }
+        set {
+            options = .init(options.text, caseSensitive: newValue, regularExpression: options.regularExpression)
+        }
+    }
+
+    var regularExpression: Bool {
+        get { options.regularExpression }
+        set {
+            options = .init(options.text, caseSensitive: options.caseSensitive, regularExpression: newValue)
+        }
     }
 
     var range: NSRange? { result.ranges.indices.contains(index) ? result.ranges[index] : nil }
@@ -107,7 +122,9 @@ final class DocumentFind {
             let matches = await Task.detached(priority: .userInitiated) {
                 SourceSearch.search(source, for: query)
             }.value
-            guard latest?.id == request.id, options == query, request.isCurrent() else { continue }
+            guard latest?.id == request.id else { continue }
+            latest = nil
+            guard options == query, request.isCurrent() else { continue }
             result = matches
             index = matches.ranges.firstIndex(where: { $0.location >= request.offset }) ?? 0
             resultKey = request.key

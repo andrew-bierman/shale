@@ -99,8 +99,10 @@ struct DocumentCommandPalette: View {
         }
         .padding(16)
         .frame(idealWidth: 450, idealHeight: 380)
-        .onChange(of: commands, initial: true) {
-            selected = commands.first
+        .onChange(of: commands, initial: true) { _, matches in
+            if selected.map(matches.contains) != true {
+                selected = matches.first
+            }
         }
         .task {
             await Task.yield()

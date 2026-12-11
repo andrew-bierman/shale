@@ -90,7 +90,7 @@ struct ContentView: View {
         }
         .onChange(of: sourceVersion) {
             replacementMessage = nil
-            if showFind, !find.hasRequest(for: sourceVersion) {
+            if showFind, !find.isCurrent(for: sourceVersion), !find.hasRequest(for: sourceVersion) {
                 refreshFind(startingAt: find.range?.location ?? 0, switchToEditor: false)
             } else if !showFind {
                 reveal = nil
@@ -246,6 +246,7 @@ struct ContentView: View {
     }
 
     private func openFind() {
+        editorAccess.resignFocus()
         compactColumn = .detail
         showFind = true
         findFocusRequest = UUID()
@@ -311,11 +312,13 @@ struct ContentView: View {
 
     private func openPalette() {
         restoreEditorFocus = editorAccess.isFocused
+        editorAccess.setInputEnabled(false)
         pendingCommand = nil
         showCommandPalette = true
     }
 
     private func finishPalette() {
+        editorAccess.setInputEnabled(true)
         defer {
             pendingCommand = nil
             restoreEditorFocus = false
