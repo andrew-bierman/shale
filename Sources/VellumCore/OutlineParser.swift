@@ -1,0 +1,146 @@
+import Foundation
+
+/// A single heading entry extracted for the Table of Contents outline sidebar.
+public struct OutlineHeading: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let level: Int
+    public let title: String
+    public let slug: String
+    /// 1-based line number in the source Markdown document.
+    public let lineNumber: Int
+
+    public init(level: Int, title: String, slug: String, lineNumber: Int) {
+        self.id = "\(lineNumber)-\(slug)"
+        self.level = level
+        self.title = title
+        self.slug = slug
+        self.lineNumber = lineNumber
+    }
+}
+
+/// Parses ATX headings (`#` through `######`) into a flat outline list with GitHub-compatible slugs.
+public enum OutlineParser {
+    /// Extracts headings from Markdown text, ignoring lines inside fenced code blocks.
+    public static func parse(_ markdown: String) -> [OutlineHeading] {
+        var headings: [OutlineHeading] = []
+        var slugCounts: [String: Int] = [:]
+        var activeFence: Character?
+        var activeFenceLength = 0
+
+        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
+        for (index, rawLine) in lines.enumerated() {
+            let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : String(rawLine)
+            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+
+            if let fence = parseFence(trimmed) {
+                if let current = activeFence {
+                    if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
+                        activeFence = nil
+                        activeFenceLength = 0
+                    }
+                } else {
+                    activeFence = fence.char
+                    activeFenceLength = fence.length
+                }
+                continue
+            }
+
+            if activeFence != nil {
+                continue
+            }
+
+            guard let parsed = parseATXHeading(line) else {
+                continue
+            }
+
+            let baseSlug = slugify(parsed.title)
+            let count = slugCounts[baseSlug, default: 0]
+            slugCounts[baseSlug] = count + 1
+            let uniqueSlug = count == 0 ? baseSlug : "\(baseSlug)-\(count)"
+
+            headings.append(
+                OutlineHeading(
+                    level: parsed.level,
+                    title: parsed.title,
+                    slug: uniqueSlug,
+                    lineNumber: index + 1
+                )
+            )
+        }
+
+        return headings
+    }
+
+    /// Produces a GitHub-style anchor slug for a heading title.
+    public static func slugify(_ title: String) -> String {
+        let lower = title.lowercased()
+        var result = ""
+        for scalar in lower.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                result.unicodeScalars.append(scalar)
+            } else if scalar == " " || scalar == "-" {
+                result.append("-")
+            }
+        }
+        return result.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    }
+
+    private static func parseATXHeading(_ line: String) -> (level: Int, title: String)? {
+        // Up to 3 leading spaces are allowed for ATX headings in CommonMark.
+        var leadingSpaces = 0
+        var idx = line.startIndex
+        while idx < line.endIndex && line[idx] == " " && leadingSpaces < 3 {
+            leadingSpaces += 1
+            idx = line.index(after: idx)
+        }
+
+        var level = 0
+        while idx < line.endIndex && line[idx] == "#" && level < 7 {
+            level += 1
+            idx = line.index(after: idx)
+        }
+
+        guard (1...6).contains(level) else {
+            return nil
+        }
+
+        // Must be followed by whitespace or end of line.
+        if idx < line.endIndex && line[idx] != " " && line[idx] != "\t" {
+            return nil
+        }
+
+        var content = String(line[idx...]).trimmingCharacters(in: .whitespaces)
+        // Strip optional trailing closing `#` sequence preceded by whitespace.
+        if let range = content.range(of: #"\s+#+$"#, options: .regularExpression) {
+            content.removeSubrange(range)
+        } else if content.allSatisfy({ $0 == "#" }) {
+            content = ""
+        }
+
+        let title = content.trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty else {
+            return nil
+        }
+        return (level, title)
+    }
+
+    private static func parseFence(_ trimmed: Substring) -> (char: Character, length: Int, isClosing: Bool)? {
+        guard let first = trimmed.first, first == "`" || first == "~" else {
+            return nil
+        }
+        var count = 0
+        var idx = trimmed.startIndex
+        while idx < trimmed.endIndex && trimmed[idx] == first {
+            count += 1
+            idx = trimmed.index(after: idx)
+        }
+        guard count >= 3 else {
+            return nil
+        }
+        let rest = trimmed[idx...].trimmingCharacters(in: .whitespaces)
+        if first == "`" && rest.contains("`") {
+            return nil
+        }
+        return (first, count, rest.isEmpty)
+    }
+}
