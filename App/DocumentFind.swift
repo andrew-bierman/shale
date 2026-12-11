@@ -1,6 +1,11 @@
 import SwiftUI
 import VellumCore
 
+struct DocumentSourceVersion: Equatable {
+    let documentID: UUID
+    let revision: UUID
+}
+
 @MainActor
 @Observable
 final class DocumentFind {
@@ -9,9 +14,27 @@ final class DocumentFind {
     var regularExpression = false
     var replacement = ""
     var literalReplacement = false
-    private(set) var result = SourceSearch.search("", for: .init(""))
-    private(set) var index = 0
-    private var searchedQuery = SourceSearch.Query("")
+    private var result = SourceSearch.search("", for: .init(""))
+    private var index = 0
+    private var resultKey: SearchKey?
+    @ObservationIgnored private var latest: (id: UUID, key: SearchKey)?
+    @ObservationIgnored private var pending: Request?
+    @ObservationIgnored private var scanning = false
+
+    private struct SearchKey: Equatable {
+        let version: DocumentSourceVersion
+        let query: SourceSearch.Query
+    }
+
+    private struct Request {
+        let id = UUID()
+        let key: SearchKey
+        let source: String
+        let offset: Int
+        let readyAt: ContinuousClock.Instant
+        let isCurrent: () -> Bool
+        let onResult: () -> Void
+    }
 
     var options: SourceSearch.Query {
         .init(query, caseSensitive: caseSensitive, regularExpression: regularExpression)
@@ -19,8 +42,23 @@ final class DocumentFind {
 
     var range: NSRange? { result.ranges.indices.contains(index) ? result.ranges[index] : nil }
 
-    var status: String {
-        switch result.status {
+    func hasRequest(for version: DocumentSourceVersion) -> Bool {
+        latest?.key == SearchKey(version: version, query: options)
+    }
+
+    func isCurrent(for version: DocumentSourceVersion) -> Bool {
+        resultKey == SearchKey(version: version, query: options)
+    }
+
+    func canReplace(for version: DocumentSourceVersion) -> Bool {
+        isCurrent(for: version) && result.canReplace
+    }
+
+    func status(for version: DocumentSourceVersion) -> String {
+        guard isCurrent(for: version) else {
+            return query.isEmpty ? "Enter text to find" : "Searching…"
+        }
+        return switch result.status {
         case .emptyQuery: "Enter text to find"
         case .invalidPattern: "Invalid regular expression"
         case .unsafeMatchRange: "Matches cannot be displayed at safe text boundaries"
@@ -31,20 +69,61 @@ final class DocumentFind {
         }
     }
 
-    func refresh(source: String, startingAt offset: Int = 0) {
-        searchedQuery = options
-        result = SourceSearch.search(source, for: searchedQuery)
-        index = result.ranges.firstIndex(where: { $0.location >= offset }) ?? 0
+    func refresh(
+        source: String, version: DocumentSourceVersion, startingAt offset: Int,
+        isCurrent: @escaping () -> Bool, onResult: @escaping () -> Void
+    ) {
+        let query = options
+        let request = Request(
+            key: SearchKey(version: version, query: query),
+            source: source, offset: offset,
+            readyAt: .now + .milliseconds(query.text.isEmpty ? 0 : 120),
+            isCurrent: isCurrent, onResult: onResult
+        )
+        resultKey = nil
+        latest = (request.id, request.key)
+        pending = request
+        guard !scanning else { return }
+        scanning = true
+        Task { [weak self] in await self?.scanPendingRequests() }
     }
 
-    func move(by offset: Int) {
+    func invalidate() {
+        latest = nil
+        pending = nil
+        resultKey = nil
+    }
+
+    private func scanPendingRequests() async {
+        defer { scanning = false }
+        while let request = pending {
+            if ContinuousClock.now < request.readyAt {
+                try? await ContinuousClock().sleep(until: request.readyAt)
+                continue
+            }
+            pending = nil
+            let source = request.source
+            let query = request.key.query
+            let matches = await Task.detached(priority: .userInitiated) {
+                SourceSearch.search(source, for: query)
+            }.value
+            guard latest?.id == request.id, options == query, request.isCurrent() else { continue }
+            result = matches
+            index = matches.ranges.firstIndex(where: { $0.location >= request.offset }) ?? 0
+            resultKey = request.key
+            request.onResult()
+        }
+    }
+
+    func move(by offset: Int, version: DocumentSourceVersion) {
+        guard isCurrent(for: version) else { return }
         let count = result.ranges.count
         guard count > 0 else { return }
         index = (index + offset + count) % count
     }
 
-    func edit(source: String, all: Bool) -> SourceSearch.Edit? {
-        guard searchedQuery == options, result.matchesSource(source) else { return nil }
+    func edit(source: String, version: DocumentSourceVersion, all: Bool) -> SourceSearch.Edit? {
+        guard canReplace(for: version), result.matchesSource(source) else { return nil }
         let mode: SourceSearch.ReplacementMode = literalReplacement ? .literal : .template
         return all ? result.replaceAll(with: replacement, mode: mode)
             : result.replaceMatch(at: index, with: replacement, mode: mode)
@@ -53,6 +132,7 @@ final class DocumentFind {
 
 struct DocumentFindBar: View {
     @Bindable var find: DocumentFind
+    let version: DocumentSourceVersion
     let focusRequest: UUID
     let move: (Int) -> Void
     let replace: (Bool) -> Void
@@ -69,10 +149,10 @@ struct DocumentFindBar: View {
                     .accessibilityIdentifier("document-find-query")
                 Button("Previous match", systemImage: "chevron.up") { move(-1) }
                     .labelStyle(.iconOnly)
-                    .disabled(find.range == nil)
+                    .disabled(!find.isCurrent(for: version) || find.range == nil)
                 Button("Next match", systemImage: "chevron.down") { move(1) }
                     .labelStyle(.iconOnly)
-                    .disabled(find.range == nil)
+                    .disabled(!find.isCurrent(for: version) || find.range == nil)
                 Button("Close Find", systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly)
                     .keyboardShortcut(.cancelAction)
@@ -82,7 +162,7 @@ struct DocumentFindBar: View {
                 Toggle("Regex", isOn: $find.regularExpression)
             }
             .toggleStyle(.button)
-            Text(find.status)
+            Text(find.status(for: version))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("document-find-status")
@@ -100,7 +180,7 @@ struct DocumentFindBar: View {
                         Button("Replace") { replace(false) }
                         Button("Replace All") { replace(true) }
                     }
-                    .disabled(!find.result.canReplace)
+                    .disabled(!find.canReplace(for: version))
                 }
                 .padding(.top, 6)
             }

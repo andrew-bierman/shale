@@ -48,7 +48,7 @@ struct ContentView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var compactColumn: NavigationSplitViewColumn = .detail
     @State private var showCompactOutline = false
-    @State private var pendingOutlineHeading: OutlineHeading?
+    @State private var pendingOutlineHeading: (heading: OutlineHeading, version: DocumentSourceVersion)?
     @State private var find = DocumentFind()
     @State private var showFind = false
     @State private var findFocusRequest = UUID()
@@ -57,15 +57,11 @@ struct ContentView: View {
     @State private var reveal: SourceReveal?
     @State private var replacementMessage: String?
     @State private var showCommandPalette = false
-    @State private var pendingCommand: DocumentCommand?
+    @State private var pendingCommand: (command: DocumentCommand, version: DocumentSourceVersion)?
     @State private var restoreEditorFocus = false
 
-    private struct SourceText: Equatable {
-        let value: String
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.value.utf16.elementsEqual(rhs.value.utf16)
-        }
+    private var sourceVersion: DocumentSourceVersion {
+        DocumentSourceVersion(documentID: document.identity, revision: document.sourceRevision)
     }
 
     private var headings: [OutlineHeading] {
@@ -92,9 +88,9 @@ struct ContentView: View {
         .onChange(of: find.options) {
             if showFind { refreshFind() }
         }
-        .onChange(of: SourceText(value: document.text)) {
+        .onChange(of: sourceVersion) {
             replacementMessage = nil
-            if showFind, !find.result.matchesSource(document.text) {
+            if showFind, !find.hasRequest(for: sourceVersion) {
                 refreshFind(startingAt: find.range?.location ?? 0, switchToEditor: false)
             } else if !showFind {
                 reveal = nil
@@ -113,8 +109,9 @@ struct ContentView: View {
             showCommandPalette = false
         }
         .sheet(isPresented: $showCommandPalette, onDismiss: finishPalette) {
+            let version = sourceVersion
             DocumentCommandPalette(headings: headings, choose: { command in
-                pendingCommand = command
+                pendingCommand = (command, version)
                 showCommandPalette = false
             }, dismiss: { showCommandPalette = false })
         }
@@ -130,9 +127,12 @@ struct ContentView: View {
                 .navigationTitle(documentTitle)
                 .navigationBarTitleDisplayMode(.inline)
                 .sheet(isPresented: $showCompactOutline, onDismiss: {
-                    if let pendingOutlineHeading { jump(to: pendingOutlineHeading) }
+                    if let pendingOutlineHeading, pendingOutlineHeading.version == sourceVersion {
+                        jump(to: pendingOutlineHeading.heading)
+                    }
                     pendingOutlineHeading = nil
                 }) {
+                    let version = sourceVersion
                     VStack(spacing: 0) {
                         HStack {
                             Text("Outline").font(.headline)
@@ -141,7 +141,7 @@ struct ContentView: View {
                         }
                         .padding(16)
                         outline { heading in
-                            pendingOutlineHeading = heading
+                            pendingOutlineHeading = (heading, version)
                             showCompactOutline = false
                         }
                     }
@@ -203,7 +203,7 @@ struct ContentView: View {
             #endif
             if showFind {
                 DocumentFindBar(
-                    find: find, focusRequest: findFocusRequest, move: moveFind,
+                    find: find, version: sourceVersion, focusRequest: findFocusRequest, move: moveFind,
                     replace: replace, close: closeFind
                 )
                 if let replacementMessage {
@@ -254,22 +254,25 @@ struct ContentView: View {
 
     private func closeFind() {
         showFind = false
+        find.invalidate()
         reveal = nil
         replacementMessage = nil
     }
 
     private func refreshFind(startingAt offset: Int = 0, switchToEditor: Bool = true) {
-        find.refresh(source: document.text, startingAt: offset)
+        let version = sourceVersion
+        reveal = nil
         replacementMessage = nil
-        revealMatch(switchToEditor: switchToEditor)
+        find.refresh(source: document.text, version: version, startingAt: offset, isCurrent: {
+            showFind && sourceVersion == version
+        }, onResult: {
+            revealMatch(switchToEditor: switchToEditor)
+        })
     }
 
     private func moveFind(_ offset: Int) {
-        if !find.result.matchesSource(document.text) {
-            refreshFind()
-            return
-        }
-        find.move(by: offset)
+        guard showFind, find.isCurrent(for: sourceVersion) else { return }
+        find.move(by: offset, version: sourceVersion)
         revealMatch()
     }
 
@@ -279,13 +282,14 @@ struct ContentView: View {
     }
 
     private func replace(_ all: Bool) {
+        guard showFind, find.canReplace(for: sourceVersion) else { return }
         let source = document.text
         guard editorAccess.displays(source) else {
             replacementMessage = "Show the editor and finish typing before replacing."
             showEditor()
             return
         }
-        guard let edit = find.edit(source: source, all: all) else { return }
+        guard let edit = find.edit(source: source, version: sourceVersion, all: all) else { return }
         // FileDocument registers undo for this one binding change.
         document.text = (source as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
         refreshFind(startingAt: edit.range.location + edit.replacement.utf16.count)
@@ -298,14 +302,10 @@ struct ContentView: View {
 
     private func jump(to heading: OutlineHeading) {
         let source = document.text
-        guard headings.contains(heading) else { return }
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
-        let index = heading.lineNumber - 1
-        guard lines.indices.contains(index) else { return }
-        let start = lines.prefix(index).reduce(0) { $0 + $1.utf16.count + 1 }
+        guard headings.contains(heading), let range = OutlineParser.sourceRange(for: heading, in: source) else { return }
         closeFind()
         selectedHeadingID = heading.id
-        reveal = SourceReveal(source: source, range: NSRange(location: start, length: lines[index].utf16.count))
+        reveal = SourceReveal(source: source, range: range)
         showEditor()
     }
 
@@ -320,19 +320,27 @@ struct ContentView: View {
             pendingCommand = nil
             restoreEditorFocus = false
         }
-        switch pendingCommand {
+        guard let pendingCommand, pendingCommand.version.documentID == sourceVersion.documentID else {
+            restorePaletteFocus()
+            return
+        }
+        switch pendingCommand.command {
         case .mode(let mode):
             viewMode = mode
             compactColumn = .detail
-        case .heading(let heading): jump(to: heading)
+        case .heading(let heading):
+            if pendingCommand.version == sourceVersion { jump(to: heading) }
+            else { restorePaletteFocus() }
         case .focusEditor:
             showEditor()
             editorFocusRequest = UUID()
         case .find: openFind()
-        case nil:
-            if showFind { findFocusRequest = UUID() }
-            else if restoreEditorFocus { editorFocusRequest = UUID() }
         }
+    }
+
+    private func restorePaletteFocus() {
+        if showFind { findFocusRequest = UUID() }
+        else if restoreEditorFocus { editorFocusRequest = UUID() }
     }
 
     @ViewBuilder
@@ -351,13 +359,14 @@ struct ContentView: View {
 
     private var editorPane: some View {
         SourceEditor(
-            text: $document.text, access: editorAccess, reveal: reveal,
+            text: $document.text, access: editorAccess,
+            reveal: showFind && !find.isCurrent(for: sourceVersion) ? nil : reveal,
             highlight: showFind, focusRequest: editorFocusRequest
         )
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
-            if showFind, find.result.matchesSource(document.text) {
+            if showFind, find.isCurrent(for: sourceVersion) {
                 revealMatch(switchToEditor: false)
             }
         }

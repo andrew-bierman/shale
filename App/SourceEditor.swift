@@ -32,15 +32,43 @@ struct SourceEditor {
         var editor: SourceEditor
         private var handledReveal: UUID?
         private var pendingUpdate = false
+        private var synchronizedSource: String
+        private var loadingSource = false
 
-        init(_ editor: SourceEditor) { self.editor = editor }
+        init(_ editor: SourceEditor) {
+            self.editor = editor
+            synchronizedSource = editor.text
+        }
 
         func textChanged(in view: NativeSourceTextView) {
-            guard !view.isComposing else { return }
-            if !view.source.utf16.elementsEqual(editor.text.utf16) {
-                editor.text = view.source
+            guard !view.isComposing, !loadingSource else { return }
+            if !acceptDocumentChange(in: view) {
+                let source = view.source
+                if !source.utf16.elementsEqual(synchronizedSource.utf16) {
+                    synchronizedSource = source
+                    editor.text = source
+                }
             }
             scheduleUpdate(in: view)
+        }
+
+        @discardableResult
+        func acceptDocumentChange(in view: NativeSourceTextView) -> Bool {
+            guard !view.isComposing else { return false }
+            let source = editor.text
+            guard !source.utf16.elementsEqual(synchronizedSource.utf16) else { return false }
+            synchronizedSource = source
+            if !view.source.utf16.elementsEqual(source.utf16) {
+                let selection = view.sourceSelection
+                let length = source.utf16.count
+                let location = min(selection.location, length)
+                loadingSource = true
+                view.showMatch(nil)
+                view.source = source
+                view.sourceSelection = NSRange(location: location, length: min(selection.length, length - location))
+                loadingSource = false
+            }
+            return true
         }
 
         func scheduleUpdate(in view: NativeSourceTextView) {
@@ -83,13 +111,7 @@ struct SourceEditor {
     @MainActor
     fileprivate func update(_ view: NativeSourceTextView, coordinator: Coordinator) {
         coordinator.editor = self
-        if !view.isComposing, !view.source.utf16.elementsEqual(text.utf16) {
-            let oldSelection = view.sourceSelection
-            view.showMatch(nil)
-            view.source = text
-            let location = min(oldSelection.location, text.utf16.count)
-            view.sourceSelection = NSRange(location: location, length: min(oldSelection.length, text.utf16.count - location))
-        }
+        coordinator.acceptDocumentChange(in: view)
         coordinator.scheduleUpdate(in: view)
     }
 }

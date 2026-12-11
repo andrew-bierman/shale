@@ -27,9 +27,8 @@ public enum OutlineParser {
         var activeFence: Character?
         var activeFenceLength = 0
 
-        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
-        for (index, rawLine) in lines.enumerated() {
-            let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : String(rawLine)
+        for (index, rawLine) in sourceLines(markdown).enumerated() {
+            let line = String(rawLine)
             let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
 
             if let fence = parseFence(trimmed) {
@@ -69,6 +68,18 @@ public enum OutlineParser {
         }
 
         return headings
+    }
+
+    /// Returns the heading's line in the original UTF-16 source coordinates.
+    public static func sourceRange(for heading: OutlineHeading, in markdown: String) -> NSRange? {
+        let lines = sourceLines(markdown)
+        guard heading.lineNumber > 0, heading.lineNumber <= lines.count else { return nil }
+        let line = lines[heading.lineNumber - 1]
+        return NSRange(line.startIndex..<line.endIndex, in: markdown)
+    }
+
+    private static func sourceLines(_ markdown: String) -> [Substring] {
+        markdown.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
     }
 
     /// Produces a GitHub-style anchor slug for a heading title.
