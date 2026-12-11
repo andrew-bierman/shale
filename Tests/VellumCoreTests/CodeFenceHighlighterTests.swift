@@ -87,12 +87,11 @@ struct CodeFenceHighlighterTests {
     }
 
     @Test("Known fences keep significant whitespace and literal markup in the source")
-    func preservesSource() async {
+    func preservesSource() async throws {
         let body = "\t<strong>cafe\u{301} &amp; tea</strong>\r\n\r\n"
         let result = await CodeFenceHighlighter().highlight(body, fenceTag: "HTML", appearance: .dark)
         #expect(result.source.utf8.elementsEqual(body.utf8))
-        if let styled = result.styledText {
-            #expect(String(styled.characters).utf8.elementsEqual(body.utf8))
-        }
+        let styled = try #require(result.styledText)
+        #expect(String(styled.characters).utf8.elementsEqual(body.utf8))
     }
 }
