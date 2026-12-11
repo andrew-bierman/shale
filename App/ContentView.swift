@@ -46,8 +46,25 @@ struct ContentView: View {
     @State private var viewMode: VellumViewMode = .split
     @State private var selectedHeadingID: String?
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
-    @State private var showFindAlert = false
+    @State private var compactColumn: NavigationSplitViewColumn = .detail
+    @State private var find = DocumentFind()
+    @State private var showFind = false
+    @State private var findFocusRequest = UUID()
+    @State private var editorAccess = SourceEditorAccess()
+    @State private var editorFocusRequest: UUID?
+    @State private var reveal: SourceReveal?
+    @State private var replacementMessage: String?
     @State private var showCommandPalette = false
+    @State private var pendingCommand: DocumentCommand?
+    @State private var restoreEditorFocus = false
+
+    private struct SourceText: Equatable {
+        let value: String
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.value.utf16.elementsEqual(rhs.value.utf16)
+        }
+    }
 
     private var headings: [OutlineHeading] {
         OutlineParser.parse(document.text)
@@ -66,73 +83,232 @@ struct ContentView: View {
     }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            List(headings, selection: $selectedHeadingID) { heading in
-                Text(heading.title)
-                    .font(heading.level == 1 ? .headline : .body)
-                    .padding(.leading, CGFloat(max(0, heading.level - 1)) * 12)
-                    .tag(heading.id)
+        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
+            List(headings) { heading in
+                Button { jump(to: heading) } label: {
+                    Text(heading.title)
+                        .font(heading.level == 1 ? .headline : .body)
+                        .padding(.leading, CGFloat(heading.level - 1) * 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selectedHeadingID == heading.id ? .isSelected : [])
             }
             .navigationTitle("Outline")
         } detail: {
-            workspaceView
+            detail
                 .navigationTitle(documentTitle)
+                #if os(macOS)
                 .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        Picker("Mode", selection: $viewMode) {
-                            ForEach(VellumViewMode.allCases) { mode in
-                                Text(mode.rawValue).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 260)
-                    }
+                    ToolbarItem(placement: .principal) { modePicker }
+                    ToolbarItemGroup(placement: .primaryAction) { documentActions }
                 }
+                #endif
         }
         .focusedSceneValue(\.vellumViewMode, $viewMode)
-        .focusedSceneValue(\.vellumFindAction) {
-            showFindAlert = true
+        .focusedSceneValue(\.vellumFindAction, openFind)
+        .focusedSceneValue(\.vellumCommandPaletteAction, openPalette)
+        .onChange(of: find.options) {
+            if showFind { refreshFind() }
         }
-        .focusedSceneValue(\.vellumCommandPaletteAction) {
-            showCommandPalette = true
+        .onChange(of: SourceText(value: document.text)) {
+            replacementMessage = nil
+            if showFind, !find.result.matchesSource(document.text) {
+                refreshFind(startingAt: find.range?.location ?? 0, switchToEditor: false)
+            } else if !showFind {
+                reveal = nil
+                selectedHeadingID = nil
+            }
         }
-        .alert("Find & Replace", isPresented: $showFindAlert) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Find & Replace (⌘F) is tracked in the Vellum backlog.")
+        .onChange(of: fileURL) {
+            closeFind()
+            find = DocumentFind()
+            selectedHeadingID = nil
+            editorFocusRequest = nil
+            pendingCommand = nil
+            restoreEditorFocus = false
+            showCommandPalette = false
         }
-        .alert("Command Palette", isPresented: $showCommandPalette) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Command Palette (⌘⇧P) is tracked in the Vellum backlog.")
+        .sheet(isPresented: $showCommandPalette, onDismiss: finishPalette) {
+            DocumentCommandPalette(headings: headings, choose: { command in
+                pendingCommand = command
+                showCommandPalette = false
+            }, dismiss: { showCommandPalette = false })
+        }
+    }
+
+    private var detail: some View {
+        VStack(spacing: 0) {
+            #if !os(macOS)
+            HStack(spacing: 10) {
+                modePicker
+                Spacer(minLength: 0)
+                documentActions
+            }
+            .padding(.horizontal, 12)
+            Divider()
+            #endif
+            if showFind {
+                DocumentFindBar(
+                    find: find, focusRequest: findFocusRequest, move: moveFind,
+                    replace: replace, close: closeFind
+                )
+                if let replacementMessage {
+                    Text(replacementMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 6)
+                }
+                Divider()
+            }
+            workspaceView
+        }
+    }
+
+    private var modePicker: some View {
+        Picker("Mode", selection: $viewMode) {
+            ForEach(VellumViewMode.allCases) { mode in
+                Text(mode.rawValue).tag(mode)
+            }
+        }
+        .pickerStyle(.segmented)
+        .frame(maxWidth: 260)
+    }
+
+    @ViewBuilder
+    private var documentActions: some View {
+        documentAction("Find & Replace", icon: "magnifyingglass", action: openFind)
+        documentAction("Command Palette", icon: "command", action: openPalette)
+    }
+
+    private func documentAction(_ title: LocalizedStringKey, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                #if !os(macOS)
+                .labelStyle(.iconOnly)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                #endif
+        }
+    }
+
+    private func openFind() {
+        compactColumn = .detail
+        showFind = true
+        findFocusRequest = UUID()
+        refreshFind(startingAt: find.range?.location ?? 0, switchToEditor: false)
+    }
+
+    private func closeFind() {
+        showFind = false
+        reveal = nil
+        replacementMessage = nil
+    }
+
+    private func refreshFind(startingAt offset: Int = 0, switchToEditor: Bool = true) {
+        find.refresh(source: document.text, startingAt: offset)
+        replacementMessage = nil
+        revealMatch(switchToEditor: switchToEditor)
+    }
+
+    private func moveFind(_ offset: Int) {
+        if !find.result.matchesSource(document.text) {
+            refreshFind()
+            return
+        }
+        find.move(by: offset)
+        revealMatch()
+    }
+
+    private func revealMatch(switchToEditor: Bool = true) {
+        reveal = find.range.map { SourceReveal(source: document.text, range: $0) }
+        if reveal != nil, switchToEditor { showEditor() }
+    }
+
+    private func replace(_ all: Bool) {
+        let source = document.text
+        guard editorAccess.displays(source) else {
+            replacementMessage = "Show the editor and finish typing before replacing."
+            showEditor()
+            return
+        }
+        guard let edit = find.edit(source: source, all: all) else { return }
+        // FileDocument registers undo for this one binding change.
+        document.text = (source as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+        refreshFind(startingAt: edit.range.location + edit.replacement.utf16.count)
+    }
+
+    private func showEditor() {
+        if viewMode == .preview { viewMode = .edit }
+        compactColumn = .detail
+    }
+
+    private func jump(to heading: OutlineHeading) {
+        let source = document.text
+        guard headings.contains(heading) else { return }
+        let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
+        let index = heading.lineNumber - 1
+        guard lines.indices.contains(index) else { return }
+        let start = lines.prefix(index).reduce(0) { $0 + $1.utf16.count + 1 }
+        closeFind()
+        selectedHeadingID = heading.id
+        reveal = SourceReveal(source: source, range: NSRange(location: start, length: lines[index].utf16.count))
+        showEditor()
+    }
+
+    private func openPalette() {
+        restoreEditorFocus = editorAccess.isFocused
+        pendingCommand = nil
+        showCommandPalette = true
+    }
+
+    private func finishPalette() {
+        defer {
+            pendingCommand = nil
+            restoreEditorFocus = false
+        }
+        switch pendingCommand {
+        case .mode(let mode):
+            viewMode = mode
+            compactColumn = .detail
+        case .heading(let heading): jump(to: heading)
+        case .focusEditor:
+            showEditor()
+            editorFocusRequest = UUID()
+        case .find: openFind()
+        case nil:
+            if showFind { findFocusRequest = UUID() }
+            else if restoreEditorFocus { editorFocusRequest = UUID() }
         }
     }
 
     @ViewBuilder
     private var workspaceView: some View {
-        switch viewMode {
-        case .preview:
-            previewPane
-        case .edit:
-            editorPane
-        case .split:
-            if horizontalSizeClass == .compact {
+        let splitPanes = viewMode == .split && horizontalSizeClass != .compact
+        HStack(spacing: 0) {
+            if viewMode != .preview {
                 editorPane
-            } else {
-                HStack(spacing: 0) {
-                    editorPane
-                    Divider()
-                    previewPane
-                }
+            }
+            if splitPanes { Divider() }
+            if viewMode == .preview || splitPanes {
+                previewPane
             }
         }
     }
 
     private var editorPane: some View {
-        TextEditor(text: $document.text)
-            .font(.system(.body, design: .monospaced))
-            .padding(12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        SourceEditor(
+            text: $document.text, access: editorAccess, reveal: reveal,
+            highlight: showFind, focusRequest: editorFocusRequest
+        )
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+            if showFind, find.result.matchesSource(document.text) {
+                revealMatch(switchToEditor: false)
+            }
+        }
     }
 
     private var previewPane: some View {
