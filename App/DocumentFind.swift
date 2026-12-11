@@ -1,7 +1,7 @@
 import SwiftUI
 import VellumCore
 
-struct DocumentSourceVersion: Equatable {
+struct DocumentSourceVersion: Hashable {
     let documentID: UUID
     let revision: UUID
 }

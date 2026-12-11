@@ -3,7 +3,7 @@ import VellumCore
 
 enum DocumentCommand: Hashable, Identifiable {
     case mode(VellumViewMode)
-    case heading(OutlineHeading)
+    case heading(OutlineHeading, DocumentSourceVersion)
     case focusEditor
     case find
 
@@ -14,20 +14,21 @@ enum DocumentCommand: Hashable, Identifiable {
         case .mode(.preview): "Preview Only"
         case .mode(.edit): "Edit Only"
         case .mode(.split): "Split View"
-        case .heading(let heading): heading.title
+        case .heading(let heading, _): heading.title
         case .focusEditor: "Focus Editor"
         case .find: "Find & Replace"
         }
     }
 
     var subtitle: String? {
-        guard case .heading(let heading) = self else { return nil }
+        guard case .heading(let heading, _) = self else { return nil }
         return "Heading · Line \(heading.lineNumber)"
     }
 }
 
 struct DocumentCommandPalette: View {
     let headings: [OutlineHeading]
+    let sourceVersion: DocumentSourceVersion
     let choose: (DocumentCommand) -> Void
     let dismiss: () -> Void
     @State private var query = ""
@@ -37,7 +38,7 @@ struct DocumentCommandPalette: View {
     private var commands: [DocumentCommand] {
         let all = VellumViewMode.allCases.map(DocumentCommand.mode)
             + [.focusEditor, .find]
-            + headings.map(DocumentCommand.heading)
+            + headings.map { .heading($0, sourceVersion) }
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !search.isEmpty else { return all }
         return all.filter {
@@ -100,7 +101,9 @@ struct DocumentCommandPalette: View {
         .padding(16)
         .frame(idealWidth: 450, idealHeight: 380)
         .onChange(of: commands, initial: true) { _, matches in
-            if selected.map(matches.contains) != true {
+            if case .heading(_, let version)? = selected, version != sourceVersion {
+                selected = nil
+            } else if selected.map(matches.contains) != true {
                 selected = matches.first
             }
         }
@@ -113,7 +116,7 @@ struct DocumentCommandPalette: View {
     private func move(_ offset: Int) {
         let choices = commands
         guard !choices.isEmpty else { return }
-        let index = selected.flatMap { choices.firstIndex(of: $0) } ?? 0
+        let index = selected.flatMap { choices.firstIndex(of: $0) } ?? (offset > 0 ? -1 : 0)
         selected = choices[(index + offset + choices.count) % choices.count]
     }
 }

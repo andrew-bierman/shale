@@ -110,7 +110,7 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showCommandPalette, onDismiss: finishPalette) {
             let version = sourceVersion
-            DocumentCommandPalette(headings: headings, choose: { command in
+            DocumentCommandPalette(headings: headings, sourceVersion: version, choose: { command in
                 pendingCommand = (command, version)
                 showCommandPalette = false
             }, dismiss: { showCommandPalette = false })
@@ -331,8 +331,8 @@ struct ContentView: View {
         case .mode(let mode):
             viewMode = mode
             compactColumn = .detail
-        case .heading(let heading):
-            if pendingCommand.version == sourceVersion { jump(to: heading) }
+        case .heading(let heading, let version):
+            if version == sourceVersion { jump(to: heading) }
             else { restorePaletteFocus() }
         case .focusEditor:
             showEditor()
@@ -342,8 +342,11 @@ struct ContentView: View {
     }
 
     private func restorePaletteFocus() {
-        if showFind { findFocusRequest = UUID() }
-        else if restoreEditorFocus { editorFocusRequest = UUID() }
+        if restoreEditorFocus, viewMode != .preview {
+            editorFocusRequest = UUID()
+        } else if showFind {
+            findFocusRequest = UUID()
+        }
     }
 
     @ViewBuilder
