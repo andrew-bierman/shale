@@ -12,6 +12,21 @@ struct VellumCoreTests {
         #expect(doc.text.contains("- [ ] Task"))
     }
 
+    @Test("A source change invalidates a queued heading even when the outline stays identical")
+    func headingSourceRevision() {
+        var document = MarkdownDocument(text: "# Setup\nFirst\n# Setup\nSecond")
+        let oldVersion = document.sourceRevision
+        let identity = document.identity
+        let headings = OutlineParser.parse(document.text)
+
+        document.text = "# Setup\nSecond\n# Setup\nFirst"
+
+        #expect(OutlineParser.parse(document.text) == headings)
+        #expect(document.identity == identity)
+        #expect(document.sourceRevision != oldVersion)
+        #expect(MarkdownDocument(text: document.text).identity != identity)
+    }
+
     @Test("OutlineParser extracts headings, deduplicates slugs, and skips code fences")
     func outlineParserExtractsHeadings() {
         let md = """
@@ -36,6 +51,20 @@ struct VellumCoreTests {
         #expect(headings[2] == OutlineHeading(level: 3, title: "Details", slug: "details", lineNumber: 9))
         #expect(headings[3] == OutlineHeading(level: 2, title: "Features", slug: "features-1", lineNumber: 10))
         #expect(headings[4] == OutlineHeading(level: 6, title: "Deepest", slug: "deepest", lineNumber: 11))
+    }
+
+    @Test("Duplicate outline headings reveal the original UTF-16 line under LF and CRLF")
+    func duplicateHeadingSourceRange() throws {
+        for newline in ["\n", "\r\n"] {
+            let before = ["# Overview", "🙂", "## Setup", "", ""].joined(separator: newline)
+            let source = before + "## Setup" + newline
+            let headings = OutlineParser.parse(source)
+            #expect(headings.map(\.lineNumber) == [1, 3, 5])
+            let second = try #require(headings.first(where: { $0.slug == "setup-1" }))
+            let range = try #require(OutlineParser.sourceRange(for: second, in: source))
+            #expect(range.location == before.utf16.count)
+            #expect((source as NSString).substring(with: range) == "## Setup")
+        }
     }
 
     @Test("TaskListEditor toggles checkboxes non-destructively and skips code blocks")

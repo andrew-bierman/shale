@@ -14,7 +14,18 @@ public struct MarkdownDocument: FileDocument, Sendable, Equatable {
     public static let writableContentTypes: [UTType] = [.vellumMarkdown, .plainText]
 
     /// Raw UTF-8 Markdown text.
-    public var text: String
+    public var text: String {
+        didSet {
+            if !text.utf16.elementsEqual(oldValue.utf16) { sourceRevision = UUID() }
+        }
+    }
+
+    public let identity = UUID()
+    public private(set) var sourceRevision = UUID()
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.text == rhs.text
+    }
 
     public init(text: String = "") {
         self.text = text
