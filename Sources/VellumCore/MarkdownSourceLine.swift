@@ -1,0 +1,31 @@
+import Foundation
+
+struct MarkdownSourceLine: Sendable {
+    let content: Substring
+    let utf16Range: NSRange
+
+    static func split(_ source: String) -> [Self] {
+        let bytes = source.utf8
+        var lines: [Self] = []
+        var start = bytes.startIndex
+        var utf16Offset = 0
+
+        // CRLF is one Swift Character, so find LF in the encoded text instead.
+        for index in bytes.indices where bytes[index] == 0x0A {
+            let previous = index == start ? index : bytes.index(before: index)
+            let end = bytes[previous] == 0x0D ? previous : index
+            let line = Self(source[start..<end], utf16Offset: utf16Offset)
+            lines.append(line)
+            utf16Offset += line.utf16Range.length + (end == index ? 1 : 2)
+            start = bytes.index(after: index)
+        }
+
+        lines.append(Self(source[start...], utf16Offset: utf16Offset))
+        return lines
+    }
+
+    private init(_ content: Substring, utf16Offset: Int) {
+        self.content = content
+        self.utf16Range = NSRange(location: utf16Offset, length: content.utf16.count)
+    }
+}
