@@ -10,7 +10,7 @@ struct VellumApp: App {
 
     var body: some Scene {
         DocumentGroup(newDocument: MarkdownDocument()) { file in
-            ContentView(document: file.$document, fileURL: file.fileURL)
+            DocumentWorkspace(document: file.$document, fileURL: file.fileURL)
         }
         .commands {
             CommandGroup(after: .textEditing) {

@@ -35,14 +35,19 @@ public struct MarkdownDocument: FileDocument, Sendable, Equatable {
         guard let data = configuration.file.regularFileContents else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        guard let string = String(data: data, encoding: .utf8) else {
+        try self.init(utf8Data: data)
+    }
+
+    public init(utf8Data: Data) throws {
+        guard let string = String(data: utf8Data, encoding: .utf8) else {
             throw CocoaError(.fileReadInapplicableStringEncoding)
         }
         self.text = string
     }
 
+    public var utf8Data: Data { Data(text.utf8) }
+
     public func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        let data = Data(text.utf8)
-        return FileWrapper(regularFileWithContents: data)
+        FileWrapper(regularFileWithContents: utf8Data)
     }
 }

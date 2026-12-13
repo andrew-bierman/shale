@@ -61,7 +61,9 @@ extension FocusedValues {
 
 struct ContentView: View {
     @Binding var document: MarkdownDocument
-    var fileURL: URL?
+    let fileURL: URL?
+    var isEditable = true
+    var showsOutline = true
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
@@ -92,6 +94,7 @@ struct ContentView: View {
     @State private var showCommandPalette = false
     @State private var pendingCommand: (command: DocumentCommand, version: DocumentSourceVersion)?
     @State private var restoreEditorFocus = false
+    @State private var editorSelection = NSRange(location: 0, length: 0)
 
     private var sourceVersion: DocumentSourceVersion {
         DocumentSourceVersion(documentID: document.identity, revision: document.sourceRevision)
@@ -154,7 +157,17 @@ struct ContentView: View {
     }
 
     var body: some View {
-        adaptiveWorkspace
+        Group {
+            if showsOutline {
+                adaptiveWorkspace
+            } else {
+                VStack(spacing: 0) {
+                    modePicker
+                        .padding(.horizontal, 12)
+                    detail
+                }
+            }
+        }
             #if os(iOS)
             .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) { event in
                 guard let window = event.object as? UIWindow,
@@ -231,6 +244,9 @@ struct ContentView: View {
             detail
                 .frame(minWidth: 320)
                 .navigationTitle(documentTitle)
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
                 .toolbar {
                     if writingMode != .zen {
                         ToolbarItem(placement: .principal) {
@@ -561,7 +577,11 @@ struct ContentView: View {
 
     @ViewBuilder
     private var editorPane: some View {
-        if writingMode == .normal || showFind {
+        if !isEditable {
+            MarkdownEditor(text: $document.text, selection: $editorSelection, isEditable: false)
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if writingMode == .normal || showFind {
             SourceEditor(
                 text: $document.text, access: editorAccess,
                 reveal: showFind && !find.isCurrent(for: sourceVersion) ? nil : reveal,
@@ -583,15 +603,27 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
     private var previewPane: some View {
-        OutlinePreview(
-            markdown: document.text,
-            headings: headings,
-            token: navigationToken,
-            toggleTask: { document.text = TaskListEditor.toggleTask(in: document.text, at: $0) },
-            reveal: { token, scroll in
-                consume(token, in: .preview) { scroll($0.heading.id) }
+        if showsOutline {
+            OutlinePreview(
+                markdown: document.text,
+                headings: headings,
+                token: navigationToken,
+                toggleTask: {
+                    if isEditable {
+                        document.text = TaskListEditor.toggleTask(in: document.text, at: $0)
+                    }
+                },
+                reveal: { token, scroll in
+                    consume(token, in: .preview) { scroll($0.heading.id) }
+                }
+            )
+        } else {
+            ScrollView {
+                WikiPreview(text: document.text, fileURL: fileURL)
+                    .padding(16)
             }
-        )
+        }
     }
 }
