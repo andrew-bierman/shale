@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VellumCore
+@testable import ShaleCore
 
 @Test func paragraphRangesUseExclusiveUTF16Boundaries() {
     let source = "👋🏽 e\u{301}\r\n\nlast\n"

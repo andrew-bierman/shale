@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VellumCore
+@testable import ShaleCore
 
 struct OutlineReviewFixTests {
     @Test("Outline and Preview distinguish indented code from top-level fences", arguments: ["\n", "\r\n"])

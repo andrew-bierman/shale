@@ -1,4 +1,4 @@
-# Vellum Preview fixture
+# Shale Preview fixture
 
 An inline fraction $\frac{a}{b}$ stays in this sentence alongside $12.50, \$20 and `$literal$`.
 

@@ -3,15 +3,15 @@ import UniformTypeIdentifiers
 
 extension UTType {
     /// Standard Markdown UTType (`net.daringfireball.markdown`).
-    public static let vellumMarkdown: UTType = {
+    public static let shaleMarkdown: UTType = {
         UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)
     }()
 }
 
 /// A UTF-8 file-backed Markdown document for SwiftUI `DocumentGroup`.
 public struct MarkdownDocument: FileDocument, Sendable, Equatable {
-    public static let readableContentTypes: [UTType] = [.vellumMarkdown, .plainText]
-    public static let writableContentTypes: [UTType] = [.vellumMarkdown, .plainText]
+    public static let readableContentTypes: [UTType] = [.shaleMarkdown, .plainText]
+    public static let writableContentTypes: [UTType] = [.shaleMarkdown, .plainText]
 
     /// Raw UTF-8 Markdown text.
     public var text: String {

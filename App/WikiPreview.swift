@@ -1,6 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
-import VellumCore
+import ShaleCore
 
 /// Tracks document identities only while an editor is visible or a sibling is opening.
 @MainActor @Observable
@@ -108,7 +108,7 @@ struct WikiPreview: View {
         let markdown = NSMutableString(string: text)
         for token in WikiLink.parse(text).reversed() {
             let id = UUID().uuidString
-            guard let url = URL(string: "vellum-preview://wiki/\(id)") else { continue }
+            guard let url = URL(string: "shale-preview://wiki/\(id)") else { continue }
             links[url] = token.target
             let escaped = token.target.map { character in
                 character.isASCII && character.isPunctuation ? "\\" + String(character) : String(character)
@@ -173,8 +173,8 @@ struct WikiPreview: View {
         requestedFolderFor = folder == nil ? token : nil
         #endif
         error = folder == nil
-            ? "Vellum couldn’t access this sibling Markdown file."
-            : "Vellum couldn’t access the file from the selected folder. Choose the folder containing the current document."
+            ? "Shale couldn’t access this sibling Markdown file."
+            : "Shale couldn’t access the file from the selected folder. Choose the folder containing the current document."
     }
 }
 

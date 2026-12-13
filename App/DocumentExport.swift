@@ -1,7 +1,7 @@
 import CoreTransferable
 import SwiftUI
 import UniformTypeIdentifiers
-import VellumCore
+import ShaleCore
 #if os(macOS)
 import AppKit
 #else
@@ -60,7 +60,7 @@ final class DocumentShareFile {
 
     init(data: Data, filename: String) throws {
         let directory = URL.cachesDirectory
-            .appending(path: "VellumShare", directoryHint: .isDirectory)
+            .appending(path: "ShaleShare", directoryHint: .isDirectory)
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         url = directory.appending(path: filename)

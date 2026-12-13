@@ -2,7 +2,7 @@
 import AppKit
 import PDFKit
 import Testing
-@testable import VellumCore
+@testable import ShaleCore
 
 struct MarkdownTextRendererTests {
     @Test func richTextPreservesFormattingAndReadableFallback() throws {

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VellumCore
+@testable import ShaleCore
 
 @Suite("GFM Preview parser")
 struct PreviewParserTests {

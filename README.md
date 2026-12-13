@@ -1,4 +1,4 @@
-# Vellum
+# Shale
 
 Free, native SwiftUI Markdown viewer and editor for **macOS, iPadOS, and iOS** — file-based, fast, and MIT-licensed, with zero vaults or database bloat.
 
@@ -11,10 +11,10 @@ Free, native SwiftUI Markdown viewer and editor for **macOS, iPadOS, and iOS** �
 
 ## Architecture
 
-- `Sources/VellumCore/` — Pure Swift 6 library (`MarkdownDocument`, `OutlineParser`, `TaskListEditor`, `AlertParser`, `TitleExtractor`, and future parsers/renderers).
-- `Tests/VellumCoreTests/` — Swift Testing unit tests for `VellumCore`.
-- `App/` — Universal macOS / iPadOS / iOS SwiftUI `DocumentGroup` application (`VellumApp.swift`, `ContentView.swift`).
-- `project.yml` — XcodeGen specification generating `Vellum.xcodeproj`.
+- `Sources/ShaleCore/` — Pure Swift 6 library (`MarkdownDocument`, `OutlineParser`, `TaskListEditor`, `AlertParser`, `TitleExtractor`, and future parsers/renderers).
+- `Tests/ShaleCoreTests/` — Swift Testing unit tests for `ShaleCore`.
+- `App/` — Universal macOS / iPadOS / iOS SwiftUI `DocumentGroup` application (`ShaleApp.swift`, `ContentView.swift`).
+- `project.yml` — XcodeGen specification generating `Shale.xcodeproj`.
 
 ## Quick Start
 
@@ -24,8 +24,8 @@ nice -n 10 swift test
 
 # Generate Xcode project and build for macOS
 xcodegen generate
-nice -n 10 xcodebuild -project Vellum.xcodeproj -scheme Vellum -destination 'platform=macOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+nice -n 10 xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build
 
 # Build for iOS / iPadOS Simulator
-nice -n 10 xcodebuild -project Vellum.xcodeproj -scheme Vellum -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+nice -n 10 xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build
 ```

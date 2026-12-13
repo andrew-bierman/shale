@@ -1,6 +1,6 @@
 # Code fence highlighting
 
-Vellum pins HighlightSwift 1.2.0, which bundles highlight.js 11.12.0. The
+Shale pins HighlightSwift 1.2.0, which bundles highlight.js 11.12.0. The
 adapter chooses a grammar from the declared fence tag and keeps the original
 code body available separately from the styled text. An absent or unknown tag,
 an engine error, or a canceled request returns the original plain text.

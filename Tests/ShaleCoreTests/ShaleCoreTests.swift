@@ -1,9 +1,9 @@
 import Foundation
 import Testing
-@testable import VellumCore
+@testable import ShaleCore
 
-@Suite("VellumCore")
-struct VellumCoreTests {
+@Suite("ShaleCore")
+struct ShaleCoreTests {
     @Test("MarkdownDocument stores and mutates UTF-8 text")
     func markdownDocumentRoundtrip() {
         var doc = MarkdownDocument(text: "# Hello\n\nBody")
@@ -30,7 +30,7 @@ struct VellumCoreTests {
     @Test("OutlineParser extracts headings, deduplicates slugs, and skips code fences")
     func outlineParserExtractsHeadings() {
         let md = """
-        # Vellum Guide
+        # Shale Guide
 
         ```markdown
         # Not A Heading
@@ -46,7 +46,7 @@ struct VellumCoreTests {
 
         let headings = OutlineParser.parse(md)
         #expect(headings.count == 5)
-        #expect(headings[0] == OutlineHeading(level: 1, title: "Vellum Guide", slug: "vellum-guide", lineNumber: 1))
+        #expect(headings[0] == OutlineHeading(level: 1, title: "Shale Guide", slug: "shale-guide", lineNumber: 1))
         #expect(headings[1] == OutlineHeading(level: 2, title: "Features", slug: "features", lineNumber: 8))
         #expect(headings[2] == OutlineHeading(level: 3, title: "Details", slug: "details", lineNumber: 9))
         #expect(headings[3] == OutlineHeading(level: 2, title: "Features", slug: "features-1", lineNumber: 10))

@@ -1,5 +1,5 @@
 import SwiftUI
-import VellumCore
+import ShaleCore
 import WebKit
 
 struct RichPreview<Fallback: View>: View {
@@ -98,7 +98,7 @@ private struct PreviewWebView {
                 // Fail closed if the independent network rule could not be installed.
                 let rules = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}}]"#
                 guard let ruleList = try? await WKContentRuleListStore.default()?.compileContentRuleList(
-                    forIdentifier: "vellum-preview-no-network-v1", encodedContentRuleList: rules
+                    forIdentifier: "shale-preview-no-network-v1", encodedContentRuleList: rules
                 ), !Task.isCancelled, let self, !invalidated, let view else { return }
                 view.configuration.userContentController.add(ruleList)
                 navigateToShell(shell, in: view)
@@ -129,7 +129,7 @@ private struct PreviewWebView {
                     do {
                         let result = try await view.callAsyncJavaScript(
                             """
-                            await globalThis.renderVellumPreview(blocks, dark);
+                            await globalThis.renderShalePreview(blocks, dark);
                             return Math.ceil(document.getElementById('preview').getBoundingClientRect().height);
                             """,
                             arguments: ["blocks": request.blocks.map(\.webValue), "dark": request.dark],

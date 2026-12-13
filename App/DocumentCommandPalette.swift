@@ -1,8 +1,8 @@
 import SwiftUI
-import VellumCore
+import ShaleCore
 
 enum DocumentCommand: Hashable, Identifiable {
-    case mode(VellumViewMode)
+    case mode(ShaleViewMode)
     case heading(OutlineHeading, DocumentSourceVersion)
     case focusEditor
     case find
@@ -36,7 +36,7 @@ struct DocumentCommandPalette: View {
     @FocusState private var queryFocused: Bool
 
     private var commands: [DocumentCommand] {
-        let all = VellumViewMode.allCases.map(DocumentCommand.mode)
+        let all = ShaleViewMode.allCases.map(DocumentCommand.mode)
             + [.focusEditor, .find]
             + headings.map { .heading($0, sourceVersion) }
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)

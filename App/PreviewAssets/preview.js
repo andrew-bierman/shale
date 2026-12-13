@@ -110,7 +110,7 @@ function supportedDiagram(text) {
 }
 
 async function diagram(value) {
-  const id = "vellum-diagram-" + ++diagramID;
+  const id = "shale-diagram-" + ++diagramID;
   try {
     if (value.body.length > 24000 || !supportedDiagram(value.body)) throw new Error("Unsupported diagram");
     const { svg } = await mermaid.render(id, value.body);
@@ -210,7 +210,7 @@ function reportHeight() {
 }
 new ResizeObserver(reportHeight).observe(preview);
 
-globalThis.renderVellumPreview = async (values, dark) => {
+globalThis.renderShalePreview = async (values, dark) => {
   document.documentElement.toggleAttribute("data-dark", dark);
   globalThis.mermaid?.initialize({
     startOnLoad: false, securityLevel: "strict", htmlLabels: false,

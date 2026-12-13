@@ -1,5 +1,5 @@
 import SwiftUI
-import VellumCore
+import ShaleCore
 
 #if os(macOS)
 import AppKit

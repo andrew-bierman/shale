@@ -1,12 +1,12 @@
-# Vellum Roadmap
+# Shale Roadmap
 
-Vellum targets OpenMark-class Markdown viewing and editing parity across **macOS**, **iPadOS**, and **iOS** while staying 100% file-based, fast, and free/MIT.
+Shale targets OpenMark-class Markdown viewing and editing parity across **macOS**, **iPadOS**, and **iOS** while staying 100% file-based, fast, and free/MIT.
 
 ## Core Principles
 
 1. **Pure file-based workflow**: Direct `.md` / `.markdown` editing via `DocumentGroup` (no vaults, no proprietary databases).
 2. **Universal Apple UI**: Native SwiftUI on macOS 15+, iPadOS 18+ (Split View, Stage Manager multi-window, `NavigationSplitView`, hardware keyboard shortcuts), and iOS 18+.
-3. **Zero-warning Swift 6**: Modular `VellumCore` package with thorough unit tests.
+3. **Zero-warning Swift 6**: Modular `ShaleCore` package with thorough unit tests.
 
 ## Milestones
 

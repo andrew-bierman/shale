@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import VellumCore
+import ShaleCore
 
 @Suite("Code fence highlighting", .serialized)
 struct CodeFenceHighlighterTests {

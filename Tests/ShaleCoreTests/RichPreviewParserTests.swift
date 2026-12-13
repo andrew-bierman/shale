@@ -1,5 +1,5 @@
 import Testing
-@testable import VellumCore
+@testable import ShaleCore
 
 struct RichPreviewParserTests {
     @Test(arguments: ["x", "-x", "α"])

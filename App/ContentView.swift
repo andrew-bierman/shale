@@ -1,10 +1,10 @@
 import SwiftUI
-import VellumCore
+import ShaleCore
 #if os(iOS)
 import UIKit
 #endif
 
-enum VellumViewMode: String, CaseIterable, Identifiable, Sendable {
+enum ShaleViewMode: String, CaseIterable, Identifiable, Sendable {
     case preview = "Preview"
     case edit = "Edit"
     case split = "Split"
@@ -12,7 +12,7 @@ enum VellumViewMode: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
-enum VellumWritingMode: String, CaseIterable, Identifiable, Sendable {
+enum ShaleWritingMode: String, CaseIterable, Identifiable, Sendable {
     case normal = "Normal"
     case focus = "Focus"
     case typewriter = "Typewriter"
@@ -21,41 +21,41 @@ enum VellumWritingMode: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
 }
 
-private struct VellumWritingModeKey: FocusedValueKey {
-    typealias Value = Binding<VellumWritingMode>
+private struct ShaleWritingModeKey: FocusedValueKey {
+    typealias Value = Binding<ShaleWritingMode>
 }
 
-private struct VellumViewModeKey: FocusedValueKey {
-    typealias Value = Binding<VellumViewMode>
+private struct ShaleViewModeKey: FocusedValueKey {
+    typealias Value = Binding<ShaleViewMode>
 }
 
-private struct VellumFindActionKey: FocusedValueKey {
+private struct ShaleFindActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
-private struct VellumCommandPaletteActionKey: FocusedValueKey {
+private struct ShaleCommandPaletteActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
 extension FocusedValues {
-    var vellumWritingMode: Binding<VellumWritingMode>? {
-        get { self[VellumWritingModeKey.self] }
-        set { self[VellumWritingModeKey.self] = newValue }
+    var shaleWritingMode: Binding<ShaleWritingMode>? {
+        get { self[ShaleWritingModeKey.self] }
+        set { self[ShaleWritingModeKey.self] = newValue }
     }
 
-    var vellumViewMode: Binding<VellumViewMode>? {
-        get { self[VellumViewModeKey.self] }
-        set { self[VellumViewModeKey.self] = newValue }
+    var shaleViewMode: Binding<ShaleViewMode>? {
+        get { self[ShaleViewModeKey.self] }
+        set { self[ShaleViewModeKey.self] = newValue }
     }
 
-    var vellumFindAction: (() -> Void)? {
-        get { self[VellumFindActionKey.self] }
-        set { self[VellumFindActionKey.self] = newValue }
+    var shaleFindAction: (() -> Void)? {
+        get { self[ShaleFindActionKey.self] }
+        set { self[ShaleFindActionKey.self] = newValue }
     }
 
-    var vellumCommandPaletteAction: (() -> Void)? {
-        get { self[VellumCommandPaletteActionKey.self] }
-        set { self[VellumCommandPaletteActionKey.self] = newValue }
+    var shaleCommandPaletteAction: (() -> Void)? {
+        get { self[ShaleCommandPaletteActionKey.self] }
+        set { self[ShaleCommandPaletteActionKey.self] = newValue }
     }
 }
 
@@ -97,9 +97,9 @@ struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @AppStorage("editorTheme") private var themeName = VellumTheme.system.rawValue
-    @State private var viewMode: VellumViewMode = .split
-    @State private var writingMode: VellumWritingMode = .normal
+    @AppStorage("editorTheme") private var themeName = ShaleTheme.system.rawValue
+    @State private var viewMode: ShaleViewMode = .split
+    @State private var writingMode: ShaleWritingMode = .normal
     #if os(iOS)
     @State private var dismissingKeyboardScreen: UIScreen?
     #endif
@@ -155,7 +155,7 @@ struct ContentView: View {
     }
 
     private var palette: EditorPalette {
-        (VellumTheme(rawValue: themeName) ?? .system)
+        (ShaleTheme(rawValue: themeName) ?? .system)
             .palette(dark: colorScheme == .dark, highContrast: contrast == .increased)
     }
 
@@ -167,22 +167,22 @@ struct ContentView: View {
         return viewMode == .preview
     }
 
-    private var themeSelection: Binding<VellumTheme> {
-        Binding(get: { VellumTheme(rawValue: themeName) ?? .system }, set: { themeName = $0.rawValue })
+    private var themeSelection: Binding<ShaleTheme> {
+        Binding(get: { ShaleTheme(rawValue: themeName) ?? .system }, set: { themeName = $0.rawValue })
     }
 
-    private var writingModeSelection: Binding<VellumWritingMode> {
+    private var writingModeSelection: Binding<ShaleWritingMode> {
         Binding(get: { writingMode }, set: setWritingMode)
     }
 
-    private var layoutSelection: Binding<VellumViewMode> {
+    private var layoutSelection: Binding<ShaleViewMode> {
         Binding(get: { viewMode }, set: { layout in
             if writingMode == .zen { setWritingMode(.normal) }
             viewMode = layout
         })
     }
 
-    private func setWritingMode(_ mode: VellumWritingMode) {
+    private func setWritingMode(_ mode: ShaleWritingMode) {
         guard mode != writingMode, viewMode != .preview else { return }
         if mode == .zen {
             preZenColumns = columnVisibility
@@ -258,10 +258,10 @@ struct ContentView: View {
                 dismissingKeyboardScreen = nil
             }
             #endif
-            .focusedSceneValue(\.vellumViewMode, layoutSelection)
-            .focusedSceneValue(\.vellumWritingMode, viewMode == .preview ? nil : writingModeSelection)
-            .focusedSceneValue(\.vellumFindAction, openFind)
-            .focusedSceneValue(\.vellumCommandPaletteAction, openPalette)
+            .focusedSceneValue(\.shaleViewMode, layoutSelection)
+            .focusedSceneValue(\.shaleWritingMode, viewMode == .preview ? nil : writingModeSelection)
+            .focusedSceneValue(\.shaleFindAction, openFind)
+            .focusedSceneValue(\.shaleCommandPaletteAction, openPalette)
             .onChange(of: find.options) {
                 if showFind { refreshFind() }
             }
@@ -462,7 +462,7 @@ struct ContentView: View {
 
     private var modePicker: some View {
         Picker("Mode", selection: layoutSelection) {
-            ForEach(VellumViewMode.allCases) { mode in
+            ForEach(ShaleViewMode.allCases) { mode in
                 Text(mode.rawValue).tag(mode)
             }
         }
@@ -472,7 +472,7 @@ struct ContentView: View {
 
     private var writingModePicker: some View {
         Picker("Writing Mode", selection: writingModeSelection) {
-            ForEach(VellumWritingMode.allCases) { mode in
+            ForEach(ShaleWritingMode.allCases) { mode in
                 Text(mode.rawValue).tag(mode)
             }
         }
@@ -482,7 +482,7 @@ struct ContentView: View {
 
     private var themePicker: some View {
         Picker("Theme", selection: themeSelection) {
-            ForEach(VellumTheme.allCases) { theme in
+            ForEach(ShaleTheme.allCases) { theme in
                 Text(theme.rawValue).tag(theme)
             }
         }

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VellumCore
+@testable import ShaleCore
 
 @Suite("Markdown writing tools")
 struct MarkdownWritingToolsTests {
@@ -98,7 +98,7 @@ struct MarkdownWritingToolsTests {
         let fm = FileManager.default
         // A disk-backed fixture independent of the process temporary directory.
         let cache = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let root = cache.appendingPathComponent("VellumCoreTests-\(UUID().uuidString)", isDirectory: true)
+        let root = cache.appendingPathComponent("ShaleCoreTests-\(UUID().uuidString)", isDirectory: true)
         let folder = root.appendingPathComponent("docs", isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
