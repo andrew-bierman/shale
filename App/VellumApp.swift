@@ -3,6 +3,7 @@ import VellumCore
 
 @main
 struct VellumApp: App {
+    @FocusedValue(\.documentActions) private var documentActions
     @FocusedValue(\.vellumViewMode) private var viewMode
     @FocusedValue(\.vellumWritingMode) private var writingMode
     @FocusedValue(\.vellumFindAction) private var findAction
@@ -13,6 +14,16 @@ struct VellumApp: App {
             DocumentWorkspace(document: file.$document, fileURL: file.fileURL)
         }
         .commands {
+            #if os(macOS)
+            CommandGroup(after: .saveItem) {
+                ForEach(DocumentAction.allCases, id: \.self) { action in
+                    if action == .copyFormatted { Divider() }
+                    Button(action.title) { documentActions?.run(action) }
+                        .disabled(documentActions?.canRun != true)
+                }
+            }
+            #endif
+
             CommandGroup(after: .textEditing) {
                 Button("Find & Replace…") {
                     findAction?()
