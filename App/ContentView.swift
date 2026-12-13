@@ -553,7 +553,7 @@ struct ContentView: View {
         let showsEditor = viewMode != .preview
         let showsSplitPreview = viewMode == .split && showBothPanes && writingMode != .zen
 
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             if showsEditor {
                 editorPane
             }
@@ -606,24 +606,74 @@ struct ContentView: View {
     @ViewBuilder
     private var previewPane: some View {
         if showsOutline {
-            OutlinePreview(
-                markdown: document.text,
-                headings: headings,
-                token: navigationToken,
-                toggleTask: {
-                    if isEditable {
-                        document.text = TaskListEditor.toggleTask(in: document.text, at: $0)
+            if document.text.contains("$") || document.text.localizedCaseInsensitiveContains("mermaid") {
+                PreviewBody(markdown: document.text)
+            } else {
+                OutlinePreview(
+                    markdown: document.text,
+                    headings: headings,
+                    token: navigationToken,
+                    toggleTask: {
+                        if isEditable {
+                            document.text = TaskListEditor.toggleTask(in: document.text, at: $0)
+                        }
+                    },
+                    reveal: { token, scroll in
+                        consume(token, in: .preview) { scroll($0.heading.id) }
                     }
-                },
-                reveal: { token, scroll in
-                    consume(token, in: .preview) { scroll($0.heading.id) }
-                }
-            )
+                )
+            }
         } else {
             ScrollView {
                 WikiPreview(text: document.text, fileURL: fileURL)
                     .padding(16)
             }
         }
+    }
+}
+
+
+private struct PreviewBody: View {
+    let markdown: String
+
+    @State private var richBlocks: [PreviewBlock]?
+
+    var body: some View {
+        Group {
+            if let richBlocks {
+                RichPreview(blocks: richBlocks) { nativePreview }
+            } else {
+                nativePreview
+            }
+        }
+        .task(id: markdown) {
+            let source = markdown
+            // Ordinary documents stay on the native path without initializing WebKit.
+            guard source.contains("$") || source.localizedCaseInsensitiveContains("mermaid") else {
+                richBlocks = nil
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let blocks = await Task.detached(priority: .userInitiated) { PreviewParser.parse(source) }.value
+            guard !Task.isCancelled else { return }
+            richBlocks = blocks.contains(where: \.containsRichContent) ? blocks : nil
+        }
+    }
+
+    private var nativePreview: some View {
+        nativeText
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var nativeText: Text {
+        if let attributed = try? AttributedString(
+            markdown: markdown,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            return Text(attributed)
+        }
+        return Text(markdown)
     }
 }
