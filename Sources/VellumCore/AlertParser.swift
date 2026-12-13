@@ -105,7 +105,7 @@ public enum AlertParser {
         return alerts
     }
 
-    private static func matchAlertHeader(_ content: String) -> AlertKind? {
+    static func matchAlertHeader(_ content: String) -> AlertKind? {
         let trimmed = content.trimmingCharacters(in: .whitespaces)
         guard trimmed.hasPrefix("[!") && trimmed.hasSuffix("]") else {
             return nil

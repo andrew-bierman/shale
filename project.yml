@@ -16,6 +16,10 @@ targets:
       - iOS
     sources:
       - path: App
+        excludes: [PreviewAssets]
+      - path: App/PreviewAssets
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: VellumCore
     settings:

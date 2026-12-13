@@ -15,12 +15,16 @@ let package = Package(
         )
     ],
     dependencies: [
-        .package(url: "https://github.com/appstefan/HighlightSwift.git", exact: "1.2.0")
+        .package(url: "https://github.com/appstefan/HighlightSwift.git", exact: "1.2.0"),
+        .package(url: "https://github.com/swiftlang/swift-markdown.git", exact: "0.6.0")
     ],
     targets: [
         .target(
             name: "VellumCore",
-            dependencies: [.product(name: "HighlightSwift", package: "HighlightSwift")]
+            dependencies: [
+                .product(name: "HighlightSwift", package: "HighlightSwift"),
+                .product(name: "Markdown", package: "swift-markdown")
+            ]
         ),
         .testTarget(
             name: "VellumCoreTests",
