@@ -101,6 +101,75 @@ struct VellumCoreTests {
         #expect(updated == "- [x] Alpha\r\n- [x] Beta\r\n")
     }
 
+    @Test("Split preview task targeting preserves line endings and Unicode",
+          arguments: ["\n", "\r\n"])
+    func taskStateRangeMatchesPreviewLine(ending: String) throws {
+        let source = "Lead 📝\u{2028}- [ ] decoy\(ending)- [ ] target\(ending)+ [X] done\(ending)"
+        let expected = "Lead 📝\u{2028}- [ ] decoy\(ending)- [x] target\(ending)+ [X] done\(ending)"
+        let tasks = TaskListEditor.parse(source)
+        #expect(tasks.map(\.lineNumber) == [2, 3])
+        #expect(tasks.map(\.text) == ["target", "done"])
+
+        let task = try #require(tasks.first)
+        let range = try #require(TaskListEditor.taskStateRange(in: source, onLine: task.lineNumber))
+        let edited = (source as NSString).replacingCharacters(in: range, with: "x")
+        #expect(edited.utf8.elementsEqual(expected.utf8))
+        #expect(TaskListEditor.toggleTask(in: source, at: task.index).utf8.elementsEqual(expected.utf8))
+    }
+
+    @Test("Deferred task targeting follows a shifted checkbox",
+          arguments: ["\n", "\r\n"])
+    func deferredTaskRangeFollowsUniqueTarget(ending: String) throws {
+        let original = "- [ ] target\(ending)"
+        let current = "- [ ] decoy\(ending)📝\(ending)- [ ] target\(ending)"
+        let expected = "- [ ] decoy\(ending)📝\(ending)- [x] target\(ending)"
+        let task = try #require(TaskListEditor.parse(original).first)
+        let range = try #require(TaskListEditor.taskStateRange(for: task, renderedIn: original, current: current))
+        let edited = (current as NSString).replacingCharacters(in: range, with: "x")
+        #expect(edited.utf8.elementsEqual(expected.utf8))
+    }
+
+    @Test("Deferred task targeting cannot follow a title to a different row",
+          arguments: ["\n", "\r\n"])
+    func deferredTaskRangeRejectsTransferredTitle(ending: String) throws {
+        let original = "# First\(ending)- [ ] target\(ending)# Second\(ending)- [ ] decoy\(ending)"
+        let committed = "# First\(ending)- [ ] renamed\(ending)# Second\(ending)- [ ] target\(ending)"
+        let task = try #require(TaskListEditor.parse(original).first)
+        let range = TaskListEditor.taskStateRange(for: task, renderedIn: original, current: committed)
+        let result = range.map { (committed as NSString).replacingCharacters(in: $0, with: "x") } ?? committed
+        #expect(range == nil)
+        #expect(result.utf8.elementsEqual(committed.utf8))
+    }
+
+    @Test("Deferred task targeting preserves an untouched row before an edit")
+    func deferredTaskRangeKeepsUntouchedPrefix() throws {
+        let original = "- [ ] target\n- [ ] before\n"
+        let current = "- [ ] target\n- [ ] after\n"
+        let task = try #require(TaskListEditor.parse(original).first)
+        let range = try #require(TaskListEditor.taskStateRange(for: task, renderedIn: original, current: current))
+        #expect((current as NSString).replacingCharacters(in: range, with: "x") == "- [x] target\n- [ ] after\n")
+    }
+
+    @Test("Unchanged Markdown keeps the clicked duplicate's line")
+    func deferredTaskRangeKeepsUnchangedDuplicate() throws {
+        let original = "- [ ] target\n- [ ] target\n"
+        let task = try #require(TaskListEditor.parse(original).last)
+        let range = try #require(TaskListEditor.taskStateRange(for: task, renderedIn: original, current: original))
+        #expect((original as NSString).replacingCharacters(in: range, with: "x") == "- [ ] target\n- [x] target\n")
+    }
+
+    @Test("Deferred tasks with an ambiguous or missing target are skipped")
+    func deferredTaskRangeRejectsAmbiguousOrMissingTarget() throws {
+        let original = "- [ ] target\n"
+        let duplicate = "- [ ] target\n- [x] target\n"
+        let task = try #require(TaskListEditor.parse(original).first)
+        let duplicateTask = try #require(TaskListEditor.parse(duplicate).first)
+        #expect(TaskListEditor.taskStateRange(for: task, renderedIn: original, current: duplicate) == nil)
+        #expect(TaskListEditor.taskStateRange(for: duplicateTask, renderedIn: duplicate, current: original) == nil)
+        #expect(TaskListEditor.taskStateRange(for: task, renderedIn: original, current: "- [ ] decoy\n") == nil)
+        #expect(TaskListEditor.taskStateRange(for: task, renderedIn: original, current: "```\n- [ ] target\n```\n") == nil)
+    }
+
     @Test("AlertParser extracts all five GitHub alert types")
     func alertParserExtractsAlerts() {
         let md = """
