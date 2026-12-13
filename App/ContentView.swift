@@ -40,15 +40,18 @@ extension FocusedValues {
 
 struct ContentView: View {
     @Binding var document: MarkdownDocument
-    let fileURL: URL?
+    var fileURL: URL?
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var viewMode: VellumViewMode = .split
     @State private var selectedHeadingID: String?
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
-    @State private var compactColumn: NavigationSplitViewColumn = .detail
     @State private var showCompactOutline = false
-    @State private var pendingOutlineHeading: (heading: OutlineHeading, version: DocumentSourceVersion)?
+    @State private var waitForOutlineDismissal = false
+    @State private var outlineWidth = 240.0
+    @State private var navigation = OutlineNavigation()
+    @State private var outlineSourceRevision: UInt64 = 0
+
     @State private var find = DocumentFind()
     @State private var showFind = false
     @State private var findFocusRequest = UUID()
@@ -64,16 +67,16 @@ struct ContentView: View {
         DocumentSourceVersion(documentID: document.identity, revision: document.sourceRevision)
     }
 
+    private var outlineSourceVersion: OutlineNavigation.SourceVersion {
+        .init(documentID: document.identity, revision: outlineSourceRevision)
+    }
+
     private var headings: [OutlineHeading] {
         OutlineParser.parse(document.text)
     }
 
-    private var tasks: [TaskListItem] {
-        TaskListEditor.parse(document.text)
-    }
-
-    private var alerts: [GitHubAlert] {
-        AlertParser.parse(document.text)
+    private var navigationToken: UUID? {
+        waitForOutlineDismissal ? nil : navigation.request?.token
     }
 
     private var documentTitle: String {
@@ -81,99 +84,155 @@ struct ContentView: View {
     }
 
     var body: some View {
-        workspaceNavigation
-        .focusedSceneValue(\.vellumViewMode, $viewMode)
-        .focusedSceneValue(\.vellumFindAction, openFind)
-        .focusedSceneValue(\.vellumCommandPaletteAction, openPalette)
-        .onChange(of: find.options) {
-            if showFind { refreshFind() }
-        }
-        .onChange(of: sourceVersion) {
-            replacementMessage = nil
-            if showFind, !find.isCurrent(for: sourceVersion), !find.hasRequest(for: sourceVersion) {
-                refreshFind(startingAt: find.range?.location ?? 0, switchToEditor: false)
-            } else if !showFind {
-                reveal = nil
-                selectedHeadingID = nil
+        adaptiveWorkspace
+            .focusedSceneValue(\.vellumViewMode, $viewMode)
+            .focusedSceneValue(\.vellumFindAction, openFind)
+            .focusedSceneValue(\.vellumCommandPaletteAction, openPalette)
+            .onChange(of: find.options) {
+                if showFind { refreshFind() }
             }
-        }
-        .onChange(of: fileURL) {
-            closeFind()
-            find = DocumentFind()
-            selectedHeadingID = nil
-            editorFocusRequest = nil
-            pendingCommand = nil
-            pendingOutlineHeading = nil
-            showCompactOutline = false
-            restoreEditorFocus = false
-            showCommandPalette = false
-        }
-        .sheet(isPresented: $showCommandPalette, onDismiss: finishPalette) {
-            let version = sourceVersion
-            DocumentCommandPalette(headings: headings, sourceVersion: version, choose: { command in
-                pendingCommand = (command, version)
+            .onChange(of: sourceVersion) {
+                replacementMessage = nil
+                outlineSourceRevision &+= 1
+                navigation.sourceDidChange(to: outlineSourceVersion)
+                if showFind, !find.isCurrent(for: sourceVersion), !find.hasRequest(for: sourceVersion) {
+                    refreshFind(startingAt: find.range?.location ?? 0, switchToEditor: false)
+                } else if !showFind {
+                    reveal = nil
+                    selectedHeadingID = nil
+                }
+            }
+            .onChange(of: navigationToken) {
+                revealOutlineInEditorIfNeeded()
+            }
+            .onChange(of: viewMode) {
+                revealOutlineInEditorIfNeeded()
+            }
+            .onChange(of: fileURL) {
+                closeFind()
+                find = DocumentFind()
+                navigation.sourceDidChange(to: outlineSourceVersion)
+                selectedHeadingID = nil
+                editorFocusRequest = nil
+                pendingCommand = nil
+                showCompactOutline = false
+                waitForOutlineDismissal = false
+                restoreEditorFocus = false
                 showCommandPalette = false
-            }, dismiss: { showCommandPalette = false })
-        }
+            }
+            .sheet(isPresented: $showCommandPalette, onDismiss: finishPalette) {
+                let version = sourceVersion
+                DocumentCommandPalette(headings: headings, sourceVersion: version, choose: { command in
+                    pendingCommand = (command, version)
+                    showCommandPalette = false
+                }, dismiss: { showCommandPalette = false })
+            }
     }
 
     @ViewBuilder
-    private var workspaceNavigation: some View {
+    private var adaptiveWorkspace: some View {
         #if os(macOS)
-        splitWorkspace
-        #else
-        if horizontalSizeClass == .compact {
-            detail
-                .navigationTitle(documentTitle)
-                .navigationBarTitleDisplayMode(.inline)
-                .sheet(isPresented: $showCompactOutline, onDismiss: {
-                    if let pendingOutlineHeading, pendingOutlineHeading.version == sourceVersion {
-                        jump(to: pendingOutlineHeading.heading)
-                    }
-                    pendingOutlineHeading = nil
-                }) {
-                    let version = sourceVersion
-                    VStack(spacing: 0) {
-                        HStack {
-                            Text("Outline").font(.headline)
-                            Spacer()
-                            Button("Done") { showCompactOutline = false }
-                        }
-                        .padding(16)
-                        outline { heading in
-                            pendingOutlineHeading = (heading, version)
-                            showCompactOutline = false
-                        }
-                    }
-                    .presentationDragIndicator(.visible)
-                }
-        } else {
-            splitWorkspace
-        }
-        #endif
-    }
-
-    private var splitWorkspace: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
-            outline(activate: jump)
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            outline()
                 .navigationTitle("Outline")
+                .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 360)
         } detail: {
             detail
+                .frame(minWidth: 320)
                 .navigationTitle(documentTitle)
-                #if os(macOS)
                 .toolbar {
                     ToolbarItem(placement: .principal) { modePicker }
                     ToolbarItemGroup(placement: .primaryAction) { documentActions }
                 }
-                #else
-                .navigationBarTitleDisplayMode(.inline)
-                #endif
         }
+        #else
+        GeometryReader { geometry in
+            let maxWidth = min(360, floor(geometry.size.width - 321))
+            if horizontalSizeClass != .compact, maxWidth > 180 {
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Outline")
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding([.horizontal, .top], 16)
+                        outline()
+                        Slider(
+                            value: Binding(
+                                get: { min(outlineWidth, maxWidth) },
+                                set: { outlineWidth = $0 }
+                            ),
+                            in: 180...maxWidth
+                        )
+                        .accessibilityLabel("Outline width")
+                        .accessibilityValue("\(Int(min(outlineWidth, maxWidth))) points")
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
+                    }
+                    .frame(width: min(outlineWidth, maxWidth))
+                    Divider()
+                    mobileDetail(compact: false)
+                }
+            } else {
+                mobileDetail(compact: true)
+            }
+        }
+        .navigationTitle(documentTitle)
+        .sheet(isPresented: $showCompactOutline, onDismiss: {
+            waitForOutlineDismissal = false
+            revealOutlineInEditorIfNeeded()
+        }) {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Outline")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Done") { showCompactOutline = false }
+                }
+                .padding(16)
+                outline { showCompactOutline = false }
+            }
+            .presentationDragIndicator(.visible)
+        }
+        #endif
     }
 
-    private func outline(activate: @escaping (OutlineHeading) -> Void) -> some View {
+    #if !os(macOS)
+    private func mobileDetail(compact: Bool) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                if compact {
+                    Button {
+                        waitForOutlineDismissal = true
+                        showCompactOutline = true
+                    } label: {
+                        Label("Outline", systemImage: "list.bullet.indent")
+                            .labelStyle(.iconOnly)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                }
+                Spacer(minLength: 0)
+                modePicker
+                Spacer(minLength: 0)
+                documentActions
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            Divider()
+            detail
+        }
+    }
+    #endif
+
+    private func outline(afterActivation: @escaping () -> Void = {}) -> some View {
         List(headings) { heading in
-            Button { activate(heading) } label: {
+            Button {
+                closeFind()
+                navigation.activate(heading, in: outlineSourceVersion)
+                selectedHeadingID = heading.id
+                afterActivation()
+            } label: {
                 Text(heading.title)
                     .font(heading.level == 1 ? .headline : .body)
                     .padding(.leading, CGFloat(heading.level - 1) * 12)
@@ -181,26 +240,13 @@ struct ContentView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .listRowBackground(selectedHeadingID == heading.id ? Color.accentColor.opacity(0.16) : Color.clear)
             .accessibilityAddTraits(selectedHeadingID == heading.id ? .isSelected : [])
         }
     }
 
     private var detail: some View {
         VStack(spacing: 0) {
-            #if !os(macOS)
-            HStack(spacing: 10) {
-                if horizontalSizeClass == .compact {
-                    documentAction("Outline", icon: "list.bullet.indent") {
-                        showCompactOutline = true
-                    }
-                }
-                modePicker
-                Spacer(minLength: 0)
-                documentActions
-            }
-            .padding(.horizontal, 12)
-            Divider()
-            #endif
             if showFind {
                 DocumentFindBar(
                     find: find, version: sourceVersion, focusRequest: findFocusRequest, move: moveFind,
@@ -214,7 +260,9 @@ struct ContentView: View {
                 }
                 Divider()
             }
-            workspaceView
+            GeometryReader { geometry in
+                workspaceView(showBothPanes: geometry.size.width >= 500)
+            }
         }
     }
 
@@ -247,7 +295,6 @@ struct ContentView: View {
 
     private func openFind() {
         editorAccess.resignFocus()
-        compactColumn = .detail
         showFind = true
         findFocusRequest = UUID()
         refreshFind(startingAt: find.range?.location ?? 0, switchToEditor: false)
@@ -298,16 +345,26 @@ struct ContentView: View {
 
     private func showEditor() {
         if viewMode == .preview { viewMode = .edit }
-        compactColumn = .detail
     }
 
     private func jump(to heading: OutlineHeading) {
-        let source = document.text
-        guard headings.contains(heading), let range = OutlineParser.sourceRange(for: heading, in: source) else { return }
         closeFind()
+        navigation.activate(heading, in: outlineSourceVersion)
         selectedHeadingID = heading.id
-        reveal = SourceReveal(source: source, range: range)
-        showEditor()
+    }
+
+    private func revealOutlineInEditorIfNeeded() {
+        guard let token = navigationToken, viewMode != .preview else { return }
+        consume(token, in: .editor) { target in
+            reveal = SourceReveal(source: document.text, range: target.sourceRange)
+            return true
+        }
+    }
+
+    private func consume(
+        _ token: UUID, in pane: OutlineNavigation.Pane, whenReady: (OutlineTarget) -> Bool
+    ) {
+        _ = navigation.consume(token, in: pane, source: outlineSourceVersion, markdown: document.text, whenReady: whenReady)
     }
 
     private func openPalette() {
@@ -330,7 +387,6 @@ struct ContentView: View {
         switch pendingCommand.command {
         case .mode(let mode):
             viewMode = mode
-            compactColumn = .detail
         case .heading(let heading, let version):
             if version == sourceVersion { jump(to: heading) }
             else { restorePaletteFocus() }
@@ -350,14 +406,15 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private var workspaceView: some View {
-        let splitPanes = viewMode == .split && horizontalSizeClass != .compact
+    private func workspaceView(showBothPanes: Bool) -> some View {
         HStack(spacing: 0) {
             if viewMode != .preview {
                 editorPane
             }
-            if splitPanes { Divider() }
-            if viewMode == .preview || splitPanes {
+            if viewMode == .split, showBothPanes {
+                Divider()
+            }
+            if viewMode == .preview || (viewMode == .split && showBothPanes) {
                 previewPane
             }
         }
@@ -379,61 +436,14 @@ struct ContentView: View {
     }
 
     private var previewPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if !alerts.isEmpty {
-                    ForEach(alerts) { alert in
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: alert.kind.systemImageName)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(alert.kind.displayTitle)
-                                    .font(.headline)
-                                Text(alert.body)
-                                    .font(.subheadline)
-                            }
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
-                    }
-                }
-
-                if !tasks.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Tasks")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        ForEach(tasks) { task in
-                            Button {
-                                document.text = TaskListEditor.toggleTask(in: document.text, at: task.index)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: task.isChecked ? "checkmark.square.fill" : "square")
-                                    Text(task.text)
-                                        .strikethrough(task.isChecked)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.bottom, 6)
-                }
-
-                if let attributed = try? AttributedString(
-                    markdown: document.text,
-                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-                ) {
-                    Text(attributed)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Text(document.text)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+        OutlinePreview(
+            markdown: document.text,
+            headings: headings,
+            token: navigationToken,
+            toggleTask: { document.text = TaskListEditor.toggleTask(in: document.text, at: $0) },
+            reveal: { token, scroll in
+                consume(token, in: .preview) { scroll($0.heading.id) }
             }
-            .padding(16)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        )
     }
 }

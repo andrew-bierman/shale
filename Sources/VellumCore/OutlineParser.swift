@@ -22,16 +22,29 @@ public struct OutlineHeading: Identifiable, Hashable, Sendable {
 public enum OutlineParser {
     /// Extracts headings from Markdown text, ignoring lines inside fenced code blocks.
     public static func parse(_ markdown: String) -> [OutlineHeading] {
+        parse(lines: MarkdownSourceLine.split(markdown))
+    }
+
+    /// Resolves an exact line and slug against the current Markdown text.
+    public static func resolve(lineNumber: Int, slug: String, in markdown: String) -> OutlineTarget? {
+        let lines = MarkdownSourceLine.split(markdown)
+        guard lineNumber > 0, lineNumber <= lines.count,
+              let heading = parse(lines: lines).first(where: {
+                  $0.lineNumber == lineNumber && $0.slug == slug
+              }) else { return nil }
+        return OutlineTarget(heading: heading, sourceRange: lines[lineNumber - 1].utf16Range)
+    }
+
+    private static func parse(lines: [MarkdownSourceLine]) -> [OutlineHeading] {
         var headings: [OutlineHeading] = []
         var slugCounts: [String: Int] = [:]
         var activeFence: Character?
         var activeFenceLength = 0
 
-        for (index, rawLine) in sourceLines(markdown).enumerated() {
-            let line = String(rawLine)
-            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
-
-            if let fence = parseFence(trimmed) {
+        for (index, sourceLine) in lines.enumerated() {
+            let content = sourceLine.content
+            let line = content.hasSuffix("\r") ? content.dropLast() : content
+            if let fence = parseFence(line) {
                 if let current = activeFence {
                     if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
                         activeFence = nil
@@ -96,7 +109,7 @@ public enum OutlineParser {
         return result.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     }
 
-    private static func parseATXHeading(_ line: String) -> (level: Int, title: String)? {
+    private static func parseATXHeading(_ line: Substring) -> (level: Int, title: String)? {
         // Up to 3 leading spaces are allowed for ATX headings in CommonMark.
         var leadingSpaces = 0
         var idx = line.startIndex
@@ -135,7 +148,10 @@ public enum OutlineParser {
         return (level, title)
     }
 
-    private static func parseFence(_ trimmed: Substring) -> (char: Character, length: Int, isClosing: Bool)? {
+    private static func parseFence(_ line: Substring) -> (char: Character, length: Int, isClosing: Bool)? {
+        let indent = line.prefix { $0 == " " }
+        guard indent.count < 4 else { return nil }
+        let trimmed = line.dropFirst(indent.count)
         guard let first = trimmed.first, first == "`" || first == "~" else {
             return nil
         }
