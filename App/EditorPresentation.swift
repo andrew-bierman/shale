@@ -1,5 +1,5 @@
 import SwiftUI
-import VellumCore
+import ShaleCore
 #if os(macOS)
 import AppKit
 #else
@@ -50,14 +50,14 @@ final class EditorScrollView: NSScrollView {
 }
 
 final class MacMarkdownTextView: NSTextView {
-    private var mode: VellumWritingMode = .normal
+    private var mode: ShaleWritingMode = .normal
     private var palette: EditorPalette?
     private var appliedPalette: EditorPalette?
     private var highContrast = false
     private var presentationScheduled = false
     private var manuallyScrolled = false
 
-    func configure(mode: VellumWritingMode, palette: EditorPalette, highContrast: Bool) {
+    func configure(mode: ShaleWritingMode, palette: EditorPalette, highContrast: Bool) {
         guard self.mode != mode || self.palette != palette || self.highContrast != highContrast else { return }
         if self.mode != mode { manuallyScrolled = false }
         self.mode = mode
@@ -138,7 +138,7 @@ final class MacMarkdownTextView: NSTextView {
 }
 #else
 final class MobileMarkdownTextView: UITextView {
-    private var mode: VellumWritingMode = .normal
+    private var mode: ShaleWritingMode = .normal
     private var palette: EditorPalette?
     private var appliedPalette: EditorPalette?
     private var highContrast = false
@@ -148,7 +148,7 @@ final class MobileMarkdownTextView: UITextView {
     private var manuallyScrolled = false
     private let focusMarker = CAShapeLayer()
 
-    func configure(mode: VellumWritingMode, palette: EditorPalette, highContrast: Bool) {
+    func configure(mode: ShaleWritingMode, palette: EditorPalette, highContrast: Bool) {
         guard self.mode != mode || self.palette != palette || self.highContrast != highContrast else { return }
         if self.mode != mode { manuallyScrolled = false }
         self.mode = mode

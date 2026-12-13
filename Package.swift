@@ -3,15 +3,15 @@
 import PackageDescription
 
 let package = Package(
-    name: "VellumCore",
+    name: "ShaleCore",
     platforms: [
         .macOS(.v15),
         .iOS(.v18)
     ],
     products: [
         .library(
-            name: "VellumCore",
-            targets: ["VellumCore"]
+            name: "ShaleCore",
+            targets: ["ShaleCore"]
         )
     ],
     dependencies: [
@@ -20,15 +20,15 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "VellumCore",
+            name: "ShaleCore",
             dependencies: [
                 .product(name: "HighlightSwift", package: "HighlightSwift"),
                 .product(name: "Markdown", package: "swift-markdown")
             ]
         ),
         .testTarget(
-            name: "VellumCoreTests",
-            dependencies: ["VellumCore"]
+            name: "ShaleCoreTests",
+            dependencies: ["ShaleCore"]
         )
     ]
 )

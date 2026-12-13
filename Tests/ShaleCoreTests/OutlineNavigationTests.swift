@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import VellumCore
+import ShaleCore
 
 struct OutlineNavigationTests {
     @Test("Outline and editor agree on exact occurrences and UTF-16 ranges", arguments: ["\n", "\r\n"])

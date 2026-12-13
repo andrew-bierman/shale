@@ -9,8 +9,8 @@ public enum MarkdownPDFRenderer {
 
         public var errorDescription: String? {
             switch self {
-            case .invalidContext: "Vellum could not create the PDF."
-            case .paginationStalled: "Vellum could not fit the remaining text on a PDF page."
+            case .invalidContext: "Shale could not create the PDF."
+            case .paginationStalled: "Shale could not fit the remaining text on a PDF page."
             }
         }
     }

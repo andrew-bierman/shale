@@ -1,5 +1,5 @@
 import SwiftUI
-import VellumCore
+import ShaleCore
 
 struct OutlinePreview: View {
     let markdown: String

@@ -1,14 +1,14 @@
-name: Vellum
+name: Shale
 options:
   bundleIdPrefix: com.andrewbierman
   deploymentTarget:
     macOS: "15.0"
     iOS: "18.0"
 packages:
-  VellumCore:
+  ShaleCore:
     path: .
 targets:
-  Vellum:
+  Shale:
     type: application
     platform: auto
     supportedDestinations:
@@ -21,16 +21,16 @@ targets:
         type: folder
         buildPhase: resources
     dependencies:
-      - package: VellumCore
+      - package: ShaleCore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.vellum
+        PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.shale
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Vellum
+        INFOPLIST_KEY_CFBundleDisplayName: Shale
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

@@ -1,13 +1,13 @@
 import SwiftUI
-import VellumCore
+import ShaleCore
 
 @main
-struct VellumApp: App {
+struct ShaleApp: App {
     @FocusedValue(\.documentActions) private var documentActions
-    @FocusedValue(\.vellumViewMode) private var viewMode
-    @FocusedValue(\.vellumWritingMode) private var writingMode
-    @FocusedValue(\.vellumFindAction) private var findAction
-    @FocusedValue(\.vellumCommandPaletteAction) private var commandPaletteAction
+    @FocusedValue(\.shaleViewMode) private var viewMode
+    @FocusedValue(\.shaleWritingMode) private var writingMode
+    @FocusedValue(\.shaleFindAction) private var findAction
+    @FocusedValue(\.shaleCommandPaletteAction) private var commandPaletteAction
 
     var body: some Scene {
         DocumentGroup(newDocument: MarkdownDocument()) { file in
@@ -52,7 +52,7 @@ struct VellumApp: App {
                 .disabled(viewMode == nil)
 
                 Menu("Writing Mode") {
-                    ForEach(VellumWritingMode.allCases) { mode in
+                    ForEach(ShaleWritingMode.allCases) { mode in
                         Button(mode.rawValue) {
                             writingMode?.wrappedValue = mode
                         }

@@ -1,5 +1,5 @@
 import SwiftUI
-import VellumCore
+import ShaleCore
 
 @MainActor
 private protocol MarkdownTextInput: AnyObject {

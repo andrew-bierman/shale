@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VellumCore
+@testable import ShaleCore
 
 struct MarkdownHTMLRendererTests {
     @Test func rendersStandaloneUTF8WithSemanticFormatting() throws {

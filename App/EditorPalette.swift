@@ -7,7 +7,7 @@ import UIKit
 typealias EditorColor = UIColor
 #endif
 
-enum VellumTheme: String, CaseIterable, Identifiable {
+enum ShaleTheme: String, CaseIterable, Identifiable {
     case system = "Default"
     case nord = "Nord"
     case solarized = "Solarized"

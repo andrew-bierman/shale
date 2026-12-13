@@ -1,5 +1,5 @@
 import SwiftUI
-import VellumCore
+import ShaleCore
 #if os(macOS)
 import AppKit
 #else
@@ -101,7 +101,7 @@ struct NativeMarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     let isEditing: Bool
     let connection: EditorConnection
-    let mode: VellumWritingMode
+    let mode: ShaleWritingMode
     let palette: EditorPalette
     let highContrast: Bool
 
@@ -207,7 +207,7 @@ struct NativeMarkdownEditor: UIViewRepresentable {
     @Binding var text: String
     let isEditing: Bool
     let connection: EditorConnection
-    let mode: VellumWritingMode
+    let mode: ShaleWritingMode
     let palette: EditorPalette
     let highContrast: Bool
 
