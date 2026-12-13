@@ -4,6 +4,7 @@ import VellumCore
 @main
 struct VellumApp: App {
     @FocusedValue(\.vellumViewMode) private var viewMode
+    @FocusedValue(\.vellumWritingMode) private var writingMode
     @FocusedValue(\.vellumFindAction) private var findAction
     @FocusedValue(\.vellumCommandPaletteAction) private var commandPaletteAction
 
@@ -38,6 +39,15 @@ struct VellumApp: App {
                 }
                 .keyboardShortcut("3", modifiers: .command)
                 .disabled(viewMode == nil)
+
+                Menu("Writing Mode") {
+                    ForEach(VellumWritingMode.allCases) { mode in
+                        Button(mode.rawValue) {
+                            writingMode?.wrappedValue = mode
+                        }
+                    }
+                }
+                .disabled(writingMode == nil)
 
                 Divider()
 

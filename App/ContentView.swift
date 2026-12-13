@@ -1,5 +1,8 @@
 import SwiftUI
 import VellumCore
+#if os(iOS)
+import UIKit
+#endif
 
 enum VellumViewMode: String, CaseIterable, Identifiable, Sendable {
     case preview = "Preview"
@@ -7,6 +10,19 @@ enum VellumViewMode: String, CaseIterable, Identifiable, Sendable {
     case split = "Split"
 
     var id: String { rawValue }
+}
+
+enum VellumWritingMode: String, CaseIterable, Identifiable, Sendable {
+    case normal = "Normal"
+    case focus = "Focus"
+    case typewriter = "Typewriter"
+    case zen = "Zen"
+
+    var id: Self { self }
+}
+
+private struct VellumWritingModeKey: FocusedValueKey {
+    typealias Value = Binding<VellumWritingMode>
 }
 
 private struct VellumViewModeKey: FocusedValueKey {
@@ -22,6 +38,11 @@ private struct VellumCommandPaletteActionKey: FocusedValueKey {
 }
 
 extension FocusedValues {
+    var vellumWritingMode: Binding<VellumWritingMode>? {
+        get { self[VellumWritingModeKey.self] }
+        set { self[VellumWritingModeKey.self] = newValue }
+    }
+
     var vellumViewMode: Binding<VellumViewMode>? {
         get { self[VellumViewModeKey.self] }
         set { self[VellumViewModeKey.self] = newValue }
@@ -43,7 +64,16 @@ struct ContentView: View {
     var fileURL: URL?
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @AppStorage("editorTheme") private var themeName = VellumTheme.system.rawValue
     @State private var viewMode: VellumViewMode = .split
+    @State private var writingMode: VellumWritingMode = .normal
+    #if os(iOS)
+    @State private var dismissingKeyboardScreen: UIScreen?
+    #endif
+    @State private var preZenColumns: NavigationSplitViewVisibility?
+    @State private var editorConnection = EditorConnection()
     @State private var selectedHeadingID: String?
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var showCompactOutline = false
@@ -83,9 +113,70 @@ struct ContentView: View {
         TitleExtractor.extractTitle(from: document.text, fileURL: fileURL)
     }
 
+    private var palette: EditorPalette {
+        (VellumTheme(rawValue: themeName) ?? .system)
+            .palette(dark: colorScheme == .dark, highContrast: contrast == .increased)
+    }
+
+    private var isWritingModePickerDisabled: Bool {
+        #if os(iOS)
+        // Presenting the menu during keyboard dismissal can interrupt UIKit's layout transition.
+        if dismissingKeyboardScreen != nil { return true }
+        #endif
+        return viewMode == .preview
+    }
+
+    private var themeSelection: Binding<VellumTheme> {
+        Binding(get: { VellumTheme(rawValue: themeName) ?? .system }, set: { themeName = $0.rawValue })
+    }
+
+    private var writingModeSelection: Binding<VellumWritingMode> {
+        Binding(get: { writingMode }, set: setWritingMode)
+    }
+
+    private var layoutSelection: Binding<VellumViewMode> {
+        Binding(get: { viewMode }, set: { layout in
+            if writingMode == .zen { setWritingMode(.normal) }
+            viewMode = layout
+        })
+    }
+
+    private func setWritingMode(_ mode: VellumWritingMode) {
+        guard mode != writingMode, viewMode != .preview else { return }
+        if mode == .zen {
+            preZenColumns = columnVisibility
+            columnVisibility = .detailOnly
+        } else if let previous = preZenColumns {
+            columnVisibility = previous
+            preZenColumns = nil
+        }
+        writingMode = mode
+    }
+
     var body: some View {
         adaptiveWorkspace
-            .focusedSceneValue(\.vellumViewMode, $viewMode)
+            #if os(iOS)
+            .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) { event in
+                guard let window = event.object as? UIWindow,
+                      let editor = editorConnection.mobileEditor,
+                      editor.window === window, editor.isFirstResponder else { return }
+                EditorConnection.recordKeyboardOwner(editor)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { event in
+                guard let screen = event.object as? UIScreen, editorConnection.ownsKeyboard(on: screen) else { return }
+                dismissingKeyboardScreen = screen
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { event in
+                guard let screen = event.object as? UIScreen, dismissingKeyboardScreen === screen else { return }
+                dismissingKeyboardScreen = nil
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { event in
+                guard let screen = event.object as? UIScreen, dismissingKeyboardScreen === screen else { return }
+                dismissingKeyboardScreen = nil
+            }
+            #endif
+            .focusedSceneValue(\.vellumViewMode, layoutSelection)
+            .focusedSceneValue(\.vellumWritingMode, viewMode == .preview ? nil : writingModeSelection)
             .focusedSceneValue(\.vellumFindAction, openFind)
             .focusedSceneValue(\.vellumCommandPaletteAction, openPalette)
             .onChange(of: find.options) {
@@ -141,14 +232,23 @@ struct ContentView: View {
                 .frame(minWidth: 320)
                 .navigationTitle(documentTitle)
                 .toolbar {
-                    ToolbarItem(placement: .principal) { modePicker }
-                    ToolbarItemGroup(placement: .primaryAction) { documentActions }
+                    if writingMode != .zen {
+                        ToolbarItem(placement: .principal) {
+                            modePicker.frame(maxWidth: 260)
+                        }
+                        ToolbarItemGroup(placement: .primaryAction) {
+                            writingModePicker
+                            themePicker
+                            documentActions
+                        }
+                    }
                 }
+                .toolbarVisibility(writingMode == .zen ? .hidden : .automatic, for: .windowToolbar)
         }
         #else
         GeometryReader { geometry in
             let maxWidth = min(360, floor(geometry.size.width - 321))
-            if horizontalSizeClass != .compact, maxWidth > 180 {
+            if horizontalSizeClass != .compact, maxWidth > 180, writingMode != .zen {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Outline")
@@ -177,6 +277,7 @@ struct ContentView: View {
             }
         }
         .navigationTitle(documentTitle)
+        .toolbarVisibility(writingMode == .zen ? .hidden : .automatic, for: .navigationBar)
         .sheet(isPresented: $showCompactOutline, onDismiss: {
             waitForOutlineDismissal = false
             revealOutlineInEditorIfNeeded()
@@ -200,26 +301,30 @@ struct ContentView: View {
     #if !os(macOS)
     private func mobileDetail(compact: Bool) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                if compact {
-                    Button {
-                        waitForOutlineDismissal = true
-                        showCompactOutline = true
-                    } label: {
-                        Label("Outline", systemImage: "list.bullet.indent")
-                            .labelStyle(.iconOnly)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+            if writingMode != .zen {
+                HStack {
+                    if compact {
+                        Button {
+                            waitForOutlineDismissal = true
+                            showCompactOutline = true
+                        } label: {
+                            Label("Outline", systemImage: "list.bullet.indent")
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
                     }
+                    Spacer(minLength: 0)
+                    modePicker
+                    Spacer(minLength: 0)
+                    writingModePicker
+                    themePicker
+                    documentActions
                 }
-                Spacer(minLength: 0)
-                modePicker
-                Spacer(minLength: 0)
-                documentActions
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                Divider()
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            Divider()
             detail
         }
     }
@@ -264,16 +369,38 @@ struct ContentView: View {
                 workspaceView(showBothPanes: geometry.size.width >= 500)
             }
         }
+        .foregroundStyle(palette.foreground)
+        .background(palette.surface)
+        .tint(palette.link)
     }
 
     private var modePicker: some View {
-        Picker("Mode", selection: $viewMode) {
+        Picker("Mode", selection: layoutSelection) {
             ForEach(VellumViewMode.allCases) { mode in
                 Text(mode.rawValue).tag(mode)
             }
         }
         .pickerStyle(.segmented)
         .frame(maxWidth: 260)
+    }
+
+    private var writingModePicker: some View {
+        Picker("Writing Mode", selection: writingModeSelection) {
+            ForEach(VellumWritingMode.allCases) { mode in
+                Text(mode.rawValue).tag(mode)
+            }
+        }
+        .pickerStyle(.menu)
+        .disabled(isWritingModePickerDisabled)
+    }
+
+    private var themePicker: some View {
+        Picker("Theme", selection: themeSelection) {
+            ForEach(VellumTheme.allCases) { theme in
+                Text(theme.rawValue).tag(theme)
+            }
+        }
+        .pickerStyle(.menu)
     }
 
     @ViewBuilder
@@ -386,7 +513,7 @@ struct ContentView: View {
         }
         switch pendingCommand.command {
         case .mode(let mode):
-            viewMode = mode
+            layoutSelection.wrappedValue = mode
         case .heading(let heading, let version):
             if version == sourceVersion { jump(to: heading) }
             else { restorePaletteFocus() }
@@ -407,31 +534,52 @@ struct ContentView: View {
 
     @ViewBuilder
     private func workspaceView(showBothPanes: Bool) -> some View {
+        let showsEditor = viewMode != .preview
+        let showsSplitPreview = viewMode == .split && showBothPanes && writingMode != .zen
+
         HStack(spacing: 0) {
-            if viewMode != .preview {
+            if showsEditor {
                 editorPane
             }
-            if viewMode == .split, showBothPanes {
+            if showsSplitPreview {
                 Divider()
             }
-            if viewMode == .preview || (viewMode == .split && showBothPanes) {
+            if showsSplitPreview || !showsEditor {
                 previewPane
+            }
+        }
+        .safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
+            if writingMode == .zen {
+                Button("Exit Zen", systemImage: "arrow.down.right.and.arrow.up.left") {
+                    setWritingMode(.normal)
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+                .padding(8)
             }
         }
     }
 
+    @ViewBuilder
     private var editorPane: some View {
-        SourceEditor(
-            text: $document.text, access: editorAccess,
-            reveal: showFind && !find.isCurrent(for: sourceVersion) ? nil : reveal,
-            highlight: showFind, focusRequest: editorFocusRequest
-        )
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
-            if showFind, find.isCurrent(for: sourceVersion) {
-                revealMatch(switchToEditor: false)
+        if writingMode == .normal || showFind {
+            SourceEditor(
+                text: $document.text, access: editorAccess,
+                reveal: showFind && !find.isCurrent(for: sourceVersion) ? nil : reveal,
+                highlight: showFind, focusRequest: editorFocusRequest
+            )
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                if showFind, find.isCurrent(for: sourceVersion) {
+                    revealMatch(switchToEditor: false)
+                }
             }
+        } else {
+            NativeMarkdownEditor(
+                text: $document.text, isEditing: true, connection: editorConnection,
+                mode: writingMode, palette: palette, highContrast: contrast == .increased
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 

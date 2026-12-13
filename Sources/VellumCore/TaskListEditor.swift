@@ -28,8 +28,8 @@ public enum TaskListEditor {
         var activeFenceLength = 0
 
         let lines = splitLines(markdown)
-        for (lineIndex, lineInfo) in lines.enumerated() {
-            let trimmed = lineInfo.content.drop(while: { $0 == " " || $0 == "\t" })
+        for (lineIndex, line) in lines.enumerated() {
+            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
             if let fence = parseFence(trimmed) {
                 if let current = activeFence {
                     if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
@@ -47,7 +47,7 @@ public enum TaskListEditor {
                 continue
             }
 
-            if let match = matchTaskLine(lineInfo.content) {
+            if let match = matchTaskLine(line) {
                 items.append(
                     TaskListItem(
                         index: items.count,
@@ -72,69 +72,57 @@ public enum TaskListEditor {
 
     /// Toggles the task item on the 1-based `lineNumber`, preserving indentation, marker, and line endings.
     public static func toggleTask(in markdown: String, onLine lineNumber: Int) -> String {
-        let lines = splitLines(markdown)
-        let arrayIndex = lineNumber - 1
-        guard arrayIndex >= 0 && arrayIndex < lines.count else {
+        guard let match = taskMatch(in: markdown, onLine: lineNumber) else {
             return markdown
         }
 
-        var target = lines[arrayIndex]
-        guard let match = matchTaskLine(target.content) else {
-            return markdown
-        }
-
-        let replacement = match.isChecked ? " " : "x"
-        target.content.replaceSubrange(match.stateRange, with: replacement)
-
-        var rebuilt = ""
-        rebuilt.reserveCapacity(markdown.count)
-        for (idx, line) in lines.enumerated() {
-            if idx == arrayIndex {
-                rebuilt.append(target.content)
-                rebuilt.append(target.lineEnding)
-            } else {
-                rebuilt.append(line.content)
-                rebuilt.append(line.lineEnding)
-            }
-        }
-        return rebuilt
-    }
-
-    private struct LineSlice {
-        var content: String
-        var lineEnding: String
-    }
-
-    private static func splitLines(_ text: String) -> [LineSlice] {
-        var result: [LineSlice] = []
-        var currentStart = text.startIndex
-        var idx = text.startIndex
-
-        while idx < text.endIndex {
-            if text[idx] == "\r" {
-                let next = text.index(after: idx)
-                if next < text.endIndex && text[next] == "\n" {
-                    result.append(LineSlice(content: String(text[currentStart..<idx]), lineEnding: "\r\n"))
-                    idx = text.index(after: next)
-                    currentStart = idx
-                    continue
-                }
-            } else if text[idx] == "\n" {
-                result.append(LineSlice(content: String(text[currentStart..<idx]), lineEnding: "\n"))
-                idx = text.index(after: idx)
-                currentStart = idx
-                continue
-            }
-            idx = text.index(after: idx)
-        }
-
-        if currentStart < text.endIndex || text.isEmpty {
-            result.append(LineSlice(content: String(text[currentStart..<text.endIndex]), lineEnding: ""))
-        } else if text.hasSuffix("\n") || text.hasSuffix("\r\n") {
-            result.append(LineSlice(content: "", lineEnding: ""))
-        }
-
+        var result = markdown
+        result.replaceSubrange(match.stateRange, with: match.isChecked ? " " : "x")
         return result
+    }
+
+    /// Returns the UTF-16 range of the checkbox state on a 1-based Markdown line.
+    public static func taskStateRange(in markdown: String, onLine lineNumber: Int) -> NSRange? {
+        guard let match = taskMatch(in: markdown, onLine: lineNumber) else { return nil }
+        return NSRange(match.stateRange, in: markdown)
+    }
+
+    /// Resolves a preview click after the native editor may have committed new text.
+    public static func taskStateRange(
+        for task: TaskListItem, renderedIn original: String, current: String
+    ) -> NSRange? {
+        if original.utf8.elementsEqual(current.utf8) {
+            return taskStateRange(in: current, onLine: task.lineNumber)
+        }
+
+        guard uniqueTask(titled: task.text, in: original) == task,
+              let currentTask = uniqueTask(titled: task.text, in: current) else { return nil }
+
+        // Verify that the whole row is part of an unchanged prefix or suffix.
+        let originalLine = splitLines(original)[task.lineNumber - 1]
+        let currentLine = splitLines(current)[currentTask.lineNumber - 1]
+        let unchangedPrefix = original[..<originalLine.endIndex].utf8
+            .elementsEqual(current[..<currentLine.endIndex].utf8)
+        let unchangedSuffix = original[originalLine.startIndex...].utf8
+            .elementsEqual(current[currentLine.startIndex...].utf8)
+        guard unchangedPrefix || unchangedSuffix else { return nil }
+        return taskStateRange(in: current, onLine: currentTask.lineNumber)
+    }
+
+    private static func uniqueTask(titled title: String, in markdown: String) -> TaskListItem? {
+        let matches = parse(markdown).filter { $0.text == title }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    private static func taskMatch(in markdown: String, onLine lineNumber: Int) -> TaskMatch? {
+        guard lineNumber > 0 else { return nil }
+        let lines = splitLines(markdown)
+        guard lineNumber <= lines.count else { return nil }
+        return matchTaskLine(lines[lineNumber - 1])
+    }
+
+    private static func splitLines(_ text: String) -> [Substring] {
+        text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
     }
 
     private struct TaskMatch {
@@ -143,7 +131,7 @@ public enum TaskListEditor {
         let text: String
     }
 
-    private static func matchTaskLine(_ line: String) -> TaskMatch? {
+    private static func matchTaskLine(_ line: Substring) -> TaskMatch? {
         var idx = line.startIndex
         while idx < line.endIndex && (line[idx] == " " || line[idx] == "\t") {
             idx = line.index(after: idx)
