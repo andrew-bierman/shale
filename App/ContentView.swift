@@ -59,6 +59,35 @@ extension FocusedValues {
     }
 }
 
+enum DocumentAction: Hashable, CaseIterable {
+    case savePDF
+    case saveHTML
+    case sharePDF
+    case shareHTML
+    case copyFormatted
+    case copyMarkdown
+
+    var title: String {
+        switch self {
+        case .savePDF: "Save as PDF…"
+        case .saveHTML: "Save as HTML…"
+        case .sharePDF: "Share PDF…"
+        case .shareHTML: "Share HTML…"
+        case .copyFormatted: "Copy as Formatted Text"
+        case .copyMarkdown: "Copy as Markdown"
+        }
+    }
+}
+
+struct FocusedDocumentActions {
+    let canRun: Bool
+    let run: @MainActor (DocumentAction) -> Void
+}
+
+extension FocusedValues {
+    @Entry var documentActions: FocusedDocumentActions?
+}
+
 struct ContentView: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
@@ -95,6 +124,15 @@ struct ContentView: View {
     @State private var pendingCommand: (command: DocumentCommand, version: DocumentSourceVersion)?
     @State private var restoreEditorFocus = false
     @State private var editorSelection = NSRange(location: 0, length: 0)
+    @State private var export: DocumentExport?
+    @State private var isExporting = false
+    @State private var isRendering = false
+    @State private var shareExport: DocumentExport?
+    @State private var actionError: String?
+
+    private var canRunDocumentAction: Bool {
+        !isRendering && export == nil && shareExport == nil && actionError == nil
+    }
 
     private var sourceVersion: DocumentSourceVersion {
         DocumentSourceVersion(documentID: document.identity, revision: document.sourceRevision)
@@ -168,6 +206,38 @@ struct ContentView: View {
                 }
             }
         }
+            .overlay(alignment: .topTrailing) {
+                DocumentShareAnchor(export: shareExport) { error in
+                    shareExport = nil
+                    if let error { report(error) }
+                }
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .focusedSceneValue(\.documentActions, FocusedDocumentActions(
+                canRun: canRunDocumentAction,
+                run: perform
+            ))
+            .fileExporter(
+                isPresented: $isExporting,
+                item: export,
+                contentTypes: export.map { [$0.format.contentType] } ?? [],
+                defaultFilename: export?.basename,
+                onCompletion: { result in
+                    export = nil
+                    if case let .failure(error) = result { report(error) }
+                },
+                onCancellation: { export = nil }
+            )
+            .alert("Document Action Failed", isPresented: Binding(
+                get: { actionError != nil },
+                set: { if !$0 { actionError = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(actionError ?? "")
+            }
             #if os(iOS)
             .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) { event in
                 guard let window = event.object as? UIWindow,
@@ -423,6 +493,17 @@ struct ContentView: View {
     private var documentActions: some View {
         documentAction("Find & Replace", icon: "magnifyingglass", action: openFind)
         documentAction("Command Palette", icon: "command", action: openPalette)
+        Menu {
+            documentActionButtons
+        } label: {
+            Label("Share and Copy", systemImage: "square.and.arrow.up")
+                #if !os(macOS)
+                .labelStyle(.iconOnly)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                #endif
+        }
+        .disabled(!canRunDocumentAction)
     }
 
     private func documentAction(_ title: LocalizedStringKey, icon: String, action: @escaping () -> Void) -> some View {
@@ -548,12 +629,67 @@ struct ContentView: View {
         }
     }
 
+    private var documentActionButtons: some View {
+        ForEach(DocumentAction.allCases, id: \.self) { action in
+            if action == .copyFormatted { Divider() }
+            Button(action.title) { perform(action) }
+        }
+    }
+
+    private func perform(_ action: DocumentAction) {
+        guard canRunDocumentAction else { return }
+        let snapshot = MarkdownExportSnapshot(markdown: document.text, fileURL: fileURL)
+        switch action {
+        case .copyMarkdown:
+            DocumentClipboard.write(text: snapshot.markdown)
+        case .copyFormatted:
+            do {
+                let text = try MarkdownRichTextRenderer.render(MarkdownExportDocument(snapshot: snapshot))
+                DocumentClipboard.write(text: text.plainText, rtf: text.rtf)
+            } catch {
+                report(error)
+            }
+        case .savePDF, .sharePDF:
+            render(snapshot, as: .pdf, share: action == .sharePDF)
+        case .saveHTML, .shareHTML:
+            render(snapshot, as: .html, share: action == .shareHTML)
+        }
+    }
+
+    private func render(_ snapshot: MarkdownExportSnapshot, as format: DocumentExportFormat, share: Bool) {
+        isRendering = true
+        Task {
+            defer { isRendering = false }
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try format.render(MarkdownExportDocument(snapshot: snapshot))
+                }.value
+                let result = DocumentExport(data: data, format: format, basename: snapshot.basename)
+                if share {
+                    shareExport = result
+                } else {
+                    export = result
+                    isExporting = true
+                }
+            } catch {
+                report(error)
+            }
+        }
+    }
+
+    private func report(_ error: Error) {
+        if (error as NSError).code == NSUserCancelledError, (error as NSError).domain == NSCocoaErrorDomain {
+            return
+        }
+        actionError = error.localizedDescription
+    }
+
     @ViewBuilder
     private func workspaceView(showBothPanes: Bool) -> some View {
         let showsEditor = viewMode != .preview
         let showsSplitPreview = viewMode == .split && showBothPanes && writingMode != .zen
 
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             if showsEditor {
                 editorPane
             }
