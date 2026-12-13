@@ -14,9 +14,13 @@ let package = Package(
             targets: ["VellumCore"]
         )
     ],
+    dependencies: [
+        .package(url: "https://github.com/appstefan/HighlightSwift.git", exact: "1.2.0")
+    ],
     targets: [
         .target(
-            name: "VellumCore"
+            name: "VellumCore",
+            dependencies: [.product(name: "HighlightSwift", package: "HighlightSwift")]
         ),
         .testTarget(
             name: "VellumCoreTests",
