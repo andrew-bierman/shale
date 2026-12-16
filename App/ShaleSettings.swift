@@ -292,8 +292,16 @@ struct ShaleSettingsView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if let status = ShaleConfigStore.shared.lastStatusMessage {
+                    Text(status)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer()
+            Button("Reload Config") {
+                ShaleConfigStore.shared.reloadFromDisk()
+            }
             Button("Open config.json") {
                 ShaleConfigStore.shared.openConfigInFinder()
             }

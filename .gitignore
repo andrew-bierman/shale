@@ -5,4 +5,5 @@ DerivedData/
 xcuserdata/
 *.xcworkspace
 Shale.xcodeproj/
+QuickLookExtension/Info.plist
 .env
