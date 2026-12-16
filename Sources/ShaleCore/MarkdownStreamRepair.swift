@@ -90,6 +90,9 @@ public enum MarkdownStreamRepair {
         let lastLineStart = lastNewline.map { markdown.index(after: $0) } ?? markdown.startIndex
         let lastLine = String(markdown[lastLineStart...])
         guard !lastLine.isEmpty else { return markdown }
+        if parseFence(lastLine.drop(while: { $0 == " " || $0 == "\t" })) != nil {
+            return markdown
+        }
 
         let scanStart = skipLeadingBlockPrefix(in: lastLine)
         let chars = Array(lastLine[scanStart...])
