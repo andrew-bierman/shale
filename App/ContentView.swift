@@ -6,6 +6,7 @@ import UIKit
 
 enum ShaleViewMode: String, CaseIterable, Identifiable, Sendable {
     case preview = "Preview"
+    case inline = "Inline"
     case edit = "Edit"
     case split = "Split"
 
@@ -37,6 +38,22 @@ private struct ShaleCommandPaletteActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+private struct ShaleInlineFormatActionKey: FocusedValueKey {
+    typealias Value = (MarkdownFormatAction) -> Void
+}
+
+private struct ShaleToggleFormattingBarKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct ShaleToggleFloatingActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct ShaleSnapTopRightActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 extension FocusedValues {
     var shaleWritingMode: Binding<ShaleWritingMode>? {
         get { self[ShaleWritingModeKey.self] }
@@ -56,6 +73,26 @@ extension FocusedValues {
     var shaleCommandPaletteAction: (() -> Void)? {
         get { self[ShaleCommandPaletteActionKey.self] }
         set { self[ShaleCommandPaletteActionKey.self] = newValue }
+    }
+
+    var shaleInlineFormatAction: ((MarkdownFormatAction) -> Void)? {
+        get { self[ShaleInlineFormatActionKey.self] }
+        set { self[ShaleInlineFormatActionKey.self] = newValue }
+    }
+
+    var shaleToggleFormattingBar: (() -> Void)? {
+        get { self[ShaleToggleFormattingBarKey.self] }
+        set { self[ShaleToggleFormattingBarKey.self] = newValue }
+    }
+
+    var shaleToggleFloatingAction: (() -> Void)? {
+        get { self[ShaleToggleFloatingActionKey.self] }
+        set { self[ShaleToggleFloatingActionKey.self] = newValue }
+    }
+
+    var shaleSnapTopRightAction: (() -> Void)? {
+        get { self[ShaleSnapTopRightActionKey.self] }
+        set { self[ShaleSnapTopRightActionKey.self] = newValue }
     }
 }
 
@@ -129,6 +166,12 @@ struct ContentView: View {
     @State private var isRendering = false
     @State private var shareExport: DocumentExport?
     @State private var actionError: String?
+    @State private var inlineEditorAccess = InlineEditorAccess()
+    @State private var showFormattingBar = false
+    @State private var fileWatcher = DocumentFileWatcher()
+    @State private var isFloating = false
+    @State private var snapTopRightRequest: UUID?
+    @State private var showRichDrawer = true
 
     private var canRunDocumentAction: Bool {
         !isRendering && export == nil && shareExport == nil && actionError == nil
@@ -195,6 +238,27 @@ struct ContentView: View {
     }
 
     var body: some View {
+        workspaceLifecycle(workspaceCore)
+            .focusedSceneValue(\.documentActions, FocusedDocumentActions(
+                canRun: canRunDocumentAction,
+                run: perform
+            ))
+            .focusedSceneValue(\.shaleViewMode, layoutSelection)
+            .focusedSceneValue(\.shaleWritingMode, viewMode == .preview ? nil : writingModeSelection)
+            .focusedSceneValue(\.shaleFindAction, openFind)
+            .focusedSceneValue(\.shaleCommandPaletteAction, openPalette)
+            .focusedSceneValue(\.shaleInlineFormatAction, viewMode == .inline && isEditable ? { inlineEditorAccess.applyFormat($0) } : nil)
+            .focusedSceneValue(\.shaleToggleFormattingBar, viewMode == .inline ? { showFormattingBar.toggle() } : nil)
+            .focusedSceneValue(\.shaleToggleFloatingAction, { isFloating.toggle() })
+            .focusedSceneValue(\.shaleSnapTopRightAction, {
+                isFloating = true
+                snapTopRightRequest = UUID()
+            })
+            .floatingWindowBehavior(isFloating: isFloating, snapTopRightRequest: snapTopRightRequest)
+    }
+
+    @ViewBuilder
+    private var workspaceCore: some View {
         Group {
             if showsOutline {
                 adaptiveWorkspace
@@ -206,62 +270,65 @@ struct ContentView: View {
                 }
             }
         }
-            .overlay(alignment: .topTrailing) {
-                DocumentShareAnchor(export: shareExport) { error in
-                    shareExport = nil
-                    if let error { report(error) }
-                }
-                .frame(width: 1, height: 1)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+        .overlay(alignment: .topTrailing) {
+            DocumentShareAnchor(export: shareExport) { error in
+                shareExport = nil
+                if let error { report(error) }
             }
-            .focusedSceneValue(\.documentActions, FocusedDocumentActions(
-                canRun: canRunDocumentAction,
-                run: perform
-            ))
-            .fileExporter(
-                isPresented: $isExporting,
-                item: export,
-                contentTypes: export.map { [$0.format.contentType] } ?? [],
-                defaultFilename: export?.basename,
-                onCompletion: { result in
-                    export = nil
-                    if case let .failure(error) = result { report(error) }
-                },
-                onCancellation: { export = nil }
-            )
-            .alert("Document Action Failed", isPresented: Binding(
-                get: { actionError != nil },
-                set: { if !$0 { actionError = nil } }
-            )) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(actionError ?? "")
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .fileExporter(
+            isPresented: $isExporting,
+            item: export,
+            contentTypes: export.map { [$0.format.contentType] } ?? [],
+            defaultFilename: export?.basename,
+            onCompletion: { result in
+                export = nil
+                if case let .failure(error) = result { report(error) }
+            },
+            onCancellation: { export = nil }
+        )
+        .alert("Document Action Failed", isPresented: Binding(
+            get: { actionError != nil },
+            set: { if !$0 { actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
+        }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) { event in
+            guard let window = event.object as? UIWindow,
+                  let editor = editorConnection.mobileEditor,
+                  editor.window === window, editor.isFirstResponder else { return }
+            EditorConnection.recordKeyboardOwner(editor)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { event in
+            guard let screen = event.object as? UIScreen, editorConnection.ownsKeyboard(on: screen) else { return }
+            dismissingKeyboardScreen = screen
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { event in
+            guard let screen = event.object as? UIScreen, dismissingKeyboardScreen === screen else { return }
+            dismissingKeyboardScreen = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { event in
+            guard let screen = event.object as? UIScreen, dismissingKeyboardScreen === screen else { return }
+            dismissingKeyboardScreen = nil
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func workspaceLifecycle<Content: View>(_ content: Content) -> some View {
+        content
+            .onAppear {
+                configureFileWatcher()
             }
-            #if os(iOS)
-            .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) { event in
-                guard let window = event.object as? UIWindow,
-                      let editor = editorConnection.mobileEditor,
-                      editor.window === window, editor.isFirstResponder else { return }
-                EditorConnection.recordKeyboardOwner(editor)
+            .onDisappear {
+                fileWatcher.stop()
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { event in
-                guard let screen = event.object as? UIScreen, editorConnection.ownsKeyboard(on: screen) else { return }
-                dismissingKeyboardScreen = screen
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { event in
-                guard let screen = event.object as? UIScreen, dismissingKeyboardScreen === screen else { return }
-                dismissingKeyboardScreen = nil
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { event in
-                guard let screen = event.object as? UIScreen, dismissingKeyboardScreen === screen else { return }
-                dismissingKeyboardScreen = nil
-            }
-            #endif
-            .focusedSceneValue(\.shaleViewMode, layoutSelection)
-            .focusedSceneValue(\.shaleWritingMode, viewMode == .preview ? nil : writingModeSelection)
-            .focusedSceneValue(\.shaleFindAction, openFind)
-            .focusedSceneValue(\.shaleCommandPaletteAction, openPalette)
             .onChange(of: find.options) {
                 if showFind { refreshFind() }
             }
@@ -293,6 +360,7 @@ struct ContentView: View {
                 waitForOutlineDismissal = false
                 restoreEditorFocus = false
                 showCommandPalette = false
+                configureFileWatcher()
             }
             .sheet(isPresented: $showCommandPalette, onDismiss: finishPalette) {
                 let version = sourceVersion
@@ -320,9 +388,18 @@ struct ContentView: View {
                 .toolbar {
                     if writingMode != .zen {
                         ToolbarItem(placement: .principal) {
-                            modePicker.frame(maxWidth: 260)
+                            modePicker.frame(maxWidth: 320)
                         }
                         ToolbarItemGroup(placement: .primaryAction) {
+                            Button {
+                                isFloating.toggle()
+                            } label: {
+                                Label(
+                                    isFloating ? "Unpin Window" : "Float Above Windows",
+                                    systemImage: isFloating ? "pin.fill" : "pin"
+                                )
+                            }
+                            .help(isFloating ? "Stop floating above other windows (⌥⌘F)" : "Float above other windows (⌥⌘F)")
                             writingModePicker
                             themePicker
                             documentActions
@@ -438,6 +515,29 @@ struct ContentView: View {
 
     private var detail: some View {
         VStack(spacing: 0) {
+            if fileWatcher.conflictDiskText != nil {
+                HStack(spacing: 12) {
+                    Label("This file changed on disk while you have unsaved edits.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Keep Local Edits") {
+                        fileWatcher.keepLocalEdits()
+                    }
+                    Button("Reload from Disk") {
+                        fileWatcher.acceptDiskReload()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.bar)
+                Divider()
+            }
+            if viewMode == .inline && showFormattingBar && isEditable {
+                InlineFormattingBar(access: inlineEditorAccess)
+                Divider()
+            }
             if showFind {
                 DocumentFindBar(
                     find: find, version: sourceVersion, focusRequest: findFocusRequest, move: moveFind,
@@ -456,7 +556,13 @@ struct ContentView: View {
             }
         }
         .foregroundStyle(palette.foreground)
-        .background(palette.surface)
+        .background {
+            if isFloating {
+                Rectangle().fill(.ultraThinMaterial)
+            } else {
+                palette.surface
+            }
+        }
         .tint(palette.link)
     }
 
@@ -467,7 +573,7 @@ struct ContentView: View {
             }
         }
         .pickerStyle(.segmented)
-        .frame(maxWidth: 260)
+        .frame(maxWidth: 320)
     }
 
     private var writingModePicker: some View {
@@ -519,6 +625,7 @@ struct ContentView: View {
 
     private func openFind() {
         editorAccess.resignFocus()
+        inlineEditorAccess.resignFocus()
         showFind = true
         findFocusRequest = UUID()
         refreshFind(startingAt: find.range?.location ?? 0, switchToEditor: false)
@@ -592,7 +699,7 @@ struct ContentView: View {
     }
 
     private func openPalette() {
-        restoreEditorFocus = editorAccess.isFocused
+        restoreEditorFocus = editorAccess.isFocused || inlineEditorAccess.isFocused
         editorAccess.setInputEnabled(false)
         pendingCommand = nil
         showCommandPalette = true
@@ -618,6 +725,8 @@ struct ContentView: View {
             showEditor()
             editorFocusRequest = UUID()
         case .find: openFind()
+        case .toggleFloating:
+            isFloating.toggle()
         }
     }
 
@@ -711,9 +820,42 @@ struct ContentView: View {
         }
     }
 
+    private func configureFileWatcher() {
+        fileWatcher.configure(
+            url: fileURL,
+            initialText: document.text,
+            currentText: { document.text },
+            onReload: { newText in
+                document.text = newText
+            }
+        )
+    }
+
     @ViewBuilder
     private var editorPane: some View {
-        if !isEditable {
+        if viewMode == .inline && !showFind {
+            VStack(spacing: 0) {
+                InlineMarkdownEditor(
+                    text: $document.text,
+                    isEditable: isEditable,
+                    access: inlineEditorAccess,
+                    palette: palette,
+                    isDark: colorScheme == .dark,
+                    focusRequest: editorFocusRequest
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if document.text.contains("$") || document.text.localizedCaseInsensitiveContains("mermaid") {
+                    InlineRichDrawer(markdown: document.text, isExpanded: $showRichDrawer)
+                }
+                Divider()
+                InlineEditorFooter(
+                    text: document.text,
+                    showFormattingBar: $showFormattingBar,
+                    isEditable: isEditable
+                )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if !isEditable {
             MarkdownEditor(text: $document.text, selection: $editorSelection, isEditable: false)
                 .padding(12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -768,6 +910,60 @@ struct ContentView: View {
     }
 }
 
+
+private struct InlineRichDrawer: View {
+    let markdown: String
+    @Binding var isExpanded: Bool
+    @State private var richBlocks: [PreviewBlock] = []
+
+    var body: some View {
+        Group {
+            if !richBlocks.isEmpty {
+                Divider()
+                VStack(spacing: 0) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            isExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                            Text("Diagrams & Math (\(richBlocks.count))")
+                                .font(.caption.weight(.medium))
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+
+                    if isExpanded {
+                        ScrollView {
+                            RichPreview(blocks: richBlocks) { EmptyView() }
+                                .padding(.horizontal, 12)
+                                .padding(.bottom, 8)
+                        }
+                        .frame(maxHeight: 240)
+                    }
+                }
+                .background(.bar)
+            }
+        }
+        .task(id: markdown) {
+            let source = markdown
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            let parsed = await Task.detached(priority: .userInitiated) {
+                PreviewParser.parse(source).filter(\.containsRichContent)
+            }.value
+            guard !Task.isCancelled else { return }
+            richBlocks = parsed
+        }
+    }
+}
 
 private struct PreviewBody: View {
     let markdown: String

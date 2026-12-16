@@ -6,17 +6,20 @@ enum DocumentCommand: Hashable, Identifiable {
     case heading(OutlineHeading, DocumentSourceVersion)
     case focusEditor
     case find
+    case toggleFloating
 
     var id: Self { self }
 
     var title: String {
         switch self {
         case .mode(.preview): "Preview Only"
+        case .mode(.inline): "Inline Editor"
         case .mode(.edit): "Edit Only"
         case .mode(.split): "Split View"
         case .heading(let heading, _): heading.title
         case .focusEditor: "Focus Editor"
         case .find: "Find & Replace"
+        case .toggleFloating: "Toggle Float Above Windows"
         }
     }
 
@@ -36,9 +39,12 @@ struct DocumentCommandPalette: View {
     @FocusState private var queryFocused: Bool
 
     private var commands: [DocumentCommand] {
-        let all = ShaleViewMode.allCases.map(DocumentCommand.mode)
+        var base: [DocumentCommand] = ShaleViewMode.allCases.map(DocumentCommand.mode)
             + [.focusEditor, .find]
-            + headings.map { .heading($0, sourceVersion) }
+        #if os(macOS)
+        base.append(.toggleFloating)
+        #endif
+        let all = base + headings.map { .heading($0, sourceVersion) }
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !search.isEmpty else { return all }
         return all.filter {

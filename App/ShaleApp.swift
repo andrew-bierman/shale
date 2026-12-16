@@ -8,6 +8,10 @@ struct ShaleApp: App {
     @FocusedValue(\.shaleWritingMode) private var writingMode
     @FocusedValue(\.shaleFindAction) private var findAction
     @FocusedValue(\.shaleCommandPaletteAction) private var commandPaletteAction
+    @FocusedValue(\.shaleInlineFormatAction) private var inlineFormatAction
+    @FocusedValue(\.shaleToggleFormattingBar) private var toggleFormattingBar
+    @FocusedValue(\.shaleToggleFloatingAction) private var toggleFloatingAction
+    @FocusedValue(\.shaleSnapTopRightAction) private var snapTopRightAction
 
     var body: some Scene {
         DocumentGroup(newDocument: MarkdownDocument()) { file in
@@ -51,6 +55,12 @@ struct ShaleApp: App {
                 .keyboardShortcut("3", modifiers: .command)
                 .disabled(viewMode == nil)
 
+                Button("Inline Editor") {
+                    viewMode?.wrappedValue = .inline
+                }
+                .keyboardShortcut("4", modifiers: .command)
+                .disabled(viewMode == nil)
+
                 Menu("Writing Mode") {
                     ForEach(ShaleWritingMode.allCases) { mode in
                         Button(mode.rawValue) {
@@ -62,11 +72,69 @@ struct ShaleApp: App {
 
                 Divider()
 
+                #if os(macOS)
+                Button("Float Above Windows") {
+                    toggleFloatingAction?()
+                }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+                .disabled(toggleFloatingAction == nil)
+
+                Button("Snap to Top-Right") {
+                    snapTopRightAction?()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled(snapTopRightAction == nil)
+
+                Divider()
+                #endif
+
                 Button("Command Palette…") {
                     commandPaletteAction?()
                 }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
                 .disabled(commandPaletteAction == nil)
+            }
+
+            CommandMenu("Format") {
+                Button("Bold") { inlineFormatAction?(.bold) }
+                    .keyboardShortcut("b", modifiers: .command)
+                    .disabled(inlineFormatAction == nil)
+                Button("Italic") { inlineFormatAction?(.italic) }
+                    .keyboardShortcut("i", modifiers: .command)
+                    .disabled(inlineFormatAction == nil)
+                Button("Strikethrough") { inlineFormatAction?(.strikethrough) }
+                    .keyboardShortcut("x", modifiers: [.command, .shift])
+                    .disabled(inlineFormatAction == nil)
+                Button("Inline Code") { inlineFormatAction?(.inlineCode) }
+                    .keyboardShortcut("e", modifiers: .command)
+                    .disabled(inlineFormatAction == nil)
+                Button("Link") { inlineFormatAction?(.link) }
+                    .keyboardShortcut("k", modifiers: .command)
+                    .disabled(inlineFormatAction == nil)
+                Button("Quote") { inlineFormatAction?(.blockquote) }
+                    .keyboardShortcut("b", modifiers: [.command, .shift])
+                    .disabled(inlineFormatAction == nil)
+
+                Divider()
+
+                Button("Heading 1") { inlineFormatAction?(.heading(1)) }
+                    .keyboardShortcut("1", modifiers: [.command, .option])
+                    .disabled(inlineFormatAction == nil)
+                Button("Heading 2") { inlineFormatAction?(.heading(2)) }
+                    .keyboardShortcut("2", modifiers: [.command, .option])
+                    .disabled(inlineFormatAction == nil)
+                Button("Heading 3") { inlineFormatAction?(.heading(3)) }
+                    .keyboardShortcut("3", modifiers: [.command, .option])
+                    .disabled(inlineFormatAction == nil)
+                Button("Plain Text") { inlineFormatAction?(.heading(0)) }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
+                    .disabled(inlineFormatAction == nil)
+
+                Divider()
+
+                Button("Toggle Formatting Bar") { toggleFormattingBar?() }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
+                    .disabled(toggleFormattingBar == nil)
             }
         }
     }
