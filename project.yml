@@ -30,7 +30,7 @@ targets:
         product: MermaidRender
       - target: ShaleQuickLook
         embed: true
-        platformFilter: macOS
+        destinationFilters: [macOS]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.shale
