@@ -925,6 +925,9 @@ struct ContentView: View {
             }
             .disabled(!canRunDocumentAction)
             Divider()
+            Button("Reload Config", systemImage: "arrow.clockwise") {
+                ShaleConfigStore.shared.reloadFromDisk()
+            }
             Button("Settings…", systemImage: "gearshape") {
                 openSettings()
             }

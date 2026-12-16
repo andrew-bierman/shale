@@ -34,6 +34,11 @@ struct ShaleApp: App {
                     Button(action.title) { documentActions?.run(action) }
                         .disabled(documentActions?.canRun != true)
                 }
+                Divider()
+                Button("Reload Config") {
+                    ShaleConfigStore.shared.reloadFromDisk()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
             }
             #endif
 

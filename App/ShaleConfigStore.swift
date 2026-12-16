@@ -12,8 +12,10 @@ final class ShaleConfigStore {
     static let shared = ShaleConfigStore()
 
     private(set) var configURL: URL
+    private(set) var lastStatusMessage: String?
     private var started = false
     private var isWriting = false
+    private var isApplyingFromFile = false
     private var fileSource: DispatchSourceFileSystemObject?
     private var dirSource: DispatchSourceFileSystemObject?
     private var debounceTask: Task<Void, Never>?
@@ -35,6 +37,7 @@ final class ShaleConfigStore {
     }
 
     func syncFromDefaults() {
+        guard !isApplyingFromFile else { return }
         let config = readFromDefaults()
         guard let data = try? config.encodedJSON() else { return }
         if let existing = try? Data(contentsOf: configURL), existing == data {
@@ -46,6 +49,21 @@ final class ShaleConfigStore {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? data.write(to: configURL, options: .atomic)
         attachFileSource()
+    }
+
+    @discardableResult
+    func reloadFromDisk() -> Bool {
+        attachFileSource()
+        do {
+            let data = try Data(contentsOf: configURL)
+            let config = try ShaleConfig.decode(data)
+            applyToDefaults(config)
+            lastStatusMessage = "Reloaded \(Date().formatted(date: .omitted, time: .standard))"
+            return true
+        } catch {
+            lastStatusMessage = "Failed: \(error.localizedDescription)"
+            return false
+        }
     }
 
     #if os(macOS)
@@ -109,6 +127,8 @@ final class ShaleConfigStore {
     }
 
     private func applyToDefaults(_ c: ShaleConfig) {
+        isApplyingFromFile = true
+        defer { isApplyingFromFile = false }
         let d = UserDefaults.standard
         d.set(c.defaultViewMode, forKey: ShaleSettingsKeys.defaultViewMode)
         d.set(c.toolbarModeStyle, forKey: ShaleSettingsKeys.toolbarModeStyle)
@@ -169,10 +189,7 @@ final class ShaleConfigStore {
         debounceTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled, let self else { return }
-            self.attachFileSource()
-            guard let data = try? Data(contentsOf: self.configURL),
-                  let config = try? ShaleConfig.decode(data) else { return }
-            self.applyToDefaults(config)
+            self.reloadFromDisk()
         }
     }
 }
