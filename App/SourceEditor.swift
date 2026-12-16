@@ -138,6 +138,7 @@ extension SourceEditor: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
         let view = NativeSourceTextView(frame: CGRect(origin: .zero, size: scroll.contentSize))
         view.isRichText = false
         view.importsGraphics = false

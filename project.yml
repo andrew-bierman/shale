@@ -7,6 +7,9 @@ options:
 packages:
   ShaleCore:
     path: .
+  Textual:
+    url: https://github.com/gonzalezreal/textual.git
+    exactVersion: 0.5.0
 targets:
   Shale:
     type: application
@@ -22,6 +25,7 @@ targets:
         buildPhase: resources
     dependencies:
       - package: ShaleCore
+      - package: Textual
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.shale

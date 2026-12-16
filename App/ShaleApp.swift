@@ -13,6 +13,10 @@ struct ShaleApp: App {
     @FocusedValue(\.shaleToggleFloatingAction) private var toggleFloatingAction
     @FocusedValue(\.shaleSnapTopRightAction) private var snapTopRightAction
 
+    init() {
+        ShaleConfigStore.shared.start()
+    }
+
     var body: some Scene {
         DocumentGroup(newDocument: MarkdownDocument()) { file in
             DocumentWorkspace(document: file.$document, fileURL: file.fileURL)

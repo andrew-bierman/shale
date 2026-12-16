@@ -1,5 +1,6 @@
 import SwiftUI
 import ShaleCore
+import Textual
 #if os(iOS)
 import UIKit
 #endif
@@ -139,14 +140,15 @@ struct ContentView: View {
     #endif
     @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewModeRaw = ShaleViewMode.split.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
-    @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyleRaw = ToolbarModeStyle.compactIcons.rawValue
+    @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyleRaw = ToolbarModeStyle.toggle.rawValue
     @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
     @AppStorage(ShaleSettingsKeys.showWordCountFooter) private var showWordCountFooter = true
     @AppStorage(ShaleSettingsKeys.editorTheme) private var themeName = ShaleTheme.system.rawValue
     @AppStorage(ShaleSettingsKeys.editorFontSize) private var editorFontSize = 15.0
     @AppStorage(ShaleSettingsKeys.contentPadding) private var contentPadding = 24.0
-    @AppStorage(ShaleSettingsKeys.readingWidth) private var readingWidthRaw = ReadingWidthPreset.medium.rawValue
+    @AppStorage(ShaleSettingsKeys.readingWidth) private var readingWidthRaw = ReadingWidthPreset.full.rawValue
     @AppStorage(ShaleSettingsKeys.lineSpacing) private var lineSpacingRaw = LineSpacingPreset.comfortable.rawValue
+    @AppStorage(ShaleSettingsKeys.previewStyle) private var previewStyleRaw = PreviewStylePreset.gitHub.rawValue
     @AppStorage(ShaleSettingsKeys.hideInactiveSyntaxMarkers) private var hideInactiveSyntaxMarkers = true
     @AppStorage(ShaleSettingsKeys.highlightCodeFencesInline) private var highlightCodeFencesInline = true
     @AppStorage(ShaleSettingsKeys.showDiagramsDrawerInInline) private var showDiagramsDrawerInInline = true
@@ -158,6 +160,7 @@ struct ContentView: View {
     @AppStorage(ShaleSettingsKeys.vibrancyMaterial) private var vibrancyMaterialRaw = WindowVibrancyStyle.hud.rawValue
 
     @State private var viewMode: ShaleViewMode = .split
+    @State private var lastEditMode: ShaleViewMode = .inline
     @State private var didApplyInitialDefaults = false
     @State private var showSettingsSheet = false
     @State private var windowWidth: CGFloat = 900
@@ -231,15 +234,19 @@ struct ContentView: View {
     }
 
     private var toolbarModeStyle: ToolbarModeStyle {
-        ToolbarModeStyle(rawValue: toolbarModeStyleRaw) ?? .compactIcons
+        ToolbarModeStyle(rawValue: toolbarModeStyleRaw) ?? .toggle
     }
 
     private var maxReadingWidth: CGFloat? {
-        (ReadingWidthPreset(rawValue: readingWidthRaw) ?? .medium).maxWidth
+        (ReadingWidthPreset(rawValue: readingWidthRaw) ?? .full).maxWidth
     }
 
     private var lineSpacingPoints: CGFloat {
         (LineSpacingPreset(rawValue: lineSpacingRaw) ?? .comfortable).points
+    }
+
+    private var previewStyle: PreviewStylePreset {
+        PreviewStylePreset(rawValue: previewStyleRaw) ?? .gitHub
     }
 
     private var externalReloadBehavior: ExternalReloadBehavior {
@@ -298,6 +305,7 @@ struct ContentView: View {
     private var layoutSelection: Binding<ShaleViewMode> {
         Binding(get: { viewMode }, set: { layout in
             if writingMode == .zen { setWritingMode(.normal) }
+            if layout != .preview { lastEditMode = layout }
             viewMode = layout
         })
     }
@@ -484,10 +492,15 @@ struct ContentView: View {
                 #endif
                 .toolbar {
                     if writingMode != .zen {
-                        ToolbarItem(placement: .principal) {
-                            modePicker
+                        if toolbarModeStyle == .compactIcons || toolbarModeStyle == .segmented || toolbarModeStyle == .menu {
+                            ToolbarItem(placement: .principal) {
+                                modePicker
+                            }
                         }
                         ToolbarItemGroup(placement: .primaryAction) {
+                            if toolbarModeStyle == .toggle {
+                                minimalModeToggleButton
+                            }
                             Button {
                                 isFloating.toggle()
                             } label: {
@@ -503,6 +516,7 @@ struct ContentView: View {
                 }
                 .toolbarVisibility(writingMode == .zen ? .hidden : .automatic, for: .windowToolbar)
         }
+        .windowContainerTransparency(isWindowTransparent)
         #else
         GeometryReader { geometry in
             let maxWidth = min(360, floor(geometry.size.width - 321))
@@ -608,6 +622,7 @@ struct ContentView: View {
             .listRowBackground(selectedHeadingID == heading.id ? Color.accentColor.opacity(0.16) : Color.clear)
             .accessibilityAddTraits(selectedHeadingID == heading.id ? .isSelected : [])
         }
+        .scrollContentBackground(.hidden)
     }
 
     private var detail: some View {
@@ -672,13 +687,37 @@ struct ContentView: View {
             activeTheme.usesNativeBackground ? Color.clear : palette.surface
             #endif
         }
-        .tint(palette.link)
+    }
+
+    @ViewBuilder
+    private var minimalModeToggleButton: some View {
+        if viewMode == .preview {
+            Button {
+                layoutSelection.wrappedValue = lastEditMode
+            } label: {
+                Label("Edit", systemImage: "pencil")
+            }
+            .help("Edit (\(lastEditMode.rawValue))")
+        } else {
+            Button {
+                layoutSelection.wrappedValue = .preview
+            } label: {
+                Label("Preview", systemImage: "eye")
+            }
+            .help("Preview (⌘1)")
+        }
     }
 
     @ViewBuilder
     private var modePicker: some View {
-        let effectiveStyle: ToolbarModeStyle = windowWidth < 560 ? .menu : toolbarModeStyle
+        let effectiveStyle: ToolbarModeStyle = windowWidth < 560 && toolbarModeStyle != .toggle && toolbarModeStyle != .hidden
+            ? .menu
+            : toolbarModeStyle
         switch effectiveStyle {
+        case .toggle:
+            minimalModeToggleButton
+        case .hidden:
+            EmptyView()
         case .compactIcons:
             Picker("Mode", selection: layoutSelection) {
                 Label("Preview", systemImage: "eye")
@@ -723,6 +762,12 @@ struct ContentView: View {
     #if os(macOS)
     private var moreActionsMenu: some View {
         Menu {
+            Picker("View Mode", selection: layoutSelection) {
+                ForEach(ShaleViewMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            Divider()
             Button("Find & Replace…", systemImage: "magnifyingglass", action: openFind)
             Button("Command Palette…", systemImage: "command", action: openPalette)
             Divider()
@@ -1078,9 +1123,11 @@ struct ContentView: View {
     @ViewBuilder
     private var previewPane: some View {
         if showsOutline {
-            if document.text.contains("$") || document.text.localizedCaseInsensitiveContains("mermaid") {
+            if document.text.localizedCaseInsensitiveContains("mermaid") {
                 PreviewBody(
                     markdown: document.text,
+                    fontSize: editorFontSize,
+                    previewStyle: previewStyle,
                     contentPadding: contentPadding,
                     maxReadingWidth: maxReadingWidth
                 )
@@ -1089,6 +1136,8 @@ struct ContentView: View {
                     markdown: document.text,
                     headings: headings,
                     token: navigationToken,
+                    fontSize: editorFontSize,
+                    previewStyle: previewStyle,
                     contentPadding: contentPadding,
                     maxReadingWidth: maxReadingWidth,
                     toggleTask: {
@@ -1108,6 +1157,7 @@ struct ContentView: View {
                     .frame(maxWidth: maxReadingWidth ?? .infinity, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .center)
             }
+            .scrollContentBackground(.hidden)
         }
     }
 }
@@ -1169,53 +1219,110 @@ private struct InlineRichDrawer: View {
 
 private struct PreviewBody: View {
     let markdown: String
+    var fontSize: CGFloat = 15
+    var previewStyle: PreviewStylePreset = .gitHub
     var contentPadding: CGFloat = 24
     var maxReadingWidth: CGFloat?
 
-    @State private var richBlocks: [PreviewBlock]?
-
     var body: some View {
+        let segments = splitMermaidSegments(markdown)
         ScrollView {
-            Group {
-                if let richBlocks {
-                    RichPreview(blocks: richBlocks) { nativePreview }
-                } else {
-                    nativePreview
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                    switch segment {
+                    case .markdown(let text):
+                        styledMarkdown(text)
+                    case .mermaid(let body, let source):
+                        RichPreview(blocks: [.mermaid(body: body, source: source)]) { EmptyView() }
+                    }
                 }
             }
             .padding(contentPadding)
             .frame(maxWidth: maxReadingWidth ?? .infinity, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
+        .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: markdown) {
-            let source = markdown
-            // Ordinary documents stay on the native path without initializing WebKit.
-            guard source.contains("$") || source.localizedCaseInsensitiveContains("mermaid") else {
-                richBlocks = nil
-                return
+    }
+
+    @ViewBuilder
+    private func styledMarkdown(_ source: String) -> some View {
+        if previewStyle == .gitHub {
+            StructuredText(markdown: source, syntaxExtensions: [.math])
+                .textual.structuredTextStyle(.gitHub)
+                .textual.textSelection(.enabled)
+                .font(.system(size: fontSize))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            StructuredText(markdown: source, syntaxExtensions: [.math])
+                .textual.structuredTextStyle(.default)
+                .textual.textSelection(.enabled)
+                .font(.system(size: fontSize))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private enum Segment {
+        case markdown(String)
+        case mermaid(body: String, source: String)
+    }
+
+    private func splitMermaidSegments(_ source: String) -> [Segment] {
+        let lines = source.components(separatedBy: "\n")
+        var segments: [Segment] = []
+        var markdownBuffer: [String] = []
+        var index = 0
+
+        func flushMarkdown() {
+            guard !markdownBuffer.isEmpty else { return }
+            let joined = markdownBuffer.joined(separator: "\n")
+            if !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                segments.append(.markdown(joined))
             }
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
-            let blocks = await Task.detached(priority: .userInitiated) { PreviewParser.parse(source) }.value
-            guard !Task.isCancelled else { return }
-            richBlocks = blocks.contains(where: \.containsRichContent) ? blocks : nil
+            markdownBuffer.removeAll()
         }
-    }
 
-    private var nativePreview: some View {
-        nativeText
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var nativeText: Text {
-        if let attributed = try? AttributedString(
-            markdown: markdown,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            return Text(attributed)
+        while index < lines.count {
+            let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```"),
+               trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces).lowercased() == "mermaid" {
+                flushMarkdown()
+                let openLine = lines[index]
+                var bodyLines: [String] = []
+                var rawLines = [openLine]
+                index += 1
+                while index < lines.count {
+                    rawLines.append(lines[index])
+                    if lines[index].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                        index += 1
+                        break
+                    }
+                    bodyLines.append(lines[index])
+                    index += 1
+                }
+                segments.append(.mermaid(
+                    body: bodyLines.joined(separator: "\n"),
+                    source: rawLines.joined(separator: "\n")
+                ))
+            } else {
+                markdownBuffer.append(lines[index])
+                index += 1
+            }
         }
-        return Text(markdown)
+        flushMarkdown()
+        return segments
     }
 }
+
+#if os(macOS)
+private extension View {
+    @ViewBuilder
+    func windowContainerTransparency(_ isTransparent: Bool) -> some View {
+        if #available(macOS 15.0, *), isTransparent {
+            self.containerBackground(.clear, for: .window)
+        } else {
+            self
+        }
+    }
+}
+#endif
