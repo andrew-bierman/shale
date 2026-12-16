@@ -222,9 +222,12 @@ struct ContentView: View {
         TitleExtractor.extractTitle(from: document.text, fileURL: fileURL)
     }
 
+    private var activeTheme: ShaleTheme {
+        ShaleTheme.resolve(themeName)
+    }
+
     private var palette: EditorPalette {
-        (ShaleTheme(rawValue: themeName) ?? .system)
-            .palette(dark: colorScheme == .dark, highContrast: contrast == .increased)
+        activeTheme.palette(dark: colorScheme == .dark, highContrast: contrast == .increased)
     }
 
     private var toolbarModeStyle: ToolbarModeStyle {
@@ -285,7 +288,7 @@ struct ContentView: View {
     }
 
     private var themeSelection: Binding<ShaleTheme> {
-        Binding(get: { ShaleTheme(rawValue: themeName) ?? .system }, set: { themeName = $0.rawValue })
+        Binding(get: { activeTheme }, set: { themeName = $0.rawValue })
     }
 
     private var writingModeSelection: Binding<ShaleWritingMode> {
@@ -572,7 +575,9 @@ struct ContentView: View {
                     Spacer(minLength: 0)
                     modePicker
                     Spacer(minLength: 0)
-                    writingModePicker
+                    if viewMode != .preview {
+                        writingModePicker
+                    }
                     themePicker
                     documentActions
                 }
@@ -653,14 +658,18 @@ struct ContentView: View {
             if isWindowTransparent {
                 ZStack {
                     VisualEffectBackdrop(style: vibrancyStyle)
-                    palette.surface.opacity(1.0 - effectiveTransparency)
+                    if !activeTheme.usesNativeBackground {
+                        palette.surface.opacity(1.0 - effectiveTransparency)
+                    }
                 }
                 .ignoresSafeArea()
+            } else if activeTheme.usesNativeBackground {
+                Color.clear
             } else {
                 palette.surface
             }
             #else
-            palette.surface
+            activeTheme.usesNativeBackground ? Color.clear : palette.surface
             #endif
         }
         .tint(palette.link)
@@ -717,12 +726,13 @@ struct ContentView: View {
             Button("Find & Replace…", systemImage: "magnifyingglass", action: openFind)
             Button("Command Palette…", systemImage: "command", action: openPalette)
             Divider()
-            Picker("Writing Mode", selection: writingModeSelection) {
-                ForEach(ShaleWritingMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+            if viewMode != .preview {
+                Picker("Writing Mode", selection: writingModeSelection) {
+                    ForEach(ShaleWritingMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
                 }
             }
-            .disabled(isWritingModePickerDisabled)
             Picker("Theme", selection: themeSelection) {
                 ForEach(ShaleTheme.allCases) { theme in
                     Text(theme.rawValue).tag(theme)
