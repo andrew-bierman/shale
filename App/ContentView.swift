@@ -1,6 +1,7 @@
 import SwiftUI
 import ShaleCore
 import Textual
+import MermaidRender
 #if os(iOS)
 import UIKit
 #endif
@@ -342,6 +343,7 @@ struct ContentView: View {
             .floatingWindowBehavior(
                 isFloating: isFloating,
                 isTransparent: isWindowTransparent,
+                isCleanRelativeToDisk: fileWatcher.isClean(currentText: document.text),
                 snapTopRightRequest: snapTopRightRequest
             )
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
@@ -1123,33 +1125,24 @@ struct ContentView: View {
     @ViewBuilder
     private var previewPane: some View {
         if showsOutline {
-            if document.text.localizedCaseInsensitiveContains("mermaid") {
-                PreviewBody(
-                    markdown: document.text,
-                    fontSize: editorFontSize,
-                    previewStyle: previewStyle,
-                    contentPadding: contentPadding,
-                    maxReadingWidth: maxReadingWidth
-                )
-            } else {
-                OutlinePreview(
-                    markdown: document.text,
-                    headings: headings,
-                    token: navigationToken,
-                    fontSize: editorFontSize,
-                    previewStyle: previewStyle,
-                    contentPadding: contentPadding,
-                    maxReadingWidth: maxReadingWidth,
-                    toggleTask: {
-                        if isEditable {
-                            document.text = TaskListEditor.toggleTask(in: document.text, at: $0)
-                        }
-                    },
-                    reveal: { token, scroll in
-                        consume(token, in: .preview) { scroll($0.heading.id) }
+            OutlinePreview(
+                markdown: document.text,
+                headings: headings,
+                token: navigationToken,
+                fontSize: editorFontSize,
+                previewStyle: previewStyle,
+                contentPadding: contentPadding,
+                maxReadingWidth: maxReadingWidth,
+                isEditable: isEditable,
+                toggleTask: {
+                    if isEditable {
+                        document.text = TaskListEditor.toggleTask(in: document.text, at: $0)
                     }
-                )
-            }
+                },
+                reveal: { token, scroll in
+                    consume(token, in: .preview) { scroll($0.heading.id) }
+                }
+            )
         } else {
             ScrollView {
                 WikiPreview(text: document.text, fileURL: fileURL)
@@ -1194,10 +1187,27 @@ private struct InlineRichDrawer: View {
 
                     if isExpanded {
                         ScrollView {
-                            RichPreview(blocks: richBlocks) { EmptyView() }
-                                .padding(.horizontal, 12)
-                                .padding(.bottom, 8)
+                            VStack(alignment: .leading, spacing: 12) {
+                                ForEach(Array(richBlocks.enumerated()), id: \.offset) { _, block in
+                                    switch block {
+                                    case .mermaid(let body, _):
+                                        MermaidView(body)
+                                            .padding(10)
+                                            .frame(maxWidth: .infinity)
+                                            .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                                    case .displayMath(let body, _):
+                                        StructuredText(markdown: "$$\(body)$$", syntaxExtensions: [.math])
+                                            .textual.structuredTextStyle(.gitHub)
+                                            .textual.textSelection(.enabled)
+                                    default:
+                                        EmptyView()
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 8)
                         }
+                        .scrollContentBackground(.hidden)
                         .frame(maxHeight: 240)
                     }
                 }
@@ -1209,108 +1219,16 @@ private struct InlineRichDrawer: View {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
             let parsed = await Task.detached(priority: .userInitiated) {
-                PreviewParser.parse(source).filter(\.containsRichContent)
+                PreviewParser.parse(source).filter {
+                    switch $0 {
+                    case .mermaid, .displayMath: true
+                    default: false
+                    }
+                }
             }.value
             guard !Task.isCancelled else { return }
             richBlocks = parsed
         }
-    }
-}
-
-private struct PreviewBody: View {
-    let markdown: String
-    var fontSize: CGFloat = 15
-    var previewStyle: PreviewStylePreset = .gitHub
-    var contentPadding: CGFloat = 24
-    var maxReadingWidth: CGFloat?
-
-    var body: some View {
-        let segments = splitMermaidSegments(markdown)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                    switch segment {
-                    case .markdown(let text):
-                        styledMarkdown(text)
-                    case .mermaid(let body, let source):
-                        RichPreview(blocks: [.mermaid(body: body, source: source)]) { EmptyView() }
-                    }
-                }
-            }
-            .padding(contentPadding)
-            .frame(maxWidth: maxReadingWidth ?? .infinity, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-        }
-        .scrollContentBackground(.hidden)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder
-    private func styledMarkdown(_ source: String) -> some View {
-        if previewStyle == .gitHub {
-            StructuredText(markdown: source, syntaxExtensions: [.math])
-                .textual.structuredTextStyle(.gitHub)
-                .textual.textSelection(.enabled)
-                .font(.system(size: fontSize))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            StructuredText(markdown: source, syntaxExtensions: [.math])
-                .textual.structuredTextStyle(.default)
-                .textual.textSelection(.enabled)
-                .font(.system(size: fontSize))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private enum Segment {
-        case markdown(String)
-        case mermaid(body: String, source: String)
-    }
-
-    private func splitMermaidSegments(_ source: String) -> [Segment] {
-        let lines = source.components(separatedBy: "\n")
-        var segments: [Segment] = []
-        var markdownBuffer: [String] = []
-        var index = 0
-
-        func flushMarkdown() {
-            guard !markdownBuffer.isEmpty else { return }
-            let joined = markdownBuffer.joined(separator: "\n")
-            if !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                segments.append(.markdown(joined))
-            }
-            markdownBuffer.removeAll()
-        }
-
-        while index < lines.count {
-            let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```"),
-               trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces).lowercased() == "mermaid" {
-                flushMarkdown()
-                let openLine = lines[index]
-                var bodyLines: [String] = []
-                var rawLines = [openLine]
-                index += 1
-                while index < lines.count {
-                    rawLines.append(lines[index])
-                    if lines[index].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                        index += 1
-                        break
-                    }
-                    bodyLines.append(lines[index])
-                    index += 1
-                }
-                segments.append(.mermaid(
-                    body: bodyLines.joined(separator: "\n"),
-                    source: rawLines.joined(separator: "\n")
-                ))
-            } else {
-                markdownBuffer.append(lines[index])
-                index += 1
-            }
-        }
-        flushMarkdown()
-        return segments
     }
 }
 

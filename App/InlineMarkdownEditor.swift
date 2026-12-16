@@ -184,6 +184,9 @@ struct InlineMarkdownEditor: NSViewRepresentable {
         editor.isAutomaticTextReplacementEnabled = false
         editor.isAutomaticLinkDetectionEnabled = false
         editor.drawsBackground = false
+        if #available(macOS 15.0, *) {
+            editor.writingToolsBehavior = .complete
+        }
         editor.setAccessibilityLabel("Inline Markdown Editor")
         editor.string = text
         editor.delegate = context.coordinator
@@ -205,7 +208,9 @@ struct InlineMarkdownEditor: NSViewRepresentable {
         editor.isSelectable = true
         context.coordinator.text = $text
 
+        let savedScrollOrigin: NSPoint?
         if !editor.string.utf16.elementsEqual(text.utf16), !editor.hasMarkedText() {
+            savedScrollOrigin = scroll.contentView.bounds.origin
             context.coordinator.isSyncing = true
             let selections = editor.selectedRanges
             editor.textStorage?.replaceCharacters(
@@ -221,10 +226,16 @@ struct InlineMarkdownEditor: NSViewRepresentable {
             }
             editor.selectedRanges = clamped
             context.coordinator.isSyncing = false
+        } else {
+            savedScrollOrigin = nil
         }
 
         editor.configure(palette: palette, isDark: isDark, options: options)
         editor.applyInlineStyling()
+        if let savedScrollOrigin {
+            scroll.contentView.scroll(to: savedScrollOrigin)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
 
         if let focusRequest, context.coordinator.handledFocus != focusRequest {
             context.coordinator.handledFocus = focusRequest
@@ -575,6 +586,9 @@ struct InlineMarkdownEditor: UIViewRepresentable {
         editor.smartQuotesType = .no
         editor.smartDashesType = .no
         editor.smartInsertDeleteType = .no
+        if #available(iOS 18.0, *) {
+            editor.writingToolsBehavior = .complete
+        }
         editor.accessibilityLabel = "Inline Markdown Editor"
         editor.text = text
         editor.delegate = context.coordinator
