@@ -39,6 +39,8 @@ struct SourceEditor {
     let highlight: Bool
     let focusRequest: UUID?
     var contentPadding: CGFloat = 16
+    var fontSize: CGFloat = 15
+    var palette: EditorPalette? = nil
 
     @MainActor
     final class Coordinator: NSObject {
@@ -157,7 +159,11 @@ extension SourceEditor: NSViewRepresentable {
         if #available(macOS 15.0, *) {
             view.writingToolsBehavior = .complete
         }
-        view.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        view.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        if let palette {
+            view.textColor = palette.text
+            view.insertionPointColor = palette.accent
+        }
         view.textContainerInset = NSSize(width: contentPadding, height: contentPadding)
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         view.isVerticallyResizable = true
@@ -172,6 +178,13 @@ extension SourceEditor: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? NativeSourceTextView else { return }
+        if view.font?.pointSize != fontSize {
+            view.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        }
+        if let palette {
+            view.textColor = palette.text
+            view.insertionPointColor = palette.accent
+        }
         view.textContainerInset = NSSize(width: contentPadding, height: contentPadding)
         update(view, coordinator: context.coordinator)
     }
@@ -246,7 +259,11 @@ extension SourceEditor: UIViewRepresentable {
     func makeUIView(context: Context) -> NativeSourceTextView {
         let view = NativeSourceTextView()
         view.backgroundColor = .clear
-        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 17, weight: .regular))
+        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
+        if let palette {
+            view.textColor = palette.text
+            view.tintColor = palette.accent
+        }
         view.adjustsFontForContentSizeCategory = true
         view.smartQuotesType = .no
         view.smartDashesType = .no
@@ -261,6 +278,11 @@ extension SourceEditor: UIViewRepresentable {
     }
 
     func updateUIView(_ view: NativeSourceTextView, context: Context) {
+        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
+        if let palette {
+            view.textColor = palette.text
+            view.tintColor = palette.accent
+        }
         update(view, coordinator: context.coordinator)
     }
 }
