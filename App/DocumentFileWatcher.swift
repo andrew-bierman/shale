@@ -14,13 +14,16 @@ final class DocumentFileWatcher {
     private var debounceTask: Task<Void, Never>?
     private var currentTextProvider: (() -> String)?
     private var onReload: ((String) -> Void)?
+    private var alwaysAsk = false
 
     func configure(
         url: URL?,
         initialText: String,
+        alwaysAsk: Bool = false,
         currentText: @escaping () -> String,
         onReload: @escaping (String) -> Void
     ) {
+        self.alwaysAsk = alwaysAsk
         self.currentTextProvider = currentText
         self.onReload = onReload
 
@@ -134,9 +137,13 @@ final class DocumentFileWatcher {
         case .unchanged:
             break
         case .reload(let newText):
-            lastDiskText = newText
-            conflictDiskText = nil
-            onReload?(newText)
+            if alwaysAsk {
+                conflictDiskText = newText
+            } else {
+                lastDiskText = newText
+                conflictDiskText = nil
+                onReload?(newText)
+            }
         case .conflict(let diskText):
             conflictDiskText = diskText
         }

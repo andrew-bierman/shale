@@ -1,0 +1,235 @@
+import SwiftUI
+
+enum ShaleSettingsKeys {
+    static let defaultViewMode = "defaultViewMode"
+    static let showOutlineByDefault = "showOutlineByDefault"
+    static let toolbarModeStyle = "toolbarModeStyle"
+    static let showFormattingBarByDefault = "showFormattingBarByDefault"
+    static let showWordCountFooter = "showWordCountFooter"
+
+    static let editorTheme = "editorTheme"
+    static let editorFontSize = "editorFontSize"
+    static let contentPadding = "contentPadding"
+    static let readingWidth = "readingWidth"
+    static let lineSpacing = "lineSpacing"
+
+    static let hideInactiveSyntaxMarkers = "hideInactiveSyntaxMarkers"
+    static let highlightCodeFencesInline = "highlightCodeFencesInline"
+    static let showDiagramsDrawerInInline = "showDiagramsDrawerInInline"
+    static let autoLinkPastedURLs = "autoLinkPastedURLs"
+
+    static let externalReloadBehavior = "externalReloadBehavior"
+    static let floatByDefault = "floatByDefault"
+    static let translucentWhenFloating = "translucentWhenFloating"
+}
+
+enum ToolbarModeStyle: String, CaseIterable, Identifiable, Sendable {
+    case compactIcons = "Compact Icons"
+    case segmented = "Segmented Text"
+    case menu = "Dropdown Menu"
+
+    var id: Self { self }
+}
+
+enum ReadingWidthPreset: String, CaseIterable, Identifiable, Sendable {
+    case full = "Full Width"
+    case narrow = "Narrow (680pt)"
+    case medium = "Medium (820pt)"
+    case wide = "Wide (980pt)"
+
+    var id: Self { self }
+
+    var maxWidth: CGFloat? {
+        switch self {
+        case .full: nil
+        case .narrow: 680
+        case .medium: 820
+        case .wide: 980
+        }
+    }
+}
+
+enum LineSpacingPreset: String, CaseIterable, Identifiable, Sendable {
+    case compact = "Compact"
+    case comfortable = "Comfortable"
+    case relaxed = "Relaxed"
+
+    var id: Self { self }
+
+    var points: CGFloat {
+        switch self {
+        case .compact: 2
+        case .comfortable: 5
+        case .relaxed: 9
+        }
+    }
+}
+
+enum ExternalReloadBehavior: String, CaseIterable, Identifiable, Sendable {
+    case autoWhenClean = "Auto-reload when clean"
+    case alwaysAsk = "Always ask before reloading"
+    case off = "Disabled"
+
+    var id: Self { self }
+}
+
+struct ShaleSettingsView: View {
+    @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewMode = ShaleViewMode.split.rawValue
+    @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
+    @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyle = ToolbarModeStyle.compactIcons.rawValue
+    @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
+    @AppStorage(ShaleSettingsKeys.showWordCountFooter) private var showWordCountFooter = true
+
+    @AppStorage(ShaleSettingsKeys.editorTheme) private var editorTheme = ShaleTheme.system.rawValue
+    @AppStorage(ShaleSettingsKeys.editorFontSize) private var editorFontSize = 15.0
+    @AppStorage(ShaleSettingsKeys.contentPadding) private var contentPadding = 24.0
+    @AppStorage(ShaleSettingsKeys.readingWidth) private var readingWidth = ReadingWidthPreset.medium.rawValue
+    @AppStorage(ShaleSettingsKeys.lineSpacing) private var lineSpacing = LineSpacingPreset.comfortable.rawValue
+
+    @AppStorage(ShaleSettingsKeys.hideInactiveSyntaxMarkers) private var hideInactiveSyntaxMarkers = true
+    @AppStorage(ShaleSettingsKeys.highlightCodeFencesInline) private var highlightCodeFencesInline = true
+    @AppStorage(ShaleSettingsKeys.showDiagramsDrawerInInline) private var showDiagramsDrawerInInline = true
+    @AppStorage(ShaleSettingsKeys.autoLinkPastedURLs) private var autoLinkPastedURLs = true
+
+    @AppStorage(ShaleSettingsKeys.externalReloadBehavior) private var externalReloadBehavior = ExternalReloadBehavior.autoWhenClean.rawValue
+    @AppStorage(ShaleSettingsKeys.floatByDefault) private var floatByDefault = false
+    @AppStorage(ShaleSettingsKeys.translucentWhenFloating) private var translucentWhenFloating = true
+
+    #if !os(macOS)
+    @Environment(\.dismiss) private var dismiss
+    #endif
+
+    var body: some View {
+        #if os(macOS)
+        TabView {
+            generalTab
+                .tabItem { Label("General", systemImage: "gearshape") }
+            appearanceTab
+                .tabItem { Label("Appearance", systemImage: "textformat.size") }
+            editorTab
+                .tabItem { Label("Inline Editor", systemImage: "doc.richtext") }
+            filesWindowTab
+                .tabItem { Label("Files & Window", systemImage: "macwindow") }
+        }
+        .frame(width: 520, height: 390)
+        #else
+        NavigationStack {
+            Form {
+                Section("General") { generalControls }
+                Section("Appearance & Layout") { appearanceControls }
+                Section("Inline Editor") { editorControls }
+                Section("Files & Window") { filesWindowControls }
+            }
+            .navigationTitle("Settings")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    private var generalTab: some View {
+        Form {
+            generalControls
+        }
+        .formStyle(.grouped)
+    }
+
+    private var appearanceTab: some View {
+        Form {
+            appearanceControls
+        }
+        .formStyle(.grouped)
+    }
+
+    private var editorTab: some View {
+        Form {
+            editorControls
+        }
+        .formStyle(.grouped)
+    }
+
+    private var filesWindowTab: some View {
+        Form {
+            filesWindowControls
+        }
+        .formStyle(.grouped)
+    }
+    #endif
+
+    @ViewBuilder
+    private var generalControls: some View {
+        Picker("Default View Mode", selection: $defaultViewMode) {
+            ForEach(ShaleViewMode.allCases) { mode in
+                Text(mode.rawValue).tag(mode.rawValue)
+            }
+        }
+        Picker("Toolbar Mode Switcher", selection: $toolbarModeStyle) {
+            ForEach(ToolbarModeStyle.allCases) { style in
+                Text(style.rawValue).tag(style.rawValue)
+            }
+        }
+        Toggle("Show Outline Sidebar by Default", isOn: $showOutlineByDefault)
+        Toggle("Show Formatting Bar in Inline Mode", isOn: $showFormattingBarByDefault)
+        Toggle("Show Word & Character Count Footer", isOn: $showWordCountFooter)
+    }
+
+    @ViewBuilder
+    private var appearanceControls: some View {
+        Picker("Theme", selection: $editorTheme) {
+            ForEach(ShaleTheme.allCases) { theme in
+                Text(theme.rawValue).tag(theme.rawValue)
+            }
+        }
+        HStack {
+            Text("Font Size")
+            Slider(value: $editorFontSize, in: 12...22, step: 1)
+            Text("\(Int(editorFontSize)) pt")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .trailing)
+        }
+        HStack {
+            Text("Content Padding")
+            Slider(value: $contentPadding, in: 12...64, step: 4)
+            Text("\(Int(contentPadding)) pt")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .trailing)
+        }
+        Picker("Reading Width", selection: $readingWidth) {
+            ForEach(ReadingWidthPreset.allCases) { preset in
+                Text(preset.rawValue).tag(preset.rawValue)
+            }
+        }
+        Picker("Line Spacing", selection: $lineSpacing) {
+            ForEach(LineSpacingPreset.allCases) { preset in
+                Text(preset.rawValue).tag(preset.rawValue)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var editorControls: some View {
+        Toggle("Hide Syntax Markers on Inactive Lines", isOn: $hideInactiveSyntaxMarkers)
+        Toggle("Syntax-Highlight Fenced Code Blocks", isOn: $highlightCodeFencesInline)
+        Toggle("Show Diagrams & Math Drawer in Inline Mode", isOn: $showDiagramsDrawerInInline)
+        Toggle("Auto-Link Pasted URLs Over Selected Text", isOn: $autoLinkPastedURLs)
+    }
+
+    @ViewBuilder
+    private var filesWindowControls: some View {
+        Picker("External File Changes", selection: $externalReloadBehavior) {
+            ForEach(ExternalReloadBehavior.allCases) { behavior in
+                Text(behavior.rawValue).tag(behavior.rawValue)
+            }
+        }
+        #if os(macOS)
+        Toggle("Float New Windows Above Other Apps", isOn: $floatByDefault)
+        Toggle("Translucent Background When Floating", isOn: $translucentWhenFloating)
+        #endif
+    }
+}
