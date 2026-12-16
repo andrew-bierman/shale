@@ -166,6 +166,7 @@ struct InlineMarkdownEditor: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
 
         let editor = InlineMacTextView(frame: scroll.bounds)
         editor.isVerticallyResizable = true
@@ -291,6 +292,7 @@ final class InlineMacTextView: NSTextView {
         backgroundColor = .clear
         enclosingScrollView?.drawsBackground = false
         enclosingScrollView?.backgroundColor = .clear
+        enclosingScrollView?.contentView.drawsBackground = false
         insertionPointColor = palette.accent
         selectedTextAttributes = [
             .backgroundColor: palette.selection,
@@ -456,11 +458,11 @@ final class InlineMacTextView: NSTextView {
                     .underlineStyle: NSUnderlineStyle.single.rawValue,
                 ], range: run.range)
             case .listMarker:
-                storage.addAttribute(.foregroundColor, value: palette.accent, range: run.range)
+                storage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.55), range: run.range)
             case .taskCheckbox(let checked):
                 storage.addAttributes([
                     .font: NSFont.monospacedSystemFont(ofSize: max(11, baseSize - 1), weight: .medium),
-                    .foregroundColor: checked ? palette.accent : palette.text.withAlphaComponent(0.65),
+                    .foregroundColor: palette.text.withAlphaComponent(checked ? 0.85 : 0.55),
                 ], range: run.range)
             case .horizontalRule:
                 storage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.35), range: run.range)
@@ -477,7 +479,7 @@ final class InlineMacTextView: NSTextView {
             case .tableRow:
                 storage.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: max(11, baseSize - 1.5), weight: .regular), range: run.range)
             case .tablePipe:
-                storage.addAttribute(.foregroundColor, value: palette.accent.withAlphaComponent(0.75), range: run.range)
+                storage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.35), range: run.range)
             case .syntaxMarker(let hidden):
                 if hidden && options.hideInactiveSyntaxMarkers {
                     storage.addAttributes([
@@ -752,11 +754,11 @@ final class InlineMobileTextView: UITextView {
                     .underlineStyle: NSUnderlineStyle.single.rawValue,
                 ], range: run.range)
             case .listMarker:
-                textStorage.addAttribute(.foregroundColor, value: palette.accent, range: run.range)
+                textStorage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.55), range: run.range)
             case .taskCheckbox(let checked):
                 textStorage.addAttributes([
                     .font: UIFont.monospacedSystemFont(ofSize: max(11, baseSize - 1), weight: .medium),
-                    .foregroundColor: checked ? palette.accent : palette.text.withAlphaComponent(0.65),
+                    .foregroundColor: palette.text.withAlphaComponent(checked ? 0.85 : 0.55),
                 ], range: run.range)
             case .horizontalRule:
                 textStorage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.35), range: run.range)
@@ -777,7 +779,7 @@ final class InlineMobileTextView: UITextView {
                     range: run.range
                 )
             case .tablePipe:
-                textStorage.addAttribute(.foregroundColor, value: palette.accent.withAlphaComponent(0.75), range: run.range)
+                textStorage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.35), range: run.range)
             case .syntaxMarker(let hidden):
                 if hidden && options.hideInactiveSyntaxMarkers {
                     textStorage.addAttributes([

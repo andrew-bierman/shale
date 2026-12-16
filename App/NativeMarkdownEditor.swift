@@ -114,6 +114,9 @@ struct NativeMarkdownEditor: NSViewRepresentable {
         let editor = MacMarkdownTextView(frame: .zero)
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        editor.drawsBackground = false
         editor.isVerticallyResizable = true
         editor.isHorizontallyResizable = false
         editor.autoresizingMask = [.width]

@@ -12,6 +12,7 @@ enum ShaleSettingsKeys {
     static let contentPadding = "contentPadding"
     static let readingWidth = "readingWidth"
     static let lineSpacing = "lineSpacing"
+    static let previewStyle = "previewStyle"
     static let windowTransparency = "windowTransparency"
     static let vibrancyMaterial = "vibrancyMaterial"
 
@@ -26,9 +27,11 @@ enum ShaleSettingsKeys {
 }
 
 enum ToolbarModeStyle: String, CaseIterable, Identifiable, Sendable {
+    case toggle = "Minimal Toggle"
+    case hidden = "Hidden"
     case compactIcons = "Compact Icons"
-    case segmented = "Segmented Text"
     case menu = "Dropdown Menu"
+    case segmented = "Segmented Text"
 
     var id: Self { self }
 }
@@ -83,18 +86,26 @@ enum WindowVibrancyStyle: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
 }
 
+enum PreviewStylePreset: String, CaseIterable, Identifiable, Sendable {
+    case gitHub = "GitHub"
+    case `default` = "Default"
+
+    var id: Self { self }
+}
+
 struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewMode = ShaleViewMode.split.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
-    @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyle = ToolbarModeStyle.compactIcons.rawValue
+    @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyle = ToolbarModeStyle.toggle.rawValue
     @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
     @AppStorage(ShaleSettingsKeys.showWordCountFooter) private var showWordCountFooter = true
 
     @AppStorage(ShaleSettingsKeys.editorTheme) private var editorTheme = ShaleTheme.system.rawValue
     @AppStorage(ShaleSettingsKeys.editorFontSize) private var editorFontSize = 15.0
     @AppStorage(ShaleSettingsKeys.contentPadding) private var contentPadding = 24.0
-    @AppStorage(ShaleSettingsKeys.readingWidth) private var readingWidth = ReadingWidthPreset.medium.rawValue
+    @AppStorage(ShaleSettingsKeys.readingWidth) private var readingWidth = ReadingWidthPreset.full.rawValue
     @AppStorage(ShaleSettingsKeys.lineSpacing) private var lineSpacing = LineSpacingPreset.comfortable.rawValue
+    @AppStorage(ShaleSettingsKeys.previewStyle) private var previewStyle = PreviewStylePreset.gitHub.rawValue
     @AppStorage(ShaleSettingsKeys.windowTransparency) private var windowTransparency = 0.0
     @AppStorage(ShaleSettingsKeys.vibrancyMaterial) private var vibrancyMaterial = WindowVibrancyStyle.hud.rawValue
 
@@ -123,7 +134,10 @@ struct ShaleSettingsView: View {
             filesWindowTab
                 .tabItem { Label("Files & Window", systemImage: "macwindow") }
         }
-        .frame(width: 520, height: 390)
+        .frame(width: 520, height: 420)
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            ShaleConfigStore.shared.syncFromDefaults()
+        }
         #else
         NavigationStack {
             Form {
@@ -138,6 +152,9 @@ struct ShaleSettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            ShaleConfigStore.shared.syncFromDefaults()
         }
         #endif
     }
@@ -222,6 +239,11 @@ struct ShaleSettingsView: View {
                 Text(preset.rawValue).tag(preset.rawValue)
             }
         }
+        Picker("Preview Style", selection: $previewStyle) {
+            ForEach(PreviewStylePreset.allCases) { preset in
+                Text(preset.rawValue).tag(preset.rawValue)
+            }
+        }
         #if os(macOS)
         HStack {
             Text("Window Transparency")
@@ -259,6 +281,20 @@ struct ShaleSettingsView: View {
         #if os(macOS)
         Toggle("Float New Windows Above Other Apps", isOn: $floatByDefault)
         Toggle("Translucent Background When Floating", isOn: $translucentWhenFloating)
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Config File")
+                Text(ShaleConfigStore.shared.configURL.path)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer()
+            Button("Open config.json") {
+                ShaleConfigStore.shared.openConfigInFinder()
+            }
+        }
         #endif
     }
 }

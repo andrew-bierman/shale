@@ -60,6 +60,7 @@ private struct PreviewWebView {
         view.allowsLinkPreview = false
         #if os(macOS)
         view.underPageBackgroundColor = .clear
+        view.setValue(false, forKey: "drawsBackground")
         #else
         view.isOpaque = false
         view.backgroundColor = .clear
