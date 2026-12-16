@@ -278,7 +278,7 @@ struct ShaleSettingsView: View {
             }
         }
         #if os(macOS)
-        Toggle("Float New Windows Above Other Apps", isOn: $floatByDefault)
+        Toggle("Float Above Other Windows", isOn: $floatByDefault)
         Toggle("Translucent Background When Floating", isOn: $translucentWhenFloating)
         Toggle("Hide Title Bar (Pure Canvas)", isOn: $hideTitleBar)
         Text("Drag window from background · Toggle anytime with ⌥⌘B")

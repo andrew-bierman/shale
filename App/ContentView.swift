@@ -530,6 +530,11 @@ struct ContentView: View {
             .onChange(of: showOutlineByDefault) {
                 columnVisibility = showOutlineByDefault ? .automatic : .detailOnly
             }
+            #if os(macOS)
+            .onChange(of: floatByDefault) {
+                isFloating = floatByDefault
+            }
+            #endif
             .sheet(isPresented: $showSettingsSheet) {
                 ShaleSettingsView()
             }
@@ -614,8 +619,6 @@ struct ContentView: View {
                     }
                 }
                 .toolbarVisibility(isChromeHidden ? .hidden : .automatic, for: .windowToolbar)
-                .toolbarBackground(.regularMaterial, for: .windowToolbar)
-                .toolbarBackgroundVisibility(isChromeHidden ? .hidden : .visible, for: .windowToolbar)
         }
         .windowContainerTransparency(isWindowTransparent)
         #else

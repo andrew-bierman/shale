@@ -88,6 +88,7 @@ struct OutlinePreview: View {
                 collapsedSectionIDs.removeAll()
             }
             .scrollContentBackground(.hidden)
+            .nativeTopScrollEdgeBlur()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -188,5 +189,20 @@ struct OutlinePreview: View {
                 .font(.system(size: fontSize))
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func nativeTopScrollEdgeBlur() -> some View {
+        #if os(macOS)
+        if #available(macOS 26.0, *) {
+            self.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }
