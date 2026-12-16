@@ -12,6 +12,8 @@ enum ShaleSettingsKeys {
     static let contentPadding = "contentPadding"
     static let readingWidth = "readingWidth"
     static let lineSpacing = "lineSpacing"
+    static let windowTransparency = "windowTransparency"
+    static let vibrancyMaterial = "vibrancyMaterial"
 
     static let hideInactiveSyntaxMarkers = "hideInactiveSyntaxMarkers"
     static let highlightCodeFencesInline = "highlightCodeFencesInline"
@@ -73,6 +75,14 @@ enum ExternalReloadBehavior: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
 }
 
+enum WindowVibrancyStyle: String, CaseIterable, Identifiable, Sendable {
+    case hud = "HUD Glass"
+    case sidebar = "Sidebar Glass"
+    case popover = "Popover Glass"
+
+    var id: Self { self }
+}
+
 struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewMode = ShaleViewMode.split.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
@@ -85,6 +95,8 @@ struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.contentPadding) private var contentPadding = 24.0
     @AppStorage(ShaleSettingsKeys.readingWidth) private var readingWidth = ReadingWidthPreset.medium.rawValue
     @AppStorage(ShaleSettingsKeys.lineSpacing) private var lineSpacing = LineSpacingPreset.comfortable.rawValue
+    @AppStorage(ShaleSettingsKeys.windowTransparency) private var windowTransparency = 0.0
+    @AppStorage(ShaleSettingsKeys.vibrancyMaterial) private var vibrancyMaterial = WindowVibrancyStyle.hud.rawValue
 
     @AppStorage(ShaleSettingsKeys.hideInactiveSyntaxMarkers) private var hideInactiveSyntaxMarkers = true
     @AppStorage(ShaleSettingsKeys.highlightCodeFencesInline) private var highlightCodeFencesInline = true
@@ -210,6 +222,23 @@ struct ShaleSettingsView: View {
                 Text(preset.rawValue).tag(preset.rawValue)
             }
         }
+        #if os(macOS)
+        HStack {
+            Text("Window Transparency")
+            Slider(value: $windowTransparency, in: 0.0...0.85, step: 0.05)
+            Text("\(Int(windowTransparency * 100))%")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .trailing)
+        }
+        if windowTransparency > 0.01 {
+            Picker("Glass Material", selection: $vibrancyMaterial) {
+                ForEach(WindowVibrancyStyle.allCases) { style in
+                    Text(style.rawValue).tag(style.rawValue)
+                }
+            }
+        }
+        #endif
     }
 
     @ViewBuilder

@@ -38,6 +38,7 @@ struct SourceEditor {
     let reveal: SourceReveal?
     let highlight: Bool
     let focusRequest: UUID?
+    var contentPadding: CGFloat = 16
 
     @MainActor
     final class Coordinator: NSObject {
@@ -144,7 +145,7 @@ extension SourceEditor: NSViewRepresentable {
         view.isAutomaticDashSubstitutionEnabled = false
         view.drawsBackground = false
         view.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        view.textContainerInset = NSSize(width: 4, height: 8)
+        view.textContainerInset = NSSize(width: contentPadding, height: contentPadding)
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         view.isVerticallyResizable = true
         view.autoresizingMask = [.width]
@@ -158,6 +159,7 @@ extension SourceEditor: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? NativeSourceTextView else { return }
+        view.textContainerInset = NSSize(width: contentPadding, height: contentPadding)
         update(view, coordinator: context.coordinator)
     }
 }

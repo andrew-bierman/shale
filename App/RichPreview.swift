@@ -23,6 +23,18 @@ struct RichPreview<Fallback: View>: View {
     }
 }
 
+#if os(macOS)
+private final class PassthroughScrollWebView: WKWebView {
+    override func scrollWheel(with event: NSEvent) {
+        if abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
+            nextResponder?.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+}
+#endif
+
 @MainActor
 private struct PreviewWebView {
     let blocks: [PreviewBlock]
@@ -37,7 +49,11 @@ private struct PreviewWebView {
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.add(coordinator, name: "previewHeight")
+        #if os(macOS)
+        let view = PassthroughScrollWebView(frame: .zero, configuration: configuration)
+        #else
         let view = WKWebView(frame: .zero, configuration: configuration)
+        #endif
         view.navigationDelegate = coordinator
         view.uiDelegate = coordinator
         view.allowsBackForwardNavigationGestures = false
