@@ -7,6 +7,7 @@ extension View {
     func floatingWindowBehavior(
         isFloating: Bool,
         isTransparent: Bool,
+        hideTitleBar: Bool,
         isCleanRelativeToDisk: Bool,
         snapTopRightRequest: UUID?
     ) -> some View {
@@ -15,6 +16,7 @@ extension View {
             FloatingWindowAccessor(
                 isFloating: isFloating,
                 isTransparent: isTransparent,
+                hideTitleBar: hideTitleBar,
                 isCleanRelativeToDisk: isCleanRelativeToDisk,
                 snapTopRightRequest: snapTopRightRequest
             )
@@ -60,6 +62,7 @@ struct VisualEffectBackdrop: NSViewRepresentable {
 private struct FloatingWindowAccessor: NSViewRepresentable {
     let isFloating: Bool
     let isTransparent: Bool
+    let hideTitleBar: Bool
     let isCleanRelativeToDisk: Bool
     let snapTopRightRequest: UUID?
 
@@ -93,11 +96,26 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
         if isTransparent {
             window.isOpaque = false
             window.backgroundColor = .clear
-            window.titlebarAppearsTransparent = true
         } else {
             window.isOpaque = true
             window.backgroundColor = .windowBackgroundColor
-            window.titlebarAppearsTransparent = false
+        }
+
+        if hideTitleBar {
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.styleMask.insert(.fullSizeContentView)
+            window.isMovableByWindowBackground = true
+            window.standardWindowButton(.closeButton)?.isHidden = true
+            window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            window.standardWindowButton(.zoomButton)?.isHidden = true
+        } else {
+            window.titleVisibility = .visible
+            window.titlebarAppearsTransparent = isTransparent
+            window.isMovableByWindowBackground = false
+            window.standardWindowButton(.closeButton)?.isHidden = false
+            window.standardWindowButton(.miniaturizeButton)?.isHidden = false
+            window.standardWindowButton(.zoomButton)?.isHidden = false
         }
 
         if isCleanRelativeToDisk {

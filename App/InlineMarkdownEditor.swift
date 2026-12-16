@@ -29,6 +29,24 @@ final class InlineEditorAccess {
     func applyFormat(_ action: MarkdownFormatAction) {
         view?.applyFormat(action)
     }
+
+    func toggleFoldAtSelection() {
+        #if os(macOS)
+        view?.toggleFoldAtSelection()
+        #endif
+    }
+
+    func foldAllCodeBlocks() {
+        #if os(macOS)
+        view?.foldAllCodeBlocks()
+        #endif
+    }
+
+    func unfoldAll() {
+        #if os(macOS)
+        view?.unfoldAll()
+        #endif
+    }
 }
 
 struct InlineFormattingBar: View {
@@ -281,6 +299,7 @@ final class InlineMacTextView: NSTextView {
     private var lastStyledOptions: InlineEditorOptions?
     private var highlightTask: Task<Void, Never>?
     private let highlighter = CodeFenceHighlighter()
+    private var foldedStartLines: Set<Int> = []
 
     var editorFocused: Bool { window?.firstResponder === self }
 
@@ -394,11 +413,36 @@ final class InlineMacTextView: NSTextView {
         }
     }
 
-    func applyInlineStyling() {
+    func toggleFoldAtSelection() {
+        guard let region = EditorFolding.region(containing: selectedRange().location, in: string) else { return }
+        if foldedStartLines.contains(region.startLine) {
+            foldedStartLines.remove(region.startLine)
+        } else {
+            foldedStartLines.insert(region.startLine)
+        }
+        applyInlineStyling(force: true)
+    }
+
+    func foldAllCodeBlocks() {
+        for region in EditorFolding.regions(in: string) {
+            if case .codeFence = region.kind {
+                foldedStartLines.insert(region.startLine)
+            }
+        }
+        applyInlineStyling(force: true)
+    }
+
+    func unfoldAll() {
+        guard !foldedStartLines.isEmpty else { return }
+        foldedStartLines.removeAll()
+        applyInlineStyling(force: true)
+    }
+
+    func applyInlineStyling(force: Bool = false) {
         guard !isApplyingStyling, !hasMarkedText(), let storage = textStorage, let palette else { return }
         let source = string
         let selection = selectedRange()
-        if source == lastStyledSource && selection == lastStyledSelection && palette == lastStyledPalette && options == lastStyledOptions {
+        if !force && source == lastStyledSource && selection == lastStyledSelection && palette == lastStyledPalette && options == lastStyledOptions {
             return
         }
         isApplyingStyling = true
@@ -502,11 +546,43 @@ final class InlineMacTextView: NSTextView {
                 }
             }
         }
+        applyFoldStyling(in: source, storage: storage, palette: palette)
         storage.endEditing()
         if options.highlightCodeFences {
             scheduleCodeFenceHighlighting(for: source)
         } else {
             highlightTask?.cancel()
+        }
+    }
+
+    private func applyFoldStyling(in source: String, storage: NSTextStorage, palette: EditorPalette) {
+        guard !foldedStartLines.isEmpty else { return }
+        let collapsedParagraph = NSMutableParagraphStyle()
+        collapsedParagraph.maximumLineHeight = 0.01
+        collapsedParagraph.minimumLineHeight = 0.0
+        collapsedParagraph.lineSpacing = 0
+        collapsedParagraph.paragraphSpacing = 0
+        collapsedParagraph.paragraphSpacingBefore = 0
+
+        for region in EditorFolding.regions(in: source) where foldedStartLines.contains(region.startLine) {
+            if region.headerRange.location >= 0, NSMaxRange(region.headerRange) <= storage.length {
+                storage.addAttribute(.backgroundColor, value: palette.accent.withAlphaComponent(0.12), range: region.headerRange)
+            }
+            if region.bodyRange.length > 0, region.bodyRange.location >= 0, NSMaxRange(region.bodyRange) <= storage.length {
+                storage.addAttributes([
+                    .font: NSFont.systemFont(ofSize: 0.01),
+                    .foregroundColor: NSColor.clear,
+                    .backgroundColor: NSColor.clear,
+                    .paragraphStyle: collapsedParagraph,
+                ], range: region.bodyRange)
+            }
+        }
+    }
+
+    private func isRangeFolded(_ range: NSRange, in source: String) -> Bool {
+        guard !foldedStartLines.isEmpty else { return false }
+        return EditorFolding.regions(in: source).contains { region in
+            foldedStartLines.contains(region.startLine) && NSIntersectionRange(region.bodyRange, range).length > 0
         }
     }
 
@@ -531,7 +607,7 @@ final class InlineMacTextView: NSTextView {
             defer { self.isApplyingStyling = false }
             storage.beginEditing()
             for (bodyRange, styled) in results {
-                guard bodyRange.location >= 0, NSMaxRange(bodyRange) <= storage.length else { continue }
+                guard bodyRange.location >= 0, NSMaxRange(bodyRange) <= storage.length, !self.isRangeFolded(bodyRange, in: source) else { continue }
                 var utf16Offset = bodyRange.location
                 for run in styled.runs {
                     let slice = String(styled[run.range].characters)
@@ -663,6 +739,7 @@ final class InlineMobileTextView: UITextView {
     private var lastStyledOptions: InlineEditorOptions?
     private var highlightTask: Task<Void, Never>?
     private let highlighter = CodeFenceHighlighter()
+    private var foldedStartLines: Set<Int> = []
 
     var editorFocused: Bool { isFirstResponder }
 

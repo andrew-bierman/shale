@@ -1,4 +1,5 @@
 import SwiftUI
+import ShaleCore
 
 enum ShaleSettingsKeys {
     static let defaultViewMode = "defaultViewMode"
@@ -6,6 +7,7 @@ enum ShaleSettingsKeys {
     static let toolbarModeStyle = "toolbarModeStyle"
     static let showFormattingBarByDefault = "showFormattingBarByDefault"
     static let showWordCountFooter = "showWordCountFooter"
+    static let showSectionCollapseChevrons = "showSectionCollapseChevrons"
 
     static let editorTheme = "editorTheme"
     static let editorFontSize = "editorFontSize"
@@ -24,6 +26,7 @@ enum ShaleSettingsKeys {
     static let externalReloadBehavior = "externalReloadBehavior"
     static let floatByDefault = "floatByDefault"
     static let translucentWhenFloating = "translucentWhenFloating"
+    static let hideTitleBar = "hideTitleBar"
 }
 
 enum ToolbarModeStyle: String, CaseIterable, Identifiable, Sendable {
@@ -86,19 +89,13 @@ enum WindowVibrancyStyle: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
 }
 
-enum PreviewStylePreset: String, CaseIterable, Identifiable, Sendable {
-    case gitHub = "GitHub"
-    case `default` = "Default"
-
-    var id: Self { self }
-}
-
 struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewMode = ShaleViewMode.split.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
     @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyle = ToolbarModeStyle.toggle.rawValue
     @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
     @AppStorage(ShaleSettingsKeys.showWordCountFooter) private var showWordCountFooter = true
+    @AppStorage(ShaleSettingsKeys.showSectionCollapseChevrons) private var showSectionCollapseChevrons = true
 
     @AppStorage(ShaleSettingsKeys.editorTheme) private var editorTheme = ShaleTheme.system.rawValue
     @AppStorage(ShaleSettingsKeys.editorFontSize) private var editorFontSize = 15.0
@@ -117,6 +114,7 @@ struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.externalReloadBehavior) private var externalReloadBehavior = ExternalReloadBehavior.autoWhenClean.rawValue
     @AppStorage(ShaleSettingsKeys.floatByDefault) private var floatByDefault = false
     @AppStorage(ShaleSettingsKeys.translucentWhenFloating) private var translucentWhenFloating = true
+    @AppStorage(ShaleSettingsKeys.hideTitleBar) private var hideTitleBar = false
 
     #if !os(macOS)
     @Environment(\.dismiss) private var dismiss
@@ -202,6 +200,7 @@ struct ShaleSettingsView: View {
             }
         }
         Toggle("Show Outline Sidebar by Default", isOn: $showOutlineByDefault)
+        Toggle("Show Collapsible Section Chevrons", isOn: $showSectionCollapseChevrons)
         Toggle("Show Formatting Bar in Inline Mode", isOn: $showFormattingBarByDefault)
         Toggle("Show Word & Character Count Footer", isOn: $showWordCountFooter)
     }
@@ -281,6 +280,10 @@ struct ShaleSettingsView: View {
         #if os(macOS)
         Toggle("Float New Windows Above Other Apps", isOn: $floatByDefault)
         Toggle("Translucent Background When Floating", isOn: $translucentWhenFloating)
+        Toggle("Hide Title Bar (Pure Canvas)", isOn: $hideTitleBar)
+        Text("Drag window from background · Toggle anytime with ⌥⌘B")
+            .font(.caption)
+            .foregroundStyle(.secondary)
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Config File")

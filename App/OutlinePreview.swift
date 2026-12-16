@@ -12,6 +12,9 @@ struct OutlinePreview: View {
     var contentPadding: CGFloat = 24
     var maxReadingWidth: CGFloat?
     var isEditable = true
+    var showsCollapseChevrons = true
+    var collapseAllToken: UUID? = nil
+    var expandAllToken: UUID? = nil
     let toggleTask: (Int) -> Void
     let reveal: (UUID, (String) -> Bool) -> Void
 
@@ -25,30 +28,34 @@ struct OutlinePreview: View {
                     ForEach(sections) { section in
                         VStack(alignment: .leading, spacing: 12) {
                             if let headingMarkdown = section.headingMarkdown {
-                                let isCollapsed = collapsedSectionIDs.contains(section.id)
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Button {
-                                        withAnimation(.easeInOut(duration: 0.15)) {
-                                            if isCollapsed {
-                                                collapsedSectionIDs.remove(section.id)
-                                            } else {
-                                                collapsedSectionIDs.insert(section.id)
+                                if showsCollapseChevrons {
+                                    let isCollapsed = collapsedSectionIDs.contains(section.id)
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Button {
+                                            withAnimation(.easeInOut(duration: 0.15)) {
+                                                if isCollapsed {
+                                                    collapsedSectionIDs.remove(section.id)
+                                                } else {
+                                                    collapsedSectionIDs.insert(section.id)
+                                                }
                                             }
+                                        } label: {
+                                            Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.tertiary)
+                                                .frame(width: 14, height: 14)
+                                                .contentShape(Rectangle())
                                         }
-                                    } label: {
-                                        Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.tertiary)
-                                            .frame(width: 14, height: 14)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(isCollapsed ? "Expand section" : "Collapse section")
+                                        .buttonStyle(.plain)
+                                        .help(isCollapsed ? "Expand section" : "Collapse section")
 
+                                        styledMarkdown(headingMarkdown)
+                                    }
+                                } else {
                                     styledMarkdown(headingMarkdown)
                                 }
                             }
-                            if !collapsedSectionIDs.contains(section.id) {
+                            if !showsCollapseChevrons || !collapsedSectionIDs.contains(section.id) {
                                 ForEach(Array(section.segments.enumerated()), id: \.offset) { _, segment in
                                     segmentView(segment)
                                 }
@@ -71,6 +78,14 @@ struct OutlinePreview: View {
                     proxy.scrollTo(headingID, anchor: .top)
                     return true
                 }
+            }
+            .onChange(of: collapseAllToken) {
+                guard collapseAllToken != nil else { return }
+                collapsedSectionIDs = Set(sections.compactMap { $0.headingMarkdown != nil ? $0.id : nil })
+            }
+            .onChange(of: expandAllToken) {
+                guard expandAllToken != nil else { return }
+                collapsedSectionIDs.removeAll()
             }
             .scrollContentBackground(.hidden)
         }

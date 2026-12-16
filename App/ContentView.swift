@@ -56,6 +56,26 @@ private struct ShaleSnapTopRightActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+private struct ShaleToggleFoldActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct ShaleFoldCodeBlocksActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct ShaleUnfoldAllActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct ShaleToggleTitleBarActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct ShaleToggleSidebarActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 extension FocusedValues {
     var shaleWritingMode: Binding<ShaleWritingMode>? {
         get { self[ShaleWritingModeKey.self] }
@@ -95,6 +115,31 @@ extension FocusedValues {
     var shaleSnapTopRightAction: (() -> Void)? {
         get { self[ShaleSnapTopRightActionKey.self] }
         set { self[ShaleSnapTopRightActionKey.self] = newValue }
+    }
+
+    var shaleToggleFoldAction: (() -> Void)? {
+        get { self[ShaleToggleFoldActionKey.self] }
+        set { self[ShaleToggleFoldActionKey.self] = newValue }
+    }
+
+    var shaleFoldCodeBlocksAction: (() -> Void)? {
+        get { self[ShaleFoldCodeBlocksActionKey.self] }
+        set { self[ShaleFoldCodeBlocksActionKey.self] = newValue }
+    }
+
+    var shaleUnfoldAllAction: (() -> Void)? {
+        get { self[ShaleUnfoldAllActionKey.self] }
+        set { self[ShaleUnfoldAllActionKey.self] = newValue }
+    }
+
+    var shaleToggleTitleBarAction: (() -> Void)? {
+        get { self[ShaleToggleTitleBarActionKey.self] }
+        set { self[ShaleToggleTitleBarActionKey.self] = newValue }
+    }
+
+    var shaleToggleSidebarAction: (() -> Void)? {
+        get { self[ShaleToggleSidebarActionKey.self] }
+        set { self[ShaleToggleSidebarActionKey.self] = newValue }
     }
 }
 
@@ -144,6 +189,7 @@ struct ContentView: View {
     @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyleRaw = ToolbarModeStyle.toggle.rawValue
     @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
     @AppStorage(ShaleSettingsKeys.showWordCountFooter) private var showWordCountFooter = true
+    @AppStorage(ShaleSettingsKeys.showSectionCollapseChevrons) private var showSectionCollapseChevrons = true
     @AppStorage(ShaleSettingsKeys.editorTheme) private var themeName = ShaleTheme.system.rawValue
     @AppStorage(ShaleSettingsKeys.editorFontSize) private var editorFontSize = 15.0
     @AppStorage(ShaleSettingsKeys.contentPadding) private var contentPadding = 24.0
@@ -159,6 +205,7 @@ struct ContentView: View {
     @AppStorage(ShaleSettingsKeys.translucentWhenFloating) private var translucentWhenFloating = true
     @AppStorage(ShaleSettingsKeys.windowTransparency) private var windowTransparency = 0.0
     @AppStorage(ShaleSettingsKeys.vibrancyMaterial) private var vibrancyMaterialRaw = WindowVibrancyStyle.hud.rawValue
+    @AppStorage(ShaleSettingsKeys.hideTitleBar) private var hideTitleBar = false
 
     @State private var viewMode: ShaleViewMode = .split
     @State private var lastEditMode: ShaleViewMode = .inline
@@ -201,6 +248,8 @@ struct ContentView: View {
     @State private var isFloating = false
     @State private var snapTopRightRequest: UUID?
     @State private var showRichDrawer = true
+    @State private var collapseAllPreviewToken: UUID?
+    @State private var expandAllPreviewToken: UUID?
 
     private var canRunDocumentAction: Bool {
         !isRendering && export == nil && shareExport == nil && actionError == nil
@@ -274,6 +323,22 @@ struct ContentView: View {
         #endif
     }
 
+    private var isChromeHidden: Bool {
+        writingMode == .zen || hideTitleBar
+    }
+
+    private var toggleFoldAction: (() -> Void)? {
+        if viewMode == .inline { return { inlineEditorAccess.toggleFoldAtSelection() } }
+        if viewMode == .preview || viewMode == .split { return { collapseAllPreviewToken = UUID() } }
+        return nil
+    }
+
+    private var unfoldAllAction: (() -> Void)? {
+        if viewMode == .inline { return { inlineEditorAccess.unfoldAll() } }
+        if viewMode == .preview || viewMode == .split { return { expandAllPreviewToken = UUID() } }
+        return nil
+    }
+
     private var inlineEditorOptions: InlineEditorOptions {
         InlineEditorOptions(
             fontSize: editorFontSize,
@@ -324,7 +389,25 @@ struct ContentView: View {
     }
 
     var body: some View {
-        workspaceLifecycle(workspaceCore)
+        workspaceFocusedValues(workspaceLifecycle(workspaceCore))
+            .floatingWindowBehavior(
+                isFloating: isFloating,
+                isTransparent: isWindowTransparent,
+                hideTitleBar: hideTitleBar,
+                isCleanRelativeToDisk: fileWatcher.isClean(currentText: document.text),
+                snapTopRightRequest: snapTopRightRequest
+            )
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+    }
+
+    @ViewBuilder
+    private func workspaceFocusedValues<Content: View>(_ content: Content) -> some View {
+        workspaceWindowFocusedValues(workspaceDocumentFocusedValues(content))
+    }
+
+    @ViewBuilder
+    private func workspaceDocumentFocusedValues<Content: View>(_ content: Content) -> some View {
+        content
             .focusedSceneValue(\.documentActions, FocusedDocumentActions(
                 canRun: canRunDocumentAction,
                 run: perform
@@ -335,18 +418,29 @@ struct ContentView: View {
             .focusedSceneValue(\.shaleCommandPaletteAction, openPalette)
             .focusedSceneValue(\.shaleInlineFormatAction, viewMode == .inline && isEditable ? { inlineEditorAccess.applyFormat($0) } : nil)
             .focusedSceneValue(\.shaleToggleFormattingBar, viewMode == .inline ? { showFormattingBar.toggle() } : nil)
+    }
+
+    @ViewBuilder
+    private func workspaceWindowFocusedValues<Content: View>(_ content: Content) -> some View {
+        content
             .focusedSceneValue(\.shaleToggleFloatingAction, { isFloating.toggle() })
-            .focusedSceneValue(\.shaleSnapTopRightAction, {
-                isFloating = true
-                snapTopRightRequest = UUID()
-            })
-            .floatingWindowBehavior(
-                isFloating: isFloating,
-                isTransparent: isWindowTransparent,
-                isCleanRelativeToDisk: fileWatcher.isClean(currentText: document.text),
-                snapTopRightRequest: snapTopRightRequest
-            )
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+            .focusedSceneValue(\.shaleSnapTopRightAction, snapTopRightAction)
+            .focusedSceneValue(\.shaleToggleFoldAction, toggleFoldAction)
+            .focusedSceneValue(\.shaleFoldCodeBlocksAction, viewMode == .inline ? { inlineEditorAccess.foldAllCodeBlocks() } : nil)
+            .focusedSceneValue(\.shaleUnfoldAllAction, unfoldAllAction)
+            .focusedSceneValue(\.shaleToggleTitleBarAction, { hideTitleBar.toggle() })
+            .focusedSceneValue(\.shaleToggleSidebarAction, toggleSidebarAction)
+    }
+
+    private func snapTopRightAction() {
+        isFloating = true
+        snapTopRightRequest = UUID()
+    }
+
+    private func toggleSidebarAction() {
+        withAnimation {
+            columnVisibility = (columnVisibility == .detailOnly) ? .automatic : .detailOnly
+        }
     }
 
     @ViewBuilder
@@ -433,6 +527,9 @@ struct ContentView: View {
             .onChange(of: externalReloadBehaviorRaw) {
                 configureFileWatcher()
             }
+            .onChange(of: showOutlineByDefault) {
+                columnVisibility = showOutlineByDefault ? .automatic : .detailOnly
+            }
             .sheet(isPresented: $showSettingsSheet) {
                 ShaleSettingsView()
             }
@@ -493,7 +590,7 @@ struct ContentView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
                 .toolbar {
-                    if writingMode != .zen {
+                    if !isChromeHidden {
                         if toolbarModeStyle == .compactIcons || toolbarModeStyle == .segmented || toolbarModeStyle == .menu {
                             ToolbarItem(placement: .principal) {
                                 modePicker
@@ -516,7 +613,9 @@ struct ContentView: View {
                         }
                     }
                 }
-                .toolbarVisibility(writingMode == .zen ? .hidden : .automatic, for: .windowToolbar)
+                .toolbarVisibility(isChromeHidden ? .hidden : .automatic, for: .windowToolbar)
+                .toolbarBackground(.regularMaterial, for: .windowToolbar)
+                .toolbarBackgroundVisibility(isChromeHidden ? .hidden : .visible, for: .windowToolbar)
         }
         .windowContainerTransparency(isWindowTransparent)
         #else
@@ -784,6 +883,30 @@ struct ContentView: View {
                 ForEach(ShaleTheme.allCases) { theme in
                     Text(theme.rawValue).tag(theme)
                 }
+            }
+            Divider()
+            if viewMode == .inline {
+                Button("Toggle Fold at Cursor", systemImage: "chevron.up.chevron.down") {
+                    inlineEditorAccess.toggleFoldAtSelection()
+                }
+                Button("Fold All Code Blocks") {
+                    inlineEditorAccess.foldAllCodeBlocks()
+                }
+                Button("Unfold All") {
+                    inlineEditorAccess.unfoldAll()
+                }
+                Divider()
+            } else if viewMode == .preview || viewMode == .split {
+                Button("Collapse All Sections", systemImage: "rectangle.compress.vertical") {
+                    collapseAllPreviewToken = UUID()
+                }
+                Button("Expand All Sections", systemImage: "rectangle.expand.vertical") {
+                    expandAllPreviewToken = UUID()
+                }
+                Divider()
+            }
+            Button(columnVisibility == .detailOnly ? "Show Outline Sidebar" : "Hide Outline Sidebar", systemImage: "sidebar.left") {
+                toggleSidebarAction()
             }
             Divider()
             Menu("Share & Export") {
@@ -1134,6 +1257,9 @@ struct ContentView: View {
                 contentPadding: contentPadding,
                 maxReadingWidth: maxReadingWidth,
                 isEditable: isEditable,
+                showsCollapseChevrons: showSectionCollapseChevrons,
+                collapseAllToken: collapseAllPreviewToken,
+                expandAllToken: expandAllPreviewToken,
                 toggleTask: {
                     if isEditable {
                         document.text = TaskListEditor.toggleTask(in: document.text, at: $0)

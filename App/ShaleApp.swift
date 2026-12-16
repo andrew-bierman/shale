@@ -12,6 +12,11 @@ struct ShaleApp: App {
     @FocusedValue(\.shaleToggleFormattingBar) private var toggleFormattingBar
     @FocusedValue(\.shaleToggleFloatingAction) private var toggleFloatingAction
     @FocusedValue(\.shaleSnapTopRightAction) private var snapTopRightAction
+    @FocusedValue(\.shaleToggleFoldAction) private var toggleFoldAction
+    @FocusedValue(\.shaleFoldCodeBlocksAction) private var foldCodeBlocksAction
+    @FocusedValue(\.shaleUnfoldAllAction) private var unfoldAllAction
+    @FocusedValue(\.shaleToggleTitleBarAction) private var toggleTitleBarAction
+    @FocusedValue(\.shaleToggleSidebarAction) private var toggleSidebarAction
 
     init() {
         ShaleConfigStore.shared.start()
@@ -89,6 +94,18 @@ struct ShaleApp: App {
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(snapTopRightAction == nil)
 
+                Button("Toggle Title Bar") {
+                    toggleTitleBarAction?()
+                }
+                .keyboardShortcut("b", modifiers: [.command, .option])
+                .disabled(toggleTitleBarAction == nil)
+
+                Button("Toggle Outline Sidebar") {
+                    toggleSidebarAction?()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(toggleSidebarAction == nil)
+
                 Divider()
                 #endif
 
@@ -97,6 +114,25 @@ struct ShaleApp: App {
                 }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
                 .disabled(commandPaletteAction == nil)
+
+                Divider()
+
+                Button("Fold / Collapse") {
+                    toggleFoldAction?()
+                }
+                .keyboardShortcut("[", modifiers: [.command, .option])
+                .disabled(toggleFoldAction == nil)
+
+                Button("Fold All Code Blocks") {
+                    foldCodeBlocksAction?()
+                }
+                .disabled(foldCodeBlocksAction == nil)
+
+                Button("Unfold / Expand All") {
+                    unfoldAllAction?()
+                }
+                .keyboardShortcut("]", modifiers: [.command, .option])
+                .disabled(unfoldAllAction == nil)
             }
 
             CommandMenu("Format") {

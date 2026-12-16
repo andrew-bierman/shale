@@ -1,5 +1,13 @@
 import Foundation
 
+/// Preview rendering style preset shared between the main app and Quick Look extension.
+public enum PreviewStylePreset: String, CaseIterable, Identifiable, Sendable {
+    case gitHub = "GitHub"
+    case `default` = "Default"
+
+    public var id: Self { self }
+}
+
 /// Portable JSON configuration model for Shale (`~/.config/shale/config.json`).
 ///
 /// Missing keys in a hand-edited JSON file fall back to their default values.
@@ -27,6 +35,8 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public var externalReloadBehavior: String
     public var floatByDefault: Bool
     public var translucentWhenFloating: Bool
+    public var hideTitleBar: Bool
+    public var showSectionCollapseChevrons: Bool
 
     public init(
         defaultViewMode: String = "Split",
@@ -48,7 +58,9 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         autoLinkPastedURLs: Bool = true,
         externalReloadBehavior: String = "Auto-reload when clean",
         floatByDefault: Bool = false,
-        translucentWhenFloating: Bool = true
+        translucentWhenFloating: Bool = true,
+        hideTitleBar: Bool = false,
+        showSectionCollapseChevrons: Bool = true
     ) {
         self.defaultViewMode = defaultViewMode
         self.toolbarModeStyle = toolbarModeStyle
@@ -70,6 +82,8 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         self.externalReloadBehavior = externalReloadBehavior
         self.floatByDefault = floatByDefault
         self.translucentWhenFloating = translucentWhenFloating
+        self.hideTitleBar = hideTitleBar
+        self.showSectionCollapseChevrons = showSectionCollapseChevrons
     }
 
     public init(from decoder: Decoder) throws {
@@ -95,6 +109,8 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         externalReloadBehavior = try c.decodeIfPresent(String.self, forKey: .externalReloadBehavior) ?? d.externalReloadBehavior
         floatByDefault = try c.decodeIfPresent(Bool.self, forKey: .floatByDefault) ?? d.floatByDefault
         translucentWhenFloating = try c.decodeIfPresent(Bool.self, forKey: .translucentWhenFloating) ?? d.translucentWhenFloating
+        hideTitleBar = try c.decodeIfPresent(Bool.self, forKey: .hideTitleBar) ?? d.hideTitleBar
+        showSectionCollapseChevrons = try c.decodeIfPresent(Bool.self, forKey: .showSectionCollapseChevrons) ?? d.showSectionCollapseChevrons
     }
 
     public static func decode(_ data: Data) throws -> ShaleConfig {
