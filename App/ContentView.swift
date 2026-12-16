@@ -190,6 +190,7 @@ struct ContentView: View {
     @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
     @AppStorage(ShaleSettingsKeys.showWordCountFooter) private var showWordCountFooter = true
     @AppStorage(ShaleSettingsKeys.showSectionCollapseChevrons) private var showSectionCollapseChevrons = true
+    @AppStorage(ShaleSettingsKeys.repairStreamingMarkdown) private var repairStreamingMarkdown = true
     @AppStorage(ShaleSettingsKeys.editorTheme) private var themeName = ShaleTheme.system.rawValue
     @AppStorage(ShaleSettingsKeys.editorFontSize) private var editorFontSize = 15.0
     @AppStorage(ShaleSettingsKeys.contentPadding) private var contentPadding = 24.0
@@ -1274,6 +1275,7 @@ struct ContentView: View {
                 maxReadingWidth: maxReadingWidth,
                 isEditable: isEditable,
                 showsCollapseChevrons: showSectionCollapseChevrons,
+                repairStreamingMarkdown: repairStreamingMarkdown,
                 collapseAllToken: collapseAllPreviewToken,
                 expandAllToken: expandAllPreviewToken,
                 toggleTask: {
