@@ -125,13 +125,29 @@ struct InlineEditorFooter: View {
 struct InlineEditorOptions: Equatable {
     var fontSize: CGFloat = 15
     var contentPadding: CGFloat = 24
+    var maxReadingWidth: CGFloat? = nil
     var lineSpacing: CGFloat = 5
     var hideInactiveSyntaxMarkers = true
     var highlightCodeFences = true
     var autoLinkPastedURLs = true
+    var isTransparent = false
 }
 
 #if os(macOS)
+private final class InlineEditorScrollView: NSScrollView {
+    var onLayout: (() -> Void)?
+    private var lastWidth: CGFloat = 0
+
+    override func layout() {
+        super.layout()
+        let w = contentView.bounds.width
+        if abs(w - lastWidth) > 0.5 {
+            lastWidth = w
+            onLayout?()
+        }
+    }
+}
+
 struct InlineMarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     let isEditable: Bool
@@ -146,7 +162,7 @@ struct InlineMarkdownEditor: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = InlineEditorScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
@@ -173,6 +189,9 @@ struct InlineMarkdownEditor: NSViewRepresentable {
 
         access.view = editor
         scroll.documentView = editor
+        scroll.onLayout = { [weak editor] in
+            editor?.updateInsetsForViewport()
+        }
         editor.configure(palette: palette, isDark: isDark, options: options)
         editor.applyInlineStyling()
         return scroll
@@ -262,18 +281,36 @@ final class InlineMacTextView: NSTextView {
     }
 
     func configure(palette: EditorPalette, isDark: Bool, options: InlineEditorOptions) {
-        guard self.palette != palette || self.isDark != isDark || self.options != options else { return }
+        let changed = self.palette != palette || self.isDark != isDark || self.options != options
         self.palette = palette
         self.isDark = isDark
         self.options = options
-        textContainerInset = NSSize(width: options.contentPadding, height: options.contentPadding * 0.75)
-        backgroundColor = palette.background
-        enclosingScrollView?.backgroundColor = palette.background
+        updateInsetsForViewport()
+        guard changed else { return }
+        drawsBackground = false
+        backgroundColor = .clear
+        enclosingScrollView?.drawsBackground = false
+        enclosingScrollView?.backgroundColor = .clear
         insertionPointColor = palette.accent
         selectedTextAttributes = [
             .backgroundColor: palette.selection,
             .foregroundColor: palette.selectionText,
         ]
+    }
+
+    func updateInsetsForViewport() {
+        let minPad = options.contentPadding
+        let width = enclosingScrollView?.contentView.bounds.width ?? bounds.width
+        let horizontal: CGFloat
+        if let maxWidth = options.maxReadingWidth, width > maxWidth + minPad * 2 {
+            horizontal = floor((width - maxWidth) / 2)
+        } else {
+            horizontal = minPad
+        }
+        let target = NSSize(width: horizontal, height: minPad)
+        if textContainerInset != target {
+            textContainerInset = target
+        }
     }
 
     override func paste(_ sender: Any?) {

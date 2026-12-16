@@ -154,10 +154,13 @@ struct ContentView: View {
     @AppStorage(ShaleSettingsKeys.externalReloadBehavior) private var externalReloadBehaviorRaw = ExternalReloadBehavior.autoWhenClean.rawValue
     @AppStorage(ShaleSettingsKeys.floatByDefault) private var floatByDefault = false
     @AppStorage(ShaleSettingsKeys.translucentWhenFloating) private var translucentWhenFloating = true
+    @AppStorage(ShaleSettingsKeys.windowTransparency) private var windowTransparency = 0.0
+    @AppStorage(ShaleSettingsKeys.vibrancyMaterial) private var vibrancyMaterialRaw = WindowVibrancyStyle.hud.rawValue
 
     @State private var viewMode: ShaleViewMode = .split
     @State private var didApplyInitialDefaults = false
     @State private var showSettingsSheet = false
+    @State private var windowWidth: CGFloat = 900
     @State private var writingMode: ShaleWritingMode = .normal
     #if os(iOS)
     @State private var dismissingKeyboardScreen: UIScreen?
@@ -240,14 +243,36 @@ struct ContentView: View {
         ExternalReloadBehavior(rawValue: externalReloadBehaviorRaw) ?? .autoWhenClean
     }
 
+    private var vibrancyStyle: WindowVibrancyStyle {
+        WindowVibrancyStyle(rawValue: vibrancyMaterialRaw) ?? .hud
+    }
+
+    private var effectiveTransparency: Double {
+        if windowTransparency > 0.01 { return min(0.85, windowTransparency) }
+        #if os(macOS)
+        if isFloating && translucentWhenFloating { return 0.25 }
+        #endif
+        return 0.0
+    }
+
+    private var isWindowTransparent: Bool {
+        #if os(macOS)
+        return effectiveTransparency > 0.01
+        #else
+        return false
+        #endif
+    }
+
     private var inlineEditorOptions: InlineEditorOptions {
         InlineEditorOptions(
             fontSize: editorFontSize,
             contentPadding: contentPadding,
+            maxReadingWidth: maxReadingWidth,
             lineSpacing: lineSpacingPoints,
             hideInactiveSyntaxMarkers: hideInactiveSyntaxMarkers,
             highlightCodeFences: highlightCodeFencesInline,
-            autoLinkPastedURLs: autoLinkPastedURLs
+            autoLinkPastedURLs: autoLinkPastedURLs,
+            isTransparent: isWindowTransparent
         )
     }
 
@@ -303,7 +328,12 @@ struct ContentView: View {
                 isFloating = true
                 snapTopRightRequest = UUID()
             })
-            .floatingWindowBehavior(isFloating: isFloating, snapTopRightRequest: snapTopRightRequest)
+            .floatingWindowBehavior(
+                isFloating: isFloating,
+                isTransparent: isWindowTransparent,
+                snapTopRightRequest: snapTopRightRequest
+            )
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
     }
 
     @ViewBuilder
@@ -464,9 +494,7 @@ struct ContentView: View {
                                 )
                             }
                             .help(isFloating ? "Stop floating above other windows (⌥⌘F)" : "Float above other windows (⌥⌘F)")
-                            writingModePicker
-                            themePicker
-                            documentActions
+                            moreActionsMenu
                         }
                     }
                 }
@@ -621,18 +649,27 @@ struct ContentView: View {
         }
         .foregroundStyle(palette.foreground)
         .background {
-            if isFloating && translucentWhenFloating {
-                Rectangle().fill(.ultraThinMaterial)
+            #if os(macOS)
+            if isWindowTransparent {
+                ZStack {
+                    VisualEffectBackdrop(style: vibrancyStyle)
+                    palette.surface.opacity(1.0 - effectiveTransparency)
+                }
+                .ignoresSafeArea()
             } else {
                 palette.surface
             }
+            #else
+            palette.surface
+            #endif
         }
         .tint(palette.link)
     }
 
     @ViewBuilder
     private var modePicker: some View {
-        switch toolbarModeStyle {
+        let effectiveStyle: ToolbarModeStyle = windowWidth < 560 ? .menu : toolbarModeStyle
+        switch effectiveStyle {
         case .compactIcons:
             Picker("Mode", selection: layoutSelection) {
                 Label("Preview", systemImage: "eye")
@@ -673,6 +710,39 @@ struct ContentView: View {
             .pickerStyle(.menu)
         }
     }
+
+    #if os(macOS)
+    private var moreActionsMenu: some View {
+        Menu {
+            Button("Find & Replace…", systemImage: "magnifyingglass", action: openFind)
+            Button("Command Palette…", systemImage: "command", action: openPalette)
+            Divider()
+            Picker("Writing Mode", selection: writingModeSelection) {
+                ForEach(ShaleWritingMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .disabled(isWritingModePickerDisabled)
+            Picker("Theme", selection: themeSelection) {
+                ForEach(ShaleTheme.allCases) { theme in
+                    Text(theme.rawValue).tag(theme)
+                }
+            }
+            Divider()
+            Menu("Share & Export") {
+                documentActionButtons
+            }
+            .disabled(!canRunDocumentAction)
+            Divider()
+            Button("Settings…", systemImage: "gearshape") {
+                openSettings()
+            }
+        } label: {
+            Label("More", systemImage: "ellipsis.circle")
+        }
+        .help("Document actions, themes, and settings")
+    }
+    #endif
 
     private var writingModePicker: some View {
         Picker("Writing Mode", selection: writingModeSelection) {
@@ -972,15 +1042,14 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !isEditable {
             MarkdownEditor(text: $document.text, selection: $editorSelection, isEditable: false)
-                .padding(contentPadding * 0.5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if writingMode == .normal || showFind {
             SourceEditor(
                 text: $document.text, access: editorAccess,
                 reveal: showFind && !find.isCurrent(for: sourceVersion) ? nil : reveal,
-                highlight: showFind, focusRequest: editorFocusRequest
+                highlight: showFind, focusRequest: editorFocusRequest,
+                contentPadding: contentPadding
             )
-            .padding(contentPadding * 0.5)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
                 if showFind, find.isCurrent(for: sourceVersion) {

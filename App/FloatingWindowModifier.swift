@@ -4,12 +4,20 @@ import AppKit
 #endif
 
 extension View {
-    func floatingWindowBehavior(isFloating: Bool, snapTopRightRequest: UUID?) -> some View {
+    func floatingWindowBehavior(
+        isFloating: Bool,
+        isTransparent: Bool,
+        snapTopRightRequest: UUID?
+    ) -> some View {
         #if os(macOS)
         background(
-            FloatingWindowAccessor(isFloating: isFloating, snapTopRightRequest: snapTopRightRequest)
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
+            FloatingWindowAccessor(
+                isFloating: isFloating,
+                isTransparent: isTransparent,
+                snapTopRightRequest: snapTopRightRequest
+            )
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
         )
         #else
         self
@@ -18,8 +26,38 @@ extension View {
 }
 
 #if os(macOS)
+struct VisualEffectBackdrop: NSViewRepresentable {
+    let style: WindowVibrancyStyle
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.material = nsMaterial(for: style)
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.blendingMode = .behindWindow
+        view.state = .active
+        let desired = nsMaterial(for: style)
+        if view.material != desired {
+            view.material = desired
+        }
+    }
+
+    private func nsMaterial(for style: WindowVibrancyStyle) -> NSVisualEffectView.Material {
+        switch style {
+        case .hud: .hudWindow
+        case .sidebar: .sidebar
+        case .popover: .popover
+        }
+    }
+}
+
 private struct FloatingWindowAccessor: NSViewRepresentable {
     let isFloating: Bool
+    let isTransparent: Bool
     let snapTopRightRequest: UUID?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -48,6 +86,17 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
             window.level = .normal
             window.collectionBehavior.remove(.canJoinAllSpaces)
         }
+
+        if isTransparent {
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.titlebarAppearsTransparent = true
+        } else {
+            window.isOpaque = true
+            window.backgroundColor = .windowBackgroundColor
+            window.titlebarAppearsTransparent = false
+        }
+
         if let snapTopRightRequest, coordinator.handledSnap != snapTopRightRequest {
             coordinator.handledSnap = snapTopRightRequest
             if let screen = window.screen ?? NSScreen.main {
@@ -59,7 +108,11 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
                     x: visible.maxX - targetWidth - 16,
                     y: visible.maxY - targetHeight - 16
                 )
-                window.setFrame(NSRect(origin: origin, size: NSSize(width: targetWidth, height: targetHeight)), display: true, animate: true)
+                window.setFrame(
+                    NSRect(origin: origin, size: NSSize(width: targetWidth, height: targetHeight)),
+                    display: true,
+                    animate: true
+                )
             }
         }
     }
