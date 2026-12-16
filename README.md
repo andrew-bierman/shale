@@ -2,6 +2,8 @@
 
 A fast, **100% pure-native SwiftUI** Markdown viewer and editor for **macOS, iPadOS, and iOS** — file-based, zero WebViews, zero Electron, and MIT-licensed.
 
+![Shale for macOS](docs/screenshots/hero-macos.png)
+
 ## Features
 
 - **Files First:** Open, edit, and save `.md` and `.markdown` files directly from Finder, Files, or iCloud Drive — no vaults or proprietary databases.
