@@ -134,8 +134,30 @@ struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @AppStorage("editorTheme") private var themeName = ShaleTheme.system.rawValue
+    #if os(macOS)
+    @Environment(\.openSettings) private var openSettings
+    #endif
+    @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewModeRaw = ShaleViewMode.split.rawValue
+    @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
+    @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyleRaw = ToolbarModeStyle.compactIcons.rawValue
+    @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
+    @AppStorage(ShaleSettingsKeys.showWordCountFooter) private var showWordCountFooter = true
+    @AppStorage(ShaleSettingsKeys.editorTheme) private var themeName = ShaleTheme.system.rawValue
+    @AppStorage(ShaleSettingsKeys.editorFontSize) private var editorFontSize = 15.0
+    @AppStorage(ShaleSettingsKeys.contentPadding) private var contentPadding = 24.0
+    @AppStorage(ShaleSettingsKeys.readingWidth) private var readingWidthRaw = ReadingWidthPreset.medium.rawValue
+    @AppStorage(ShaleSettingsKeys.lineSpacing) private var lineSpacingRaw = LineSpacingPreset.comfortable.rawValue
+    @AppStorage(ShaleSettingsKeys.hideInactiveSyntaxMarkers) private var hideInactiveSyntaxMarkers = true
+    @AppStorage(ShaleSettingsKeys.highlightCodeFencesInline) private var highlightCodeFencesInline = true
+    @AppStorage(ShaleSettingsKeys.showDiagramsDrawerInInline) private var showDiagramsDrawerInInline = true
+    @AppStorage(ShaleSettingsKeys.autoLinkPastedURLs) private var autoLinkPastedURLs = true
+    @AppStorage(ShaleSettingsKeys.externalReloadBehavior) private var externalReloadBehaviorRaw = ExternalReloadBehavior.autoWhenClean.rawValue
+    @AppStorage(ShaleSettingsKeys.floatByDefault) private var floatByDefault = false
+    @AppStorage(ShaleSettingsKeys.translucentWhenFloating) private var translucentWhenFloating = true
+
     @State private var viewMode: ShaleViewMode = .split
+    @State private var didApplyInitialDefaults = false
+    @State private var showSettingsSheet = false
     @State private var writingMode: ShaleWritingMode = .normal
     #if os(iOS)
     @State private var dismissingKeyboardScreen: UIScreen?
@@ -200,6 +222,33 @@ struct ContentView: View {
     private var palette: EditorPalette {
         (ShaleTheme(rawValue: themeName) ?? .system)
             .palette(dark: colorScheme == .dark, highContrast: contrast == .increased)
+    }
+
+    private var toolbarModeStyle: ToolbarModeStyle {
+        ToolbarModeStyle(rawValue: toolbarModeStyleRaw) ?? .compactIcons
+    }
+
+    private var maxReadingWidth: CGFloat? {
+        (ReadingWidthPreset(rawValue: readingWidthRaw) ?? .medium).maxWidth
+    }
+
+    private var lineSpacingPoints: CGFloat {
+        (LineSpacingPreset(rawValue: lineSpacingRaw) ?? .comfortable).points
+    }
+
+    private var externalReloadBehavior: ExternalReloadBehavior {
+        ExternalReloadBehavior(rawValue: externalReloadBehaviorRaw) ?? .autoWhenClean
+    }
+
+    private var inlineEditorOptions: InlineEditorOptions {
+        InlineEditorOptions(
+            fontSize: editorFontSize,
+            contentPadding: contentPadding,
+            lineSpacing: lineSpacingPoints,
+            hideInactiveSyntaxMarkers: hideInactiveSyntaxMarkers,
+            highlightCodeFences: highlightCodeFencesInline,
+            autoLinkPastedURLs: autoLinkPastedURLs
+        )
     }
 
     private var isWritingModePickerDisabled: Bool {
@@ -324,10 +373,25 @@ struct ContentView: View {
     private func workspaceLifecycle<Content: View>(_ content: Content) -> some View {
         content
             .onAppear {
+                if !didApplyInitialDefaults {
+                    didApplyInitialDefaults = true
+                    viewMode = ShaleViewMode(rawValue: defaultViewModeRaw) ?? .split
+                    columnVisibility = showOutlineByDefault ? .automatic : .detailOnly
+                    showFormattingBar = showFormattingBarByDefault
+                    #if os(macOS)
+                    isFloating = floatByDefault
+                    #endif
+                }
                 configureFileWatcher()
             }
             .onDisappear {
                 fileWatcher.stop()
+            }
+            .onChange(of: externalReloadBehaviorRaw) {
+                configureFileWatcher()
+            }
+            .sheet(isPresented: $showSettingsSheet) {
+                ShaleSettingsView()
             }
             .onChange(of: find.options) {
                 if showFind { refreshFind() }
@@ -388,7 +452,7 @@ struct ContentView: View {
                 .toolbar {
                     if writingMode != .zen {
                         ToolbarItem(placement: .principal) {
-                            modePicker.frame(maxWidth: 320)
+                            modePicker
                         }
                         ToolbarItemGroup(placement: .primaryAction) {
                             Button {
@@ -557,7 +621,7 @@ struct ContentView: View {
         }
         .foregroundStyle(palette.foreground)
         .background {
-            if isFloating {
+            if isFloating && translucentWhenFloating {
                 Rectangle().fill(.ultraThinMaterial)
             } else {
                 palette.surface
@@ -566,14 +630,48 @@ struct ContentView: View {
         .tint(palette.link)
     }
 
+    @ViewBuilder
     private var modePicker: some View {
-        Picker("Mode", selection: layoutSelection) {
-            ForEach(ShaleViewMode.allCases) { mode in
-                Text(mode.rawValue).tag(mode)
+        switch toolbarModeStyle {
+        case .compactIcons:
+            Picker("Mode", selection: layoutSelection) {
+                Label("Preview", systemImage: "eye")
+                    .labelStyle(.iconOnly)
+                    .help("Preview (⌘1)")
+                    .tag(ShaleViewMode.preview)
+                Label("Inline", systemImage: "doc.richtext")
+                    .labelStyle(.iconOnly)
+                    .help("Inline Editor (⌘4)")
+                    .tag(ShaleViewMode.inline)
+                Label("Edit", systemImage: "pencil")
+                    .labelStyle(.iconOnly)
+                    .help("Edit Source (⌘2)")
+                    .tag(ShaleViewMode.edit)
+                Label("Split", systemImage: "rectangle.split.2x1")
+                    .labelStyle(.iconOnly)
+                    .help("Split View (⌘3)")
+                    .tag(ShaleViewMode.split)
             }
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .frame(width: 136)
+        case .segmented:
+            Picker("Mode", selection: layoutSelection) {
+                ForEach(ShaleViewMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .frame(maxWidth: 280)
+        case .menu:
+            Picker("Mode", selection: layoutSelection) {
+                ForEach(ShaleViewMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.menu)
         }
-        .pickerStyle(.segmented)
-        .frame(maxWidth: 320)
     }
 
     private var writingModePicker: some View {
@@ -599,6 +697,9 @@ struct ContentView: View {
     private var documentActions: some View {
         documentAction("Find & Replace", icon: "magnifyingglass", action: openFind)
         documentAction("Command Palette", icon: "command", action: openPalette)
+        #if !os(macOS)
+        documentAction("Settings", icon: "gearshape", action: { showSettingsSheet = true })
+        #endif
         Menu {
             documentActionButtons
         } label: {
@@ -727,6 +828,12 @@ struct ContentView: View {
         case .find: openFind()
         case .toggleFloating:
             isFloating.toggle()
+        case .openSettings:
+            #if os(macOS)
+            openSettings()
+            #else
+            showSettingsSheet = true
+            #endif
         }
     }
 
@@ -821,9 +928,14 @@ struct ContentView: View {
     }
 
     private func configureFileWatcher() {
+        guard externalReloadBehavior != .off else {
+            fileWatcher.stop()
+            return
+        }
         fileWatcher.configure(
             url: fileURL,
             initialText: document.text,
+            alwaysAsk: externalReloadBehavior == .alwaysAsk,
             currentText: { document.text },
             onReload: { newText in
                 document.text = newText
@@ -841,23 +953,26 @@ struct ContentView: View {
                     access: inlineEditorAccess,
                     palette: palette,
                     isDark: colorScheme == .dark,
+                    options: inlineEditorOptions,
                     focusRequest: editorFocusRequest
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if document.text.contains("$") || document.text.localizedCaseInsensitiveContains("mermaid") {
+                if showDiagramsDrawerInInline && (document.text.contains("$") || document.text.localizedCaseInsensitiveContains("mermaid")) {
                     InlineRichDrawer(markdown: document.text, isExpanded: $showRichDrawer)
                 }
-                Divider()
-                InlineEditorFooter(
-                    text: document.text,
-                    showFormattingBar: $showFormattingBar,
-                    isEditable: isEditable
-                )
+                if showWordCountFooter {
+                    Divider()
+                    InlineEditorFooter(
+                        text: document.text,
+                        showFormattingBar: $showFormattingBar,
+                        isEditable: isEditable
+                    )
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !isEditable {
             MarkdownEditor(text: $document.text, selection: $editorSelection, isEditable: false)
-                .padding(12)
+                .padding(contentPadding * 0.5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if writingMode == .normal || showFind {
             SourceEditor(
@@ -865,7 +980,7 @@ struct ContentView: View {
                 reveal: showFind && !find.isCurrent(for: sourceVersion) ? nil : reveal,
                 highlight: showFind, focusRequest: editorFocusRequest
             )
-            .padding(12)
+            .padding(contentPadding * 0.5)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
                 if showFind, find.isCurrent(for: sourceVersion) {
@@ -885,12 +1000,18 @@ struct ContentView: View {
     private var previewPane: some View {
         if showsOutline {
             if document.text.contains("$") || document.text.localizedCaseInsensitiveContains("mermaid") {
-                PreviewBody(markdown: document.text)
+                PreviewBody(
+                    markdown: document.text,
+                    contentPadding: contentPadding,
+                    maxReadingWidth: maxReadingWidth
+                )
             } else {
                 OutlinePreview(
                     markdown: document.text,
                     headings: headings,
                     token: navigationToken,
+                    contentPadding: contentPadding,
+                    maxReadingWidth: maxReadingWidth,
                     toggleTask: {
                         if isEditable {
                             document.text = TaskListEditor.toggleTask(in: document.text, at: $0)
@@ -904,7 +1025,9 @@ struct ContentView: View {
         } else {
             ScrollView {
                 WikiPreview(text: document.text, fileURL: fileURL)
-                    .padding(16)
+                    .padding(contentPadding)
+                    .frame(maxWidth: maxReadingWidth ?? .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
             }
         }
     }
@@ -967,17 +1090,25 @@ private struct InlineRichDrawer: View {
 
 private struct PreviewBody: View {
     let markdown: String
+    var contentPadding: CGFloat = 24
+    var maxReadingWidth: CGFloat?
 
     @State private var richBlocks: [PreviewBlock]?
 
     var body: some View {
-        Group {
-            if let richBlocks {
-                RichPreview(blocks: richBlocks) { nativePreview }
-            } else {
-                nativePreview
+        ScrollView {
+            Group {
+                if let richBlocks {
+                    RichPreview(blocks: richBlocks) { nativePreview }
+                } else {
+                    nativePreview
+                }
             }
+            .padding(contentPadding)
+            .frame(maxWidth: maxReadingWidth ?? .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: markdown) {
             let source = markdown
             // Ordinary documents stay on the native path without initializing WebKit.

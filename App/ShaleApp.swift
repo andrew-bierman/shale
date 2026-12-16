@@ -137,5 +137,11 @@ struct ShaleApp: App {
                     .disabled(toggleFormattingBar == nil)
             }
         }
+
+        #if os(macOS)
+        Settings {
+            ShaleSettingsView()
+        }
+        #endif
     }
 }

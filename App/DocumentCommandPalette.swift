@@ -7,6 +7,7 @@ enum DocumentCommand: Hashable, Identifiable {
     case focusEditor
     case find
     case toggleFloating
+    case openSettings
 
     var id: Self { self }
 
@@ -20,6 +21,7 @@ enum DocumentCommand: Hashable, Identifiable {
         case .focusEditor: "Focus Editor"
         case .find: "Find & Replace"
         case .toggleFloating: "Toggle Float Above Windows"
+        case .openSettings: "Settings…"
         }
     }
 
@@ -40,7 +42,7 @@ struct DocumentCommandPalette: View {
 
     private var commands: [DocumentCommand] {
         var base: [DocumentCommand] = ShaleViewMode.allCases.map(DocumentCommand.mode)
-            + [.focusEditor, .find]
+            + [.focusEditor, .find, .openSettings]
         #if os(macOS)
         base.append(.toggleFloating)
         #endif

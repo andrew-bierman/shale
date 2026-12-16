@@ -5,6 +5,8 @@ struct OutlinePreview: View {
     let markdown: String
     let headings: [OutlineHeading]
     let token: UUID?
+    var contentPadding: CGFloat = 24
+    var maxReadingWidth: CGFloat?
     let toggleTask: (Int) -> Void
     let reveal: (UUID, (String) -> Bool) -> Void
 
@@ -27,7 +29,9 @@ struct OutlinePreview: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(contentPadding)
+                .frame(maxWidth: maxReadingWidth ?? .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
                 .textSelection(.enabled)
             }
             .task(id: token) {
