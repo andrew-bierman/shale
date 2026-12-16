@@ -8,6 +8,7 @@ enum ShaleSettingsKeys {
     static let showFormattingBarByDefault = "showFormattingBarByDefault"
     static let showWordCountFooter = "showWordCountFooter"
     static let showSectionCollapseChevrons = "showSectionCollapseChevrons"
+    static let repairStreamingMarkdown = "repairStreamingMarkdown"
 
     static let editorTheme = "editorTheme"
     static let editorFontSize = "editorFontSize"
@@ -96,6 +97,7 @@ struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
     @AppStorage(ShaleSettingsKeys.showWordCountFooter) private var showWordCountFooter = true
     @AppStorage(ShaleSettingsKeys.showSectionCollapseChevrons) private var showSectionCollapseChevrons = true
+    @AppStorage(ShaleSettingsKeys.repairStreamingMarkdown) private var repairStreamingMarkdown = true
 
     @AppStorage(ShaleSettingsKeys.editorTheme) private var editorTheme = ShaleTheme.system.rawValue
     @AppStorage(ShaleSettingsKeys.editorFontSize) private var editorFontSize = 15.0
@@ -201,6 +203,7 @@ struct ShaleSettingsView: View {
         }
         Toggle("Show Outline Sidebar by Default", isOn: $showOutlineByDefault)
         Toggle("Show Collapsible Section Chevrons", isOn: $showSectionCollapseChevrons)
+        Toggle("Repair Incomplete / Streaming Markdown in Preview", isOn: $repairStreamingMarkdown)
         Toggle("Show Formatting Bar in Inline Mode", isOn: $showFormattingBarByDefault)
         Toggle("Show Word & Character Count Footer", isOn: $showWordCountFooter)
     }

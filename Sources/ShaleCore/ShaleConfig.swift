@@ -37,6 +37,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public var translucentWhenFloating: Bool
     public var hideTitleBar: Bool
     public var showSectionCollapseChevrons: Bool
+    public var repairStreamingMarkdown: Bool
 
     public init(
         defaultViewMode: String = "Split",
@@ -60,7 +61,8 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         floatByDefault: Bool = false,
         translucentWhenFloating: Bool = true,
         hideTitleBar: Bool = false,
-        showSectionCollapseChevrons: Bool = true
+        showSectionCollapseChevrons: Bool = true,
+        repairStreamingMarkdown: Bool = true
     ) {
         self.defaultViewMode = defaultViewMode
         self.toolbarModeStyle = toolbarModeStyle
@@ -84,6 +86,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         self.translucentWhenFloating = translucentWhenFloating
         self.hideTitleBar = hideTitleBar
         self.showSectionCollapseChevrons = showSectionCollapseChevrons
+        self.repairStreamingMarkdown = repairStreamingMarkdown
     }
 
     public init(from decoder: Decoder) throws {
@@ -111,6 +114,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         translucentWhenFloating = try c.decodeIfPresent(Bool.self, forKey: .translucentWhenFloating) ?? d.translucentWhenFloating
         hideTitleBar = try c.decodeIfPresent(Bool.self, forKey: .hideTitleBar) ?? d.hideTitleBar
         showSectionCollapseChevrons = try c.decodeIfPresent(Bool.self, forKey: .showSectionCollapseChevrons) ?? d.showSectionCollapseChevrons
+        repairStreamingMarkdown = try c.decodeIfPresent(Bool.self, forKey: .repairStreamingMarkdown) ?? d.repairStreamingMarkdown
     }
 
     public static func decode(_ data: Data) throws -> ShaleConfig {

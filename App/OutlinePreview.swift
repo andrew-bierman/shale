@@ -13,6 +13,7 @@ struct OutlinePreview: View {
     var maxReadingWidth: CGFloat?
     var isEditable = true
     var showsCollapseChevrons = true
+    var repairStreamingMarkdown = true
     var collapseAllToken: UUID? = nil
     var expandAllToken: UUID? = nil
     let toggleTask: (Int) -> Void
@@ -21,7 +22,8 @@ struct OutlinePreview: View {
     @State private var collapsedSectionIDs: Set<String> = []
 
     var body: some View {
-        let sections = PreviewSegmenter.sections(markdown: markdown, headings: headings)
+        let renderedMarkdown = repairStreamingMarkdown ? MarkdownStreamRepair.repair(markdown) : markdown
+        let sections = PreviewSegmenter.sections(markdown: renderedMarkdown, headings: headings)
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
