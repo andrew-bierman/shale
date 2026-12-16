@@ -72,6 +72,9 @@ struct SourceEditor {
             guard !source.utf16.elementsEqual(synchronizedSource.utf16) else { return false }
             synchronizedSource = source
             if !view.source.utf16.elementsEqual(source.utf16) {
+                #if os(macOS)
+                let savedOrigin = view.enclosingScrollView?.contentView.bounds.origin
+                #endif
                 let selection = view.sourceSelection
                 let length = source.utf16.count
                 let location = min(selection.location, length)
@@ -80,6 +83,12 @@ struct SourceEditor {
                 view.source = source
                 view.sourceSelection = NSRange(location: location, length: min(selection.length, length - location))
                 loadingSource = false
+                #if os(macOS)
+                if let savedOrigin, let scroll = view.enclosingScrollView {
+                    scroll.contentView.scroll(to: savedOrigin)
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                }
+                #endif
             }
             return true
         }
@@ -145,6 +154,9 @@ extension SourceEditor: NSViewRepresentable {
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.drawsBackground = false
+        if #available(macOS 15.0, *) {
+            view.writingToolsBehavior = .complete
+        }
         view.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         view.textContainerInset = NSSize(width: contentPadding, height: contentPadding)
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -239,6 +251,9 @@ extension SourceEditor: UIViewRepresentable {
         view.smartQuotesType = .no
         view.smartDashesType = .no
         view.smartInsertDeleteType = .no
+        if #available(iOS 18.0, *) {
+            view.writingToolsBehavior = .complete
+        }
         view.accessibilityLabel = "Markdown editor"
         attach(view, coordinator: context.coordinator)
         view.delegate = context.coordinator

@@ -7,7 +7,7 @@ import ShaleCore
 @Observable
 final class DocumentFileWatcher {
     private(set) var conflictDiskText: String?
-    private var lastDiskText: String = ""
+    private(set) var lastDiskText: String = ""
     private var watchedURL: URL?
     private var fileSource: DispatchSourceFileSystemObject?
     private var directorySource: DispatchSourceFileSystemObject?
@@ -43,6 +43,13 @@ final class DocumentFileWatcher {
     func recordSavedOrLoaded(text: String) {
         lastDiskText = text
         conflictDiskText = nil
+    }
+
+    func isClean(currentText: String) -> Bool {
+        if watchedURL != nil {
+            return currentText.utf8.elementsEqual(lastDiskText.utf8)
+        }
+        return currentText.isEmpty
     }
 
     func acceptDiskReload() {
@@ -135,7 +142,9 @@ final class DocumentFileWatcher {
             incomingDiskText: incoming
         ) {
         case .unchanged:
-            break
+            if incoming.utf8.elementsEqual(currentText.utf8), !incoming.utf8.elementsEqual(lastDiskText.utf8) {
+                lastDiskText = incoming
+            }
         case .reload(let newText):
             if alwaysAsk {
                 conflictDiskText = newText

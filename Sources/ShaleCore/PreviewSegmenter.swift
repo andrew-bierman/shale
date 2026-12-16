@@ -1,0 +1,276 @@
+import Foundation
+
+/// A single interactive GFM task list row extracted for inline SwiftUI preview rendering.
+public struct PreviewTaskRow: Identifiable, Equatable, Sendable {
+    public let index: Int
+    public let lineNumber: Int
+    public let isChecked: Bool
+    public let text: String
+    public let indentLevel: Int
+
+    public var id: Int { index }
+
+    public init(index: Int, lineNumber: Int, isChecked: Bool, text: String, indentLevel: Int) {
+        self.index = index
+        self.lineNumber = lineNumber
+        self.isChecked = isChecked
+        self.text = text
+        self.indentLevel = indentLevel
+    }
+}
+
+/// A contiguous segment within a heading section of a Markdown preview.
+public enum PreviewSegment: Equatable, Sendable {
+    case markdown(String)
+    case taskList([PreviewTaskRow])
+    case alert(GitHubAlert)
+    case mermaid(body: String, source: String)
+}
+
+/// A heading-anchored section containing an optional collapsible heading and ordered preview segments.
+public struct PreviewSection: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let anchorID: String
+    public let heading: OutlineHeading?
+    public let headingMarkdown: String?
+    public let segments: [PreviewSegment]
+
+    public init(
+        id: String,
+        anchorID: String,
+        heading: OutlineHeading? = nil,
+        headingMarkdown: String? = nil,
+        segments: [PreviewSegment]
+    ) {
+        self.id = id
+        self.anchorID = anchorID
+        self.heading = heading
+        self.headingMarkdown = headingMarkdown
+        self.segments = segments
+    }
+}
+
+/// Splits Markdown into heading-anchored sections and separates inline task lists, GitHub alerts,
+/// and Mermaid diagrams so SwiftUI can render all elements natively in document order.
+public enum PreviewSegmenter {
+    public static func sections(markdown: String, headings: [OutlineHeading]) -> [PreviewSection] {
+        let tasksByLine = Dictionary(
+            uniqueKeysWithValues: TaskListEditor.parse(markdown).map { ($0.lineNumber, $0) }
+        )
+        let alertsByStartLine = Dictionary(
+            uniqueKeysWithValues: AlertParser.parse(markdown).map { ($0.startLine, $0) }
+        )
+        let lines = markdown.components(separatedBy: "\n")
+
+        guard !headings.isEmpty else {
+            let segs = segmentLines(
+                lines,
+                startLineNumber: 1,
+                tasksByLine: tasksByLine,
+                alertsByStartLine: alertsByStartLine
+            )
+            return [PreviewSection(id: "root", anchorID: "root", segments: segs)]
+        }
+
+        let sorted = headings.sorted { $0.lineNumber < $1.lineNumber }
+        var result: [PreviewSection] = []
+
+        let firstLine = max(0, min(sorted[0].lineNumber - 1, lines.count))
+        if firstLine > 0 {
+            let preamble = Array(lines[0..<firstLine])
+            let segs = segmentLines(
+                preamble,
+                startLineNumber: 1,
+                tasksByLine: tasksByLine,
+                alertsByStartLine: alertsByStartLine
+            )
+            if !segs.isEmpty {
+                result.append(PreviewSection(id: "preamble", anchorID: "preamble", segments: segs))
+            }
+        }
+
+        for idx in sorted.indices {
+            let heading = sorted[idx]
+            let start = max(0, min(heading.lineNumber - 1, lines.count))
+            let end = idx + 1 < sorted.count
+                ? max(start, min(sorted[idx + 1].lineNumber - 1, lines.count))
+                : lines.count
+            let headingLine = start < end ? lines[start] : nil
+            let bodyStart = min(start + 1, end)
+            let bodySlice = Array(lines[bodyStart..<end])
+            let segs = segmentLines(
+                bodySlice,
+                startLineNumber: bodyStart + 1,
+                tasksByLine: tasksByLine,
+                alertsByStartLine: alertsByStartLine
+            )
+            result.append(
+                PreviewSection(
+                    id: heading.id,
+                    anchorID: heading.id,
+                    heading: heading,
+                    headingMarkdown: headingLine,
+                    segments: segs
+                )
+            )
+        }
+
+        return result
+    }
+
+    private static func segmentLines(
+        _ lines: [String],
+        startLineNumber: Int,
+        tasksByLine: [Int: TaskListItem],
+        alertsByStartLine: [Int: GitHubAlert]
+    ) -> [PreviewSegment] {
+        var segments: [PreviewSegment] = []
+        var markdownBuffer: [String] = []
+        var taskBuffer: [PreviewTaskRow] = []
+
+        var activeFence: Character?
+        var activeFenceLength = 0
+        var isMermaidFence = false
+        var mermaidBody: [String] = []
+        var mermaidRaw: [String] = []
+
+        func flushMarkdown() {
+            guard !markdownBuffer.isEmpty else { return }
+            let joined = markdownBuffer.joined(separator: "\n")
+            if !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                segments.append(.markdown(joined))
+            }
+            markdownBuffer.removeAll()
+        }
+
+        func flushTasks() {
+            guard !taskBuffer.isEmpty else { return }
+            segments.append(.taskList(taskBuffer))
+            taskBuffer.removeAll()
+        }
+
+        var offset = 0
+        while offset < lines.count {
+            let line = lines[offset]
+            let lineNumber = startLineNumber + offset
+            let trimmedLeading = line.drop(while: { $0 == " " || $0 == "\t" })
+
+            if let fence = parseFence(trimmedLeading) {
+                if let current = activeFence {
+                    if isMermaidFence {
+                        mermaidRaw.append(line)
+                        if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
+                            segments.append(.mermaid(
+                                body: mermaidBody.joined(separator: "\n"),
+                                source: mermaidRaw.joined(separator: "\n")
+                            ))
+                            activeFence = nil
+                            activeFenceLength = 0
+                            isMermaidFence = false
+                            mermaidBody.removeAll()
+                            mermaidRaw.removeAll()
+                        } else {
+                            mermaidBody.append(line)
+                        }
+                        offset += 1
+                        continue
+                    } else {
+                        markdownBuffer.append(line)
+                        if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
+                            activeFence = nil
+                            activeFenceLength = 0
+                        }
+                        offset += 1
+                        continue
+                    }
+                } else {
+                    let info = fence.info.trimmingCharacters(in: .whitespaces).lowercased()
+                    if info == "mermaid" {
+                        flushMarkdown()
+                        flushTasks()
+                        activeFence = fence.char
+                        activeFenceLength = fence.length
+                        isMermaidFence = true
+                        mermaidBody.removeAll()
+                        mermaidRaw = [line]
+                        offset += 1
+                        continue
+                    } else {
+                        flushTasks()
+                        activeFence = fence.char
+                        activeFenceLength = fence.length
+                        markdownBuffer.append(line)
+                        offset += 1
+                        continue
+                    }
+                }
+            }
+
+            if activeFence != nil {
+                if isMermaidFence {
+                    mermaidBody.append(line)
+                    mermaidRaw.append(line)
+                } else {
+                    markdownBuffer.append(line)
+                }
+                offset += 1
+                continue
+            }
+
+            if let alert = alertsByStartLine[lineNumber] {
+                flushMarkdown()
+                flushTasks()
+                segments.append(.alert(alert))
+                let consumed = max(1, alert.endLine - alert.startLine + 1)
+                offset += consumed
+                continue
+            }
+
+            if let task = tasksByLine[lineNumber] {
+                flushMarkdown()
+                let leadingSpaces = line.prefix(while: { $0 == " " || $0 == "\t" })
+                    .reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
+                let indent = min(6, max(0, leadingSpaces / 2))
+                taskBuffer.append(
+                    PreviewTaskRow(
+                        index: task.index,
+                        lineNumber: task.lineNumber,
+                        isChecked: task.isChecked,
+                        text: task.text,
+                        indentLevel: indent
+                    )
+                )
+            } else {
+                flushTasks()
+                markdownBuffer.append(line)
+            }
+            offset += 1
+        }
+
+        if isMermaidFence {
+            segments.append(.mermaid(
+                body: mermaidBody.joined(separator: "\n"),
+                source: mermaidRaw.joined(separator: "\n")
+            ))
+        }
+        flushMarkdown()
+        flushTasks()
+        return segments
+    }
+
+    private struct FenceInfo {
+        let char: Character
+        let length: Int
+        let info: String
+        let isClosing: Bool
+    }
+
+    private static func parseFence(_ trimmedLeading: Substring) -> FenceInfo? {
+        guard let first = trimmedLeading.first, first == "`" || first == "~" else { return nil }
+        let count = trimmedLeading.prefix(while: { $0 == first }).count
+        guard count >= 3 else { return nil }
+        let rest = trimmedLeading.dropFirst(count)
+        let isClosing = rest.allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
+        return FenceInfo(char: first, length: count, info: String(rest), isClosing: isClosing)
+    }
+}

@@ -7,6 +7,7 @@ extension View {
     func floatingWindowBehavior(
         isFloating: Bool,
         isTransparent: Bool,
+        isCleanRelativeToDisk: Bool,
         snapTopRightRequest: UUID?
     ) -> some View {
         #if os(macOS)
@@ -14,6 +15,7 @@ extension View {
             FloatingWindowAccessor(
                 isFloating: isFloating,
                 isTransparent: isTransparent,
+                isCleanRelativeToDisk: isCleanRelativeToDisk,
                 snapTopRightRequest: snapTopRightRequest
             )
             .frame(width: 0, height: 0)
@@ -58,6 +60,7 @@ struct VisualEffectBackdrop: NSViewRepresentable {
 private struct FloatingWindowAccessor: NSViewRepresentable {
     let isFloating: Bool
     let isTransparent: Bool
+    let isCleanRelativeToDisk: Bool
     let snapTopRightRequest: UUID?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -95,6 +98,14 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
             window.isOpaque = true
             window.backgroundColor = .windowBackgroundColor
             window.titlebarAppearsTransparent = false
+        }
+
+        if isCleanRelativeToDisk {
+            DispatchQueue.main.async { [weak window] in
+                if let doc = window?.windowController?.document as? NSDocument, doc.isDocumentEdited {
+                    doc.updateChangeCount(.changeCleared)
+                }
+            }
         }
 
         if let snapTopRightRequest, coordinator.handledSnap != snapTopRightRequest {
