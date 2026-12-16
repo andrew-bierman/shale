@@ -102,7 +102,9 @@ final class ShaleConfigStore {
             autoLinkPastedURLs: d.object(forKey: ShaleSettingsKeys.autoLinkPastedURLs) as? Bool ?? defaults.autoLinkPastedURLs,
             externalReloadBehavior: d.string(forKey: ShaleSettingsKeys.externalReloadBehavior) ?? defaults.externalReloadBehavior,
             floatByDefault: d.object(forKey: ShaleSettingsKeys.floatByDefault) as? Bool ?? defaults.floatByDefault,
-            translucentWhenFloating: d.object(forKey: ShaleSettingsKeys.translucentWhenFloating) as? Bool ?? defaults.translucentWhenFloating
+            translucentWhenFloating: d.object(forKey: ShaleSettingsKeys.translucentWhenFloating) as? Bool ?? defaults.translucentWhenFloating,
+            hideTitleBar: d.object(forKey: ShaleSettingsKeys.hideTitleBar) as? Bool ?? defaults.hideTitleBar,
+            showSectionCollapseChevrons: d.object(forKey: ShaleSettingsKeys.showSectionCollapseChevrons) as? Bool ?? defaults.showSectionCollapseChevrons
         )
     }
 
@@ -128,6 +130,8 @@ final class ShaleConfigStore {
         d.set(c.externalReloadBehavior, forKey: ShaleSettingsKeys.externalReloadBehavior)
         d.set(c.floatByDefault, forKey: ShaleSettingsKeys.floatByDefault)
         d.set(c.translucentWhenFloating, forKey: ShaleSettingsKeys.translucentWhenFloating)
+        d.set(c.hideTitleBar, forKey: ShaleSettingsKeys.hideTitleBar)
+        d.set(c.showSectionCollapseChevrons, forKey: ShaleSettingsKeys.showSectionCollapseChevrons)
     }
 
     private func startWatching() {

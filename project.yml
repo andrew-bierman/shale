@@ -28,6 +28,9 @@ targets:
       - package: Textual
       - package: MermaidKit
         product: MermaidRender
+      - target: ShaleQuickLook
+        embed: true
+        platformFilter: macOS
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.shale
@@ -75,3 +78,43 @@ targets:
               public.filename-extension:
                 - md
                 - markdown
+  ShaleQuickLook:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: QuickLookExtension
+        excludes: [ShaleQuickLook.entitlements, Info.plist]
+      - path: App/OutlinePreview.swift
+      - path: App/ShaleCodeBlockStyle.swift
+    dependencies:
+      - package: ShaleCore
+      - package: Textual
+      - package: MermaidKit
+        product: MermaidRender
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.shale.quicklook
+        DEVELOPMENT_TEAM: 666HGMV2LU
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Shale Quick Look
+        SKIP_INSTALL: YES
+      configs:
+        Release:
+          CODE_SIGN_ENTITLEMENTS: QuickLookExtension/ShaleQuickLook.entitlements
+    info:
+      path: QuickLookExtension/Info.plist
+      properties:
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionAttributes:
+            QLSupportedContentTypes:
+              - net.daringfireball.markdown
+              - public.markdown
+            QLSupportsSearchableItems: false
+          NSExtensionPointIdentifier: com.apple.quicklook.preview
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PreviewViewController
