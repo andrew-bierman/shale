@@ -201,7 +201,7 @@ struct ShaleSettingsView: View {
                 Text(style.rawValue).tag(style.rawValue)
             }
         }
-        Toggle("Show Outline Sidebar by Default", isOn: $showOutlineByDefault)
+        Toggle("Show Outline Sidebar", isOn: $showOutlineByDefault)
         Toggle("Show Collapsible Section Chevrons", isOn: $showSectionCollapseChevrons)
         Toggle("Repair Incomplete / Streaming Markdown in Preview", isOn: $repairStreamingMarkdown)
         Toggle("Show Formatting Bar in Inline Mode", isOn: $showFormattingBarByDefault)

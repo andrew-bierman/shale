@@ -440,7 +440,8 @@ struct ContentView: View {
 
     private func toggleSidebarAction() {
         withAnimation {
-            columnVisibility = (columnVisibility == .detailOnly) ? .automatic : .detailOnly
+            showOutlineByDefault.toggle()
+            columnVisibility = showOutlineByDefault ? .automatic : .detailOnly
         }
     }
 
@@ -592,48 +593,24 @@ struct ContentView: View {
     @ViewBuilder
     private var adaptiveWorkspace: some View {
         #if os(macOS)
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            outline()
-                .navigationTitle("Outline")
-                .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 360)
-        } detail: {
-            detail
-                .frame(minWidth: 320)
-                .navigationTitle(documentTitle)
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                #endif
-                .toolbar {
-                    if !isChromeHidden {
-                        if toolbarModeStyle == .compactIcons || toolbarModeStyle == .segmented || toolbarModeStyle == .menu {
-                            ToolbarItem(placement: .principal) {
-                                modePicker
-                            }
-                        }
-                        ToolbarItemGroup(placement: .primaryAction) {
-                            if toolbarModeStyle == .toggle {
-                                minimalModeToggleButton
-                            }
-                            Button {
-                                isFloating.toggle()
-                            } label: {
-                                Label(
-                                    isFloating ? "Unpin Window" : "Float Above Windows",
-                                    systemImage: isFloating ? "pin.fill" : "pin"
-                                )
-                            }
-                            .help(isFloating ? "Stop floating above other windows (⌥⌘F)" : "Float above other windows (⌥⌘F)")
-                            moreActionsMenu
-                        }
-                    }
+        Group {
+            if showOutlineByDefault {
+                NavigationSplitView(columnVisibility: $columnVisibility) {
+                    outline()
+                        .navigationTitle("Outline")
+                        .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 360)
+                } detail: {
+                    macDetailContent
                 }
-                .toolbarVisibility(isChromeHidden ? .hidden : .automatic, for: .windowToolbar)
+            } else {
+                macDetailContent
+            }
         }
         .windowContainerTransparency(isWindowTransparent)
         #else
         GeometryReader { geometry in
             let maxWidth = min(360, floor(geometry.size.width - 321))
-            if horizontalSizeClass != .compact, maxWidth > 180, writingMode != .zen {
+            if horizontalSizeClass != .compact, maxWidth > 180, writingMode != .zen, showOutlineByDefault {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Outline")
@@ -682,6 +659,39 @@ struct ContentView: View {
         }
         #endif
     }
+
+    #if os(macOS)
+    private var macDetailContent: some View {
+        detail
+            .frame(minWidth: 320)
+            .navigationTitle(documentTitle)
+            .toolbar {
+                if !isChromeHidden {
+                    if toolbarModeStyle == .compactIcons || toolbarModeStyle == .segmented || toolbarModeStyle == .menu {
+                        ToolbarItem(placement: .principal) {
+                            modePicker
+                        }
+                    }
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        if toolbarModeStyle == .toggle {
+                            minimalModeToggleButton
+                        }
+                        Button {
+                            isFloating.toggle()
+                        } label: {
+                            Label(
+                                isFloating ? "Unpin Window" : "Float Above Windows",
+                                systemImage: isFloating ? "pin.fill" : "pin"
+                            )
+                        }
+                        .help(isFloating ? "Stop floating above other windows (⌥⌘F)" : "Float above other windows (⌥⌘F)")
+                        moreActionsMenu
+                    }
+                }
+            }
+            .toolbarVisibility(isChromeHidden ? .hidden : .automatic, for: .windowToolbar)
+    }
+    #endif
 
     #if !os(macOS)
     private func mobileDetail(compact: Bool) -> some View {
@@ -917,7 +927,7 @@ struct ContentView: View {
                 }
                 Divider()
             }
-            Button(columnVisibility == .detailOnly ? "Show Outline Sidebar" : "Hide Outline Sidebar", systemImage: "sidebar.left") {
+            Button(showOutlineByDefault ? "Hide Outline Sidebar" : "Show Outline Sidebar", systemImage: "sidebar.left") {
                 toggleSidebarAction()
             }
             Divider()

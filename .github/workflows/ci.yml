@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check pre-1.0 SemVer
+        run: ./Scripts/check-version.sh
+
+      - name: Run ShaleCore tests
+        run: swift test
+
+      - name: Generate Xcode project and build macOS + iOS Simulator
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build
