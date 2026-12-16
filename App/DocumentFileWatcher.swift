@@ -1,0 +1,144 @@
+import Foundation
+import Observation
+import ShaleCore
+
+/// Watches an open document's file and parent directory for external writes or atomic replacements.
+@MainActor
+@Observable
+final class DocumentFileWatcher {
+    private(set) var conflictDiskText: String?
+    private var lastDiskText: String = ""
+    private var watchedURL: URL?
+    private var fileSource: DispatchSourceFileSystemObject?
+    private var directorySource: DispatchSourceFileSystemObject?
+    private var debounceTask: Task<Void, Never>?
+    private var currentTextProvider: (() -> String)?
+    private var onReload: ((String) -> Void)?
+
+    func configure(
+        url: URL?,
+        initialText: String,
+        currentText: @escaping () -> String,
+        onReload: @escaping (String) -> Void
+    ) {
+        self.currentTextProvider = currentText
+        self.onReload = onReload
+
+        if watchedURL == url {
+            return
+        }
+
+        stop()
+        watchedURL = url
+        lastDiskText = initialText
+        conflictDiskText = nil
+
+        guard let url else { return }
+        startWatching(url: url)
+    }
+
+    func recordSavedOrLoaded(text: String) {
+        lastDiskText = text
+        conflictDiskText = nil
+    }
+
+    func acceptDiskReload() {
+        guard let diskText = conflictDiskText else { return }
+        lastDiskText = diskText
+        conflictDiskText = nil
+        onReload?(diskText)
+    }
+
+    func keepLocalEdits() {
+        if let diskText = conflictDiskText {
+            lastDiskText = diskText
+        }
+        conflictDiskText = nil
+    }
+
+    func stop() {
+        debounceTask?.cancel()
+        debounceTask = nil
+        fileSource?.cancel()
+        fileSource = nil
+        directorySource?.cancel()
+        directorySource = nil
+        watchedURL = nil
+    }
+
+    private func startWatching(url: URL) {
+        let dirURL = url.deletingLastPathComponent()
+        directorySource = makeSource(for: dirURL.path, mask: [.write, .rename]) { [weak self] in
+            self?.scheduleCheck()
+        }
+        attachFileSource(at: url)
+    }
+
+    private func attachFileSource(at url: URL) {
+        fileSource?.cancel()
+        fileSource = makeSource(for: url.path, mask: [.write, .rename, .delete, .extend, .attrib]) { [weak self] in
+            self?.scheduleCheck()
+        }
+    }
+
+    private func makeSource(
+        for path: String,
+        mask: DispatchSource.FileSystemEvent,
+        handler: @escaping @MainActor () -> Void
+    ) -> DispatchSourceFileSystemObject? {
+        let fd = open(path, O_EVTONLY)
+        guard fd >= 0 else { return nil }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: mask,
+            queue: .main
+        )
+        source.setEventHandler {
+            MainActor.assumeIsolated {
+                handler()
+            }
+        }
+        source.setCancelHandler {
+            close(fd)
+        }
+        source.resume()
+        return source
+    }
+
+    private func scheduleCheck() {
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            await self?.checkDisk()
+        }
+    }
+
+    private func checkDisk() async {
+        guard let url = watchedURL else { return }
+        // Reattach the file descriptor in case an atomic rename replaced the inode.
+        attachFileSource(at: url)
+
+        let incoming: String? = await Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return String(data: data, encoding: .utf8)
+        }.value
+
+        guard let incoming, let currentText = currentTextProvider?() else { return }
+
+        switch ExternalFileSyncPolicy.evaluate(
+            lastDiskText: lastDiskText,
+            currentText: currentText,
+            incomingDiskText: incoming
+        ) {
+        case .unchanged:
+            break
+        case .reload(let newText):
+            lastDiskText = newText
+            conflictDiskText = nil
+            onReload?(newText)
+        case .conflict(let diskText):
+            conflictDiskText = diskText
+        }
+    }
+}

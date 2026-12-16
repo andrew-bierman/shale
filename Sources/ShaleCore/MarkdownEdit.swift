@@ -7,7 +7,7 @@ public struct MarkdownEdit: Equatable, Sendable {
     public let selection: NSRange
     public let fallsThrough: Bool
 
-    init(range: NSRange, replacement: String, caret: Int, fallsThrough: Bool = false) {
+    public init(range: NSRange, replacement: String, caret: Int, fallsThrough: Bool = false) {
         self.range = range
         self.replacement = replacement
         self.selection = NSRange(location: caret, length: 0)

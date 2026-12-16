@@ -1,0 +1,774 @@
+import SwiftUI
+import ShaleCore
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+@MainActor
+final class InlineEditorAccess {
+    #if os(macOS)
+    fileprivate weak var view: InlineMacTextView?
+    #else
+    fileprivate weak var view: InlineMobileTextView?
+    #endif
+
+    var isFocused: Bool {
+        view?.editorFocused ?? false
+    }
+
+    func focusEditor() {
+        view?.focusEditor()
+    }
+
+    func resignFocus() {
+        view?.resignEditorFocus()
+    }
+
+    func applyFormat(_ action: MarkdownFormatAction) {
+        view?.applyFormat(action)
+    }
+}
+
+struct InlineFormattingBar: View {
+    let access: InlineEditorAccess
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Menu {
+                    Button("Heading 1") { access.applyFormat(.heading(1)) }
+                    Button("Heading 2") { access.applyFormat(.heading(2)) }
+                    Button("Heading 3") { access.applyFormat(.heading(3)) }
+                    Divider()
+                    Button("Plain Text") { access.applyFormat(.heading(0)) }
+                } label: {
+                    Label("Heading", systemImage: "textformat.size")
+                        .labelStyle(.iconOnly)
+                }
+                .menuStyle(.borderlessButton)
+                .help("Heading (⌥⌘1–3, ⌥⌘0)")
+
+                Divider().frame(height: 16)
+
+                formatButton("Bold", icon: "bold", action: .bold)
+                formatButton("Italic", icon: "italic", action: .italic)
+                formatButton("Strikethrough", icon: "strikethrough", action: .strikethrough)
+                formatButton("Inline Code", icon: "chevron.left.forwardslash.chevron.right", action: .inlineCode)
+                formatButton("Link", icon: "link", action: .link)
+
+                Divider().frame(height: 16)
+
+                formatButton("Quote", icon: "text.quote", action: .blockquote)
+                formatButton("Bullet List", icon: "list.bullet", action: .bulletList)
+                formatButton("Numbered List", icon: "list.number", action: .numberedList)
+                formatButton("Task List", icon: "checklist", action: .taskList)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
+        .background(.bar)
+    }
+
+    private func formatButton(_ title: LocalizedStringKey, icon: String, action: MarkdownFormatAction) -> some View {
+        Button {
+            access.applyFormat(action)
+        } label: {
+            Label(title, systemImage: icon)
+                .labelStyle(.iconOnly)
+                .frame(width: 26, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(title)
+    }
+}
+
+struct InlineEditorFooter: View {
+    let text: String
+    @Binding var showFormattingBar: Bool
+    let isEditable: Bool
+
+    private var stats: DocumentStats {
+        DocumentStats.compute(text)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("\(stats.words) words · \(stats.characters) chars")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            Spacer()
+            if isEditable {
+                Button {
+                    showFormattingBar.toggle()
+                } label: {
+                    Image(systemName: "textformat")
+                        .font(.caption.weight(.medium))
+                        .frame(width: 24, height: 24)
+                        .background(
+                            showFormattingBar ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Toggle Formatting Bar (⌥⌘T)")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+    }
+}
+
+#if os(macOS)
+struct InlineMarkdownEditor: NSViewRepresentable {
+    @Binding var text: String
+    let isEditable: Bool
+    let access: InlineEditorAccess
+    let palette: EditorPalette
+    let isDark: Bool
+    let focusRequest: UUID?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+
+        let editor = InlineMacTextView(frame: scroll.bounds)
+        editor.isVerticallyResizable = true
+        editor.isHorizontallyResizable = false
+        editor.autoresizingMask = [.width]
+        editor.textContainer?.widthTracksTextView = true
+        editor.textContainer?.containerSize = NSSize(width: scroll.bounds.width, height: .greatestFiniteMagnitude)
+        editor.isRichText = true
+        editor.importsGraphics = false
+        editor.allowsUndo = true
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticLinkDetectionEnabled = false
+        editor.textContainerInset = NSSize(width: 16, height: 14)
+        editor.drawsBackground = false
+        editor.setAccessibilityLabel("Inline Markdown Editor")
+        editor.string = text
+        editor.delegate = context.coordinator
+
+        access.view = editor
+        scroll.documentView = editor
+        editor.configure(palette: palette, isDark: isDark)
+        editor.applyInlineStyling()
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let editor = scroll.documentView as? InlineMacTextView else { return }
+        access.view = editor
+        editor.isEditable = isEditable
+        editor.isSelectable = true
+        context.coordinator.text = $text
+
+        if !editor.string.utf16.elementsEqual(text.utf16), !editor.hasMarkedText() {
+            context.coordinator.isSyncing = true
+            let selections = editor.selectedRanges
+            editor.textStorage?.replaceCharacters(
+                in: NSRange(location: 0, length: editor.string.utf16.count),
+                with: text
+            )
+            let maxLen = text.utf16.count
+            let clamped = selections.map { val -> NSValue in
+                let r = val.rangeValue
+                let loc = min(r.location, maxLen)
+                let len = min(r.length, maxLen - loc)
+                return NSValue(range: NSRange(location: loc, length: len))
+            }
+            editor.selectedRanges = clamped
+            context.coordinator.isSyncing = false
+        }
+
+        editor.configure(palette: palette, isDark: isDark)
+        editor.applyInlineStyling()
+
+        if let focusRequest, context.coordinator.handledFocus != focusRequest {
+            context.coordinator.handledFocus = focusRequest
+            Task { @MainActor [weak editor] in
+                editor?.focusEditor()
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+        var isSyncing = false
+        var handledFocus: UUID?
+
+        init(text: Binding<String>) {
+            self.text = text
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isSyncing, let editor = notification.object as? InlineMacTextView else { return }
+            if !editor.hasMarkedText(), !editor.string.utf16.elementsEqual(text.wrappedValue.utf16) {
+                text.wrappedValue = editor.string
+            }
+            editor.applyInlineStyling()
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isSyncing, let editor = notification.object as? InlineMacTextView else { return }
+            editor.applyInlineStyling()
+        }
+    }
+}
+
+final class InlineMacTextView: NSTextView {
+    private var palette: EditorPalette?
+    private var isDark = false
+    private var isApplyingStyling = false
+    private var lastStyledSource: String = ""
+    private var lastStyledSelection: NSRange = NSRange(location: NSNotFound, length: 0)
+    private var lastStyledPalette: EditorPalette?
+    private var highlightTask: Task<Void, Never>?
+    private let highlighter = CodeFenceHighlighter()
+
+    var editorFocused: Bool { window?.firstResponder === self }
+
+    func focusEditor() {
+        window?.makeFirstResponder(self)
+    }
+
+    func resignEditorFocus() {
+        if editorFocused { window?.makeFirstResponder(nil) }
+    }
+
+    func configure(palette: EditorPalette, isDark: Bool) {
+        guard self.palette != palette || self.isDark != isDark else { return }
+        self.palette = palette
+        self.isDark = isDark
+        backgroundColor = palette.background
+        enclosingScrollView?.backgroundColor = palette.background
+        insertionPointColor = palette.accent
+        selectedTextAttributes = [
+            .backgroundColor: palette.selection,
+            .foregroundColor: palette.selectionText,
+        ]
+    }
+
+    override func paste(_ sender: Any?) {
+        guard isEditable,
+              let pasted = NSPasteboard.general.string(forType: .string),
+              let edit = MarkdownFormatter.pasteURL(pasted, into: string, selection: selectedRange()) else {
+            pasteAsPlainText(sender)
+            return
+        }
+        applyMarkdownEdit(edit)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if isEditable, event.clickCount == 1,
+           let layout = layoutManager, let container = textContainer {
+            let point = convert(event.locationInWindow, from: nil)
+            let containerPoint = NSPoint(
+                x: point.x - textContainerOrigin.x,
+                y: point.y - textContainerOrigin.y
+            )
+            var fraction: CGFloat = 0
+            let index = layout.characterIndex(
+                for: containerPoint,
+                in: container,
+                fractionOfDistanceBetweenInsertionPoints: &fraction
+            )
+            if index < string.utf16.count {
+                let runs = InlineMarkdownStyler.styleRuns(in: string, activeSelection: selectedRange())
+                if let boxRun = runs.first(where: {
+                    if case .taskCheckbox = $0.kind {
+                        return NSLocationInRange(index, $0.range)
+                    }
+                    return false
+                }) {
+                    let boxText = (string as NSString).substring(with: boxRun.range)
+                    if boxRun.range.length == 3, boxText.hasPrefix("["), boxText.hasSuffix("]") {
+                        let stateRange = NSRange(location: boxRun.range.location + 1, length: 1)
+                        let currentChar = (string as NSString).substring(with: stateRange)
+                        let replacement = (currentChar == "x" || currentChar == "X") ? " " : "x"
+                        let edit = MarkdownEdit(
+                            range: stateRange,
+                            replacement: replacement,
+                            caret: selectedRange().location
+                        )
+                        applyMarkdownEdit(edit)
+                        return
+                    }
+                }
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
+    func applyFormat(_ action: MarkdownFormatAction) {
+        guard isEditable else { return }
+        let edit = MarkdownFormatter.apply(action, to: string, selection: selectedRange())
+        applyMarkdownEdit(edit)
+    }
+
+    private func applyMarkdownEdit(_ edit: MarkdownEdit) {
+        let ns = string as NSString
+        guard edit.range.location >= 0, NSMaxRange(edit.range) <= ns.length else { return }
+        if shouldChangeText(in: edit.range, replacementString: edit.replacement) {
+            textStorage?.replaceCharacters(in: edit.range, with: edit.replacement)
+            setSelectedRange(edit.selection)
+            didChangeText()
+        }
+    }
+
+    func applyInlineStyling() {
+        guard !isApplyingStyling, !hasMarkedText(), let storage = textStorage, let palette else { return }
+        let source = string
+        let selection = selectedRange()
+        if source == lastStyledSource && selection == lastStyledSelection && palette == lastStyledPalette {
+            return
+        }
+        isApplyingStyling = true
+        defer { isApplyingStyling = false }
+
+        lastStyledSource = source
+        lastStyledSelection = selection
+        lastStyledPalette = palette
+
+        let fullRange = NSRange(location: 0, length: storage.length)
+        guard fullRange.length > 0 else { return }
+
+        let baseFont = NSFont.systemFont(ofSize: 15, weight: .regular)
+        let runs = InlineMarkdownStyler.styleRuns(in: source, activeSelection: selection)
+
+        storage.beginEditing()
+        storage.setAttributes([
+            .font: baseFont,
+            .foregroundColor: palette.text,
+            .paragraphStyle: NSParagraphStyle.default,
+        ], range: fullRange)
+
+        for run in runs {
+            guard run.range.location >= 0, NSMaxRange(run.range) <= storage.length, run.range.length > 0 else {
+                continue
+            }
+            switch run.kind {
+            case .heading(let level):
+                let size: CGFloat = switch level {
+                case 1: 24
+                case 2: 20
+                case 3: 17
+                default: 15
+                }
+                storage.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .bold), range: run.range)
+            case .bold:
+                addFontTrait(.bold, to: storage, range: run.range)
+            case .italic:
+                addFontTrait(.italic, to: storage, range: run.range)
+            case .strikethrough:
+                storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: run.range)
+            case .inlineCode:
+                storage.addAttributes([
+                    .font: NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular),
+                    .backgroundColor: palette.accent.withAlphaComponent(0.10),
+                ], range: run.range)
+            case .codeFence:
+                storage.addAttributes([
+                    .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
+                    .backgroundColor: palette.text.withAlphaComponent(0.06),
+                ], range: run.range)
+            case .blockquote:
+                let para = NSMutableParagraphStyle()
+                para.headIndent = 14
+                para.firstLineHeadIndent = 14
+                storage.addAttributes([
+                    .foregroundColor: palette.text.withAlphaComponent(0.75),
+                    .paragraphStyle: para,
+                ], range: run.range)
+            case .link:
+                storage.addAttributes([
+                    .foregroundColor: palette.accent,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue,
+                ], range: run.range)
+            case .listMarker:
+                storage.addAttribute(.foregroundColor, value: palette.accent, range: run.range)
+            case .taskCheckbox(let checked):
+                storage.addAttributes([
+                    .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .medium),
+                    .foregroundColor: checked ? palette.accent : palette.text.withAlphaComponent(0.65),
+                ], range: run.range)
+            case .horizontalRule:
+                storage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.35), range: run.range)
+            case .tableHeader:
+                storage.addAttributes([
+                    .font: NSFont.monospacedSystemFont(ofSize: 13.5, weight: .bold),
+                    .backgroundColor: palette.text.withAlphaComponent(0.06),
+                ], range: run.range)
+            case .tableDelimiter:
+                storage.addAttributes([
+                    .font: NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular),
+                    .foregroundColor: palette.text.withAlphaComponent(0.45),
+                ], range: run.range)
+            case .tableRow:
+                storage.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular), range: run.range)
+            case .tablePipe:
+                storage.addAttribute(.foregroundColor, value: palette.accent.withAlphaComponent(0.75), range: run.range)
+            case .syntaxMarker(let hidden):
+                if hidden {
+                    storage.addAttributes([
+                        .font: NSFont.systemFont(ofSize: 0.01),
+                        .foregroundColor: NSColor.clear,
+                    ], range: run.range)
+                } else {
+                    storage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.45), range: run.range)
+                }
+            }
+        }
+        storage.endEditing()
+        scheduleCodeFenceHighlighting(for: source)
+    }
+
+    private func scheduleCodeFenceHighlighting(for source: String) {
+        highlightTask?.cancel()
+        let blocks = InlineMarkdownStyler.codeFenceBlocks(in: source)
+        guard !blocks.isEmpty else { return }
+        let appearance: CodeFenceHighlighter.Appearance = isDark ? .dark : .light
+        let highlighter = self.highlighter
+        highlightTask = Task { @MainActor [weak self] in
+            var results: [(NSRange, AttributedString)] = []
+            for block in blocks {
+                guard !Task.isCancelled else { return }
+                let res = await highlighter.highlight(block.source, fenceTag: block.language, appearance: appearance)
+                if let styled = res.styledText {
+                    results.append((block.bodyRange, styled))
+                }
+            }
+            guard !Task.isCancelled, let self, self.string == source, !self.hasMarkedText(),
+                  let storage = self.textStorage else { return }
+            self.isApplyingStyling = true
+            defer { self.isApplyingStyling = false }
+            storage.beginEditing()
+            for (bodyRange, styled) in results {
+                guard bodyRange.location >= 0, NSMaxRange(bodyRange) <= storage.length else { continue }
+                var utf16Offset = bodyRange.location
+                for run in styled.runs {
+                    let slice = String(styled[run.range].characters)
+                    let len = slice.utf16.count
+                    guard len > 0, utf16Offset + len <= NSMaxRange(bodyRange) else {
+                        utf16Offset += len
+                        continue
+                    }
+                    if let color = run.foregroundColor {
+                        storage.addAttribute(
+                            .foregroundColor,
+                            value: NSColor(color),
+                            range: NSRange(location: utf16Offset, length: len)
+                        )
+                    }
+                    utf16Offset += len
+                }
+            }
+            storage.endEditing()
+        }
+    }
+
+    private func addFontTrait(_ trait: NSFontDescriptor.SymbolicTraits, to storage: NSTextStorage, range: NSRange) {
+        storage.enumerateAttribute(.font, in: range, options: []) { value, subrange, _ in
+            let current = (value as? NSFont) ?? NSFont.systemFont(ofSize: 15, weight: .regular)
+            var traits = current.fontDescriptor.symbolicTraits
+            traits.insert(trait)
+            let descriptor = current.fontDescriptor.withSymbolicTraits(traits)
+            if let updated = NSFont(descriptor: descriptor, size: current.pointSize) {
+                storage.addAttribute(.font, value: updated, range: subrange)
+            }
+        }
+    }
+}
+#else
+struct InlineMarkdownEditor: UIViewRepresentable {
+    @Binding var text: String
+    let isEditable: Bool
+    let access: InlineEditorAccess
+    let palette: EditorPalette
+    let isDark: Bool
+    let focusRequest: UUID?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    func makeUIView(context: Context) -> InlineMobileTextView {
+        let editor = InlineMobileTextView(usingTextLayoutManager: false)
+        editor.backgroundColor = .clear
+        editor.textContainerInset = UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+        editor.smartQuotesType = .no
+        editor.smartDashesType = .no
+        editor.smartInsertDeleteType = .no
+        editor.accessibilityLabel = "Inline Markdown Editor"
+        editor.text = text
+        editor.delegate = context.coordinator
+        access.view = editor
+        editor.configure(palette: palette, isDark: isDark)
+        editor.applyInlineStyling()
+        return editor
+    }
+
+    func updateUIView(_ editor: InlineMobileTextView, context: Context) {
+        access.view = editor
+        editor.isEditable = isEditable
+        context.coordinator.text = $text
+
+        if !editor.text.utf16.elementsEqual(text.utf16), editor.markedTextRange == nil {
+            context.coordinator.isSyncing = true
+            let prev = editor.selectedRange
+            editor.textStorage.replaceCharacters(
+                in: NSRange(location: 0, length: editor.text.utf16.count),
+                with: text
+            )
+            let maxLen = text.utf16.count
+            let loc = min(prev.location, maxLen)
+            editor.selectedRange = NSRange(location: loc, length: min(prev.length, maxLen - loc))
+            context.coordinator.isSyncing = false
+        }
+
+        editor.configure(palette: palette, isDark: isDark)
+        editor.applyInlineStyling()
+
+        if let focusRequest, context.coordinator.handledFocus != focusRequest {
+            context.coordinator.handledFocus = focusRequest
+            Task { @MainActor [weak editor] in
+                editor?.focusEditor()
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var text: Binding<String>
+        var isSyncing = false
+        var handledFocus: UUID?
+
+        init(text: Binding<String>) {
+            self.text = text
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            guard !isSyncing, let editor = textView as? InlineMobileTextView else { return }
+            if editor.markedTextRange == nil, !editor.text.utf16.elementsEqual(text.wrappedValue.utf16) {
+                text.wrappedValue = editor.text
+            }
+            editor.applyInlineStyling()
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard !isSyncing, let editor = textView as? InlineMobileTextView else { return }
+            editor.applyInlineStyling()
+        }
+    }
+}
+
+final class InlineMobileTextView: UITextView {
+    private var palette: EditorPalette?
+    private var isDark = false
+    private var isApplyingStyling = false
+    private var lastStyledSource: String = ""
+    private var lastStyledSelection: NSRange = NSRange(location: NSNotFound, length: 0)
+    private var lastStyledPalette: EditorPalette?
+    private var highlightTask: Task<Void, Never>?
+    private let highlighter = CodeFenceHighlighter()
+
+    var editorFocused: Bool { isFirstResponder }
+
+    func focusEditor() { becomeFirstResponder() }
+    func resignEditorFocus() { if isFirstResponder { resignFirstResponder() } }
+
+    func configure(palette: EditorPalette, isDark: Bool) {
+        guard self.palette != palette || self.isDark != isDark else { return }
+        self.palette = palette
+        self.isDark = isDark
+        tintColor = palette.accent
+    }
+
+    func applyFormat(_ action: MarkdownFormatAction) {
+        guard isEditable else { return }
+        let edit = MarkdownFormatter.apply(action, to: text, selection: selectedRange)
+        let ns = text as NSString
+        guard edit.range.location >= 0, NSMaxRange(edit.range) <= ns.length else { return }
+        textStorage.replaceCharacters(in: edit.range, with: edit.replacement)
+        selectedRange = edit.selection
+        delegate?.textViewDidChange?(self)
+    }
+
+    func applyInlineStyling() {
+        guard !isApplyingStyling, markedTextRange == nil, let palette else { return }
+        let source = text ?? ""
+        let selection = selectedRange
+        if source == lastStyledSource && selection == lastStyledSelection && palette == lastStyledPalette {
+            return
+        }
+        isApplyingStyling = true
+        defer { isApplyingStyling = false }
+
+        lastStyledSource = source
+        lastStyledSelection = selection
+        lastStyledPalette = palette
+
+        let fullRange = NSRange(location: 0, length: textStorage.length)
+        guard fullRange.length > 0 else { return }
+
+        let baseFont = UIFont.preferredFont(forTextStyle: .body)
+        let runs = InlineMarkdownStyler.styleRuns(in: source, activeSelection: selection)
+
+        textStorage.beginEditing()
+        textStorage.setAttributes([
+            .font: baseFont,
+            .foregroundColor: palette.text,
+            .paragraphStyle: NSParagraphStyle.default,
+        ], range: fullRange)
+
+        for run in runs {
+            guard run.range.location >= 0, NSMaxRange(run.range) <= textStorage.length, run.range.length > 0 else {
+                continue
+            }
+            switch run.kind {
+            case .heading(let level):
+                let size: CGFloat = switch level {
+                case 1: 26
+                case 2: 22
+                case 3: 19
+                default: baseFont.pointSize
+                }
+                textStorage.addAttribute(.font, value: UIFont.systemFont(ofSize: size, weight: .bold), range: run.range)
+            case .bold:
+                addFontTrait(.traitBold, range: run.range, fallback: baseFont)
+            case .italic:
+                addFontTrait(.traitItalic, range: run.range, fallback: baseFont)
+            case .strikethrough:
+                textStorage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: run.range)
+            case .inlineCode:
+                textStorage.addAttributes([
+                    .font: UIFont.monospacedSystemFont(ofSize: max(13, baseFont.pointSize - 2), weight: .regular),
+                    .backgroundColor: palette.accent.withAlphaComponent(0.10),
+                ], range: run.range)
+            case .codeFence:
+                textStorage.addAttributes([
+                    .font: UIFont.monospacedSystemFont(ofSize: max(12, baseFont.pointSize - 3), weight: .regular),
+                    .backgroundColor: palette.text.withAlphaComponent(0.06),
+                ], range: run.range)
+            case .blockquote:
+                let para = NSMutableParagraphStyle()
+                para.headIndent = 14
+                para.firstLineHeadIndent = 14
+                textStorage.addAttributes([
+                    .foregroundColor: palette.text.withAlphaComponent(0.75),
+                    .paragraphStyle: para,
+                ], range: run.range)
+            case .link:
+                textStorage.addAttributes([
+                    .foregroundColor: palette.accent,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue,
+                ], range: run.range)
+            case .listMarker:
+                textStorage.addAttribute(.foregroundColor, value: palette.accent, range: run.range)
+            case .taskCheckbox(let checked):
+                textStorage.addAttributes([
+                    .font: UIFont.monospacedSystemFont(ofSize: baseFont.pointSize - 1, weight: .medium),
+                    .foregroundColor: checked ? palette.accent : palette.text.withAlphaComponent(0.65),
+                ], range: run.range)
+            case .horizontalRule:
+                textStorage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.35), range: run.range)
+            case .tableHeader:
+                textStorage.addAttributes([
+                    .font: UIFont.monospacedSystemFont(ofSize: max(12, baseFont.pointSize - 2), weight: .bold),
+                    .backgroundColor: palette.text.withAlphaComponent(0.06),
+                ], range: run.range)
+            case .tableDelimiter:
+                textStorage.addAttributes([
+                    .font: UIFont.monospacedSystemFont(ofSize: max(12, baseFont.pointSize - 2), weight: .regular),
+                    .foregroundColor: palette.text.withAlphaComponent(0.45),
+                ], range: run.range)
+            case .tableRow:
+                textStorage.addAttribute(
+                    .font,
+                    value: UIFont.monospacedSystemFont(ofSize: max(12, baseFont.pointSize - 2), weight: .regular),
+                    range: run.range
+                )
+            case .tablePipe:
+                textStorage.addAttribute(.foregroundColor, value: palette.accent.withAlphaComponent(0.75), range: run.range)
+            case .syntaxMarker(let hidden):
+                if hidden {
+                    textStorage.addAttributes([
+                        .font: UIFont.systemFont(ofSize: 0.01),
+                        .foregroundColor: UIColor.clear,
+                    ], range: run.range)
+                } else {
+                    textStorage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.45), range: run.range)
+                }
+            }
+        }
+        textStorage.endEditing()
+        scheduleCodeFenceHighlighting(for: source)
+    }
+
+    private func scheduleCodeFenceHighlighting(for source: String) {
+        highlightTask?.cancel()
+        let blocks = InlineMarkdownStyler.codeFenceBlocks(in: source)
+        guard !blocks.isEmpty else { return }
+        let appearance: CodeFenceHighlighter.Appearance = isDark ? .dark : .light
+        let highlighter = self.highlighter
+        highlightTask = Task { @MainActor [weak self] in
+            var results: [(NSRange, AttributedString)] = []
+            for block in blocks {
+                guard !Task.isCancelled else { return }
+                let res = await highlighter.highlight(block.source, fenceTag: block.language, appearance: appearance)
+                if let styled = res.styledText {
+                    results.append((block.bodyRange, styled))
+                }
+            }
+            guard !Task.isCancelled, let self, self.text == source, self.markedTextRange == nil else { return }
+            self.isApplyingStyling = true
+            defer { self.isApplyingStyling = false }
+            self.textStorage.beginEditing()
+            for (bodyRange, styled) in results {
+                guard bodyRange.location >= 0, NSMaxRange(bodyRange) <= self.textStorage.length else { continue }
+                var utf16Offset = bodyRange.location
+                for run in styled.runs {
+                    let slice = String(styled[run.range].characters)
+                    let len = slice.utf16.count
+                    guard len > 0, utf16Offset + len <= NSMaxRange(bodyRange) else {
+                        utf16Offset += len
+                        continue
+                    }
+                    if let color = run.foregroundColor {
+                        self.textStorage.addAttribute(
+                            .foregroundColor,
+                            value: UIColor(color),
+                            range: NSRange(location: utf16Offset, length: len)
+                        )
+                    }
+                    utf16Offset += len
+                }
+            }
+            self.textStorage.endEditing()
+        }
+    }
+
+    private func addFontTrait(_ trait: UIFontDescriptor.SymbolicTraits, range: NSRange, fallback: UIFont) {
+        textStorage.enumerateAttribute(.font, in: range, options: []) { value, subrange, _ in
+            let current = (value as? UIFont) ?? fallback
+            var traits = current.fontDescriptor.symbolicTraits
+            traits.insert(trait)
+            if let descriptor = current.fontDescriptor.withSymbolicTraits(traits) {
+                textStorage.addAttribute(.font, value: UIFont(descriptor: descriptor, size: current.pointSize), range: subrange)
+            }
+        }
+    }
+}
+#endif
