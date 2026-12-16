@@ -530,6 +530,14 @@ struct ContentView: View {
             .onChange(of: showOutlineByDefault) {
                 columnVisibility = showOutlineByDefault ? .automatic : .detailOnly
             }
+            .onChange(of: defaultViewModeRaw) {
+                if let mode = ShaleViewMode(rawValue: defaultViewModeRaw) {
+                    viewMode = mode
+                }
+            }
+            .onChange(of: showFormattingBarByDefault) {
+                showFormattingBar = showFormattingBarByDefault
+            }
             #if os(macOS)
             .onChange(of: floatByDefault) {
                 isFloating = floatByDefault
@@ -1231,7 +1239,9 @@ struct ContentView: View {
                 text: $document.text, access: editorAccess,
                 reveal: showFind && !find.isCurrent(for: sourceVersion) ? nil : reveal,
                 highlight: showFind, focusRequest: editorFocusRequest,
-                contentPadding: contentPadding
+                contentPadding: contentPadding,
+                fontSize: editorFontSize,
+                palette: palette
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in

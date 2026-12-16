@@ -126,6 +126,12 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
             }
         }
 
+        window.invalidateShadow()
+        window.contentView?.needsDisplay = true
+        if !hideTitleBar {
+            window.display()
+        }
+
         if let snapTopRightRequest, coordinator.handledSnap != snapTopRightRequest {
             coordinator.handledSnap = snapTopRightRequest
             if let screen = window.screen ?? NSScreen.main {
