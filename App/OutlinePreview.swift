@@ -14,6 +14,7 @@ struct OutlinePreview: View {
     var isEditable = true
     var showsCollapseChevrons = true
     var repairStreamingMarkdown = true
+    var titleBarStyle: TitleBarStyle = .softBlur
     var collapseAllToken: UUID? = nil
     var expandAllToken: UUID? = nil
     let toggleTask: (Int) -> Void
@@ -90,7 +91,7 @@ struct OutlinePreview: View {
                 collapsedSectionIDs.removeAll()
             }
             .scrollContentBackground(.hidden)
-            .nativeTopScrollEdgeBlur()
+            .nativeTopScrollEdgeStyle(titleBarStyle)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -196,10 +197,17 @@ struct OutlinePreview: View {
 
 private extension View {
     @ViewBuilder
-    func nativeTopScrollEdgeBlur() -> some View {
+    func nativeTopScrollEdgeStyle(_ style: TitleBarStyle) -> some View {
         #if os(macOS)
         if #available(macOS 26.0, *) {
-            self.scrollEdgeEffectStyle(.soft, for: .top)
+            switch style {
+            case .softBlur:
+                self.scrollEdgeEffectStyle(.soft, for: .top)
+            case .frosted, .solid:
+                self.scrollEdgeEffectStyle(.hard, for: .top)
+            case .transparent:
+                self.scrollEdgeEffectStyle(.automatic, for: .top)
+            }
         } else {
             self
         }

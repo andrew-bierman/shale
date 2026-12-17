@@ -1,4 +1,5 @@
 import SwiftUI
+import ShaleCore
 #if os(macOS)
 import AppKit
 #endif
@@ -8,6 +9,7 @@ extension View {
         isFloating: Bool,
         isTransparent: Bool,
         hideTitleBar: Bool,
+        titleBarStyle: TitleBarStyle,
         isCleanRelativeToDisk: Bool,
         snapTopRightRequest: UUID?
     ) -> some View {
@@ -17,6 +19,7 @@ extension View {
                 isFloating: isFloating,
                 isTransparent: isTransparent,
                 hideTitleBar: hideTitleBar,
+                titleBarStyle: titleBarStyle,
                 isCleanRelativeToDisk: isCleanRelativeToDisk,
                 snapTopRightRequest: snapTopRightRequest
             )
@@ -63,6 +66,7 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
     let isFloating: Bool
     let isTransparent: Bool
     let hideTitleBar: Bool
+    let titleBarStyle: TitleBarStyle
     let isCleanRelativeToDisk: Bool
     let snapTopRightRequest: UUID?
 
@@ -85,37 +89,63 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
     @MainActor
     private func apply(to window: NSWindow?, coordinator: Coordinator) {
         guard let window else { return }
-        if isFloating {
-            window.level = .floating
-            window.collectionBehavior.insert(.canJoinAllSpaces)
-        } else {
-            window.level = .normal
-            window.collectionBehavior.remove(.canJoinAllSpaces)
+        let windowID = ObjectIdentifier(window)
+        if coordinator.lastWindowID != windowID {
+            coordinator.lastWindowID = windowID
+            coordinator.lastApplied = nil
+            coordinator.initialFullSizeContentView = window.styleMask.contains(.fullSizeContentView)
         }
 
-        if isTransparent {
-            window.isOpaque = false
-            window.backgroundColor = .clear
-        } else {
-            window.isOpaque = true
-            window.backgroundColor = .windowBackgroundColor
-        }
+        let desired = Coordinator.AppliedState(
+            isFloating: isFloating,
+            isTransparent: isTransparent,
+            hideTitleBar: hideTitleBar,
+            titleBarStyle: titleBarStyle
+        )
 
-        if hideTitleBar {
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-            window.styleMask.insert(.fullSizeContentView)
-            window.isMovableByWindowBackground = true
-            window.standardWindowButton(.closeButton)?.isHidden = true
-            window.standardWindowButton(.miniaturizeButton)?.isHidden = true
-            window.standardWindowButton(.zoomButton)?.isHidden = true
-        } else {
-            window.titleVisibility = .visible
-            window.titlebarAppearsTransparent = isTransparent
-            window.isMovableByWindowBackground = false
-            window.standardWindowButton(.closeButton)?.isHidden = false
-            window.standardWindowButton(.miniaturizeButton)?.isHidden = false
-            window.standardWindowButton(.zoomButton)?.isHidden = false
+        if coordinator.lastApplied != desired {
+            coordinator.lastApplied = desired
+
+            if isFloating {
+                window.level = .floating
+                window.collectionBehavior.insert(.canJoinAllSpaces)
+            } else {
+                window.level = .normal
+                window.collectionBehavior.remove(.canJoinAllSpaces)
+            }
+
+            if isTransparent {
+                window.isOpaque = false
+                window.backgroundColor = .clear
+            } else {
+                window.isOpaque = true
+                window.backgroundColor = .windowBackgroundColor
+            }
+
+            if hideTitleBar {
+                window.titleVisibility = .hidden
+                window.titlebarAppearsTransparent = true
+                window.styleMask.insert(.fullSizeContentView)
+                window.isMovableByWindowBackground = true
+                window.standardWindowButton(.closeButton)?.isHidden = true
+                window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+                window.standardWindowButton(.zoomButton)?.isHidden = true
+            } else {
+                window.titleVisibility = .visible
+                window.titlebarAppearsTransparent = (titleBarStyle == .transparent)
+                window.toolbarStyle = .unified
+                if coordinator.initialFullSizeContentView == false {
+                    window.styleMask.remove(.fullSizeContentView)
+                } else {
+                    window.styleMask.insert(.fullSizeContentView)
+                }
+                window.isMovableByWindowBackground = false
+                window.standardWindowButton(.closeButton)?.isHidden = false
+                window.standardWindowButton(.miniaturizeButton)?.isHidden = false
+                window.standardWindowButton(.zoomButton)?.isHidden = false
+            }
+
+            window.invalidateShadow()
         }
 
         if isCleanRelativeToDisk {
@@ -124,12 +154,6 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
                     doc.updateChangeCount(.changeCleared)
                 }
             }
-        }
-
-        window.invalidateShadow()
-        window.contentView?.needsDisplay = true
-        if !hideTitleBar {
-            window.display()
         }
 
         if let snapTopRightRequest, coordinator.handledSnap != snapTopRightRequest {
@@ -153,6 +177,16 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
     }
 
     final class Coordinator {
+        struct AppliedState: Equatable {
+            let isFloating: Bool
+            let isTransparent: Bool
+            let hideTitleBar: Bool
+            let titleBarStyle: TitleBarStyle
+        }
+
+        var lastWindowID: ObjectIdentifier?
+        var initialFullSizeContentView: Bool?
+        var lastApplied: AppliedState?
         var handledSnap: UUID?
     }
 }
