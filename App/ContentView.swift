@@ -207,6 +207,7 @@ struct ContentView: View {
     @AppStorage(ShaleSettingsKeys.windowTransparency) private var windowTransparency = 0.0
     @AppStorage(ShaleSettingsKeys.vibrancyMaterial) private var vibrancyMaterialRaw = WindowVibrancyStyle.hud.rawValue
     @AppStorage(ShaleSettingsKeys.hideTitleBar) private var hideTitleBar = false
+    @AppStorage(ShaleSettingsKeys.titleBarStyle) private var titleBarStyleRaw = TitleBarStyle.softBlur.rawValue
 
     @State private var viewMode: ShaleViewMode = .split
     @State private var lastEditMode: ShaleViewMode = .inline
@@ -308,6 +309,10 @@ struct ContentView: View {
         WindowVibrancyStyle(rawValue: vibrancyMaterialRaw) ?? .hud
     }
 
+    private var titleBarStyle: TitleBarStyle {
+        TitleBarStyle(rawValue: titleBarStyleRaw) ?? .softBlur
+    }
+
     private var effectiveTransparency: Double {
         if windowTransparency > 0.01 { return min(0.85, windowTransparency) }
         #if os(macOS)
@@ -395,6 +400,7 @@ struct ContentView: View {
                 isFloating: isFloating,
                 isTransparent: isWindowTransparent,
                 hideTitleBar: hideTitleBar,
+                titleBarStyle: titleBarStyle,
                 isCleanRelativeToDisk: fileWatcher.isClean(currentText: document.text),
                 snapTopRightRequest: snapTopRightRequest
             )
@@ -690,6 +696,11 @@ struct ContentView: View {
                 }
             }
             .toolbarVisibility(isChromeHidden ? .hidden : .automatic, for: .windowToolbar)
+            .shaleTitleBarStyle(
+                titleBarStyle,
+                isChromeHidden: isChromeHidden,
+                solidBackground: activeTheme.usesNativeBackground ? nil : palette.surface
+            )
     }
     #endif
 
@@ -860,24 +871,25 @@ struct ContentView: View {
                     .help("Split View (⌘3)")
                     .tag(ShaleViewMode.split)
             }
+            .labelsHidden()
             .pickerStyle(.segmented)
-            .controlSize(.small)
-            .frame(width: 136)
+            .fixedSize()
         case .segmented:
             Picker("Mode", selection: layoutSelection) {
                 ForEach(ShaleViewMode.allCases) { mode in
                     Text(mode.rawValue).tag(mode)
                 }
             }
+            .labelsHidden()
             .pickerStyle(.segmented)
-            .controlSize(.small)
-            .frame(maxWidth: 280)
+            .fixedSize()
         case .menu:
             Picker("Mode", selection: layoutSelection) {
                 ForEach(ShaleViewMode.allCases) { mode in
                     Text(mode.rawValue).tag(mode)
                 }
             }
+            .labelsHidden()
             .pickerStyle(.menu)
         }
     }
@@ -943,8 +955,9 @@ struct ContentView: View {
                 openSettings()
             }
         } label: {
-            Label("More", systemImage: "ellipsis.circle")
+            Label("More", systemImage: "ellipsis")
         }
+        .menuIndicator(.hidden)
         .help("Document actions, themes, and settings")
     }
     #endif
@@ -1286,6 +1299,7 @@ struct ContentView: View {
                 isEditable: isEditable,
                 showsCollapseChevrons: showSectionCollapseChevrons,
                 repairStreamingMarkdown: repairStreamingMarkdown,
+                titleBarStyle: titleBarStyle,
                 collapseAllToken: collapseAllPreviewToken,
                 expandAllToken: expandAllPreviewToken,
                 toggleTask: {
@@ -1394,6 +1408,35 @@ private extension View {
             self.containerBackground(.clear, for: .window)
         } else {
             self
+        }
+    }
+
+    @ViewBuilder
+    func shaleTitleBarStyle(
+        _ style: TitleBarStyle,
+        isChromeHidden: Bool,
+        solidBackground: Color?
+    ) -> some View {
+        if isChromeHidden {
+            self.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        } else {
+            switch style {
+            case .softBlur:
+                self.toolbarBackgroundVisibility(.automatic, for: .windowToolbar)
+            case .frosted:
+                self
+                    .toolbarBackground(.regularMaterial, for: .windowToolbar)
+                    .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+            case .solid:
+                self
+                    .toolbarBackground(
+                        solidBackground ?? Color(nsColor: .windowBackgroundColor),
+                        for: .windowToolbar
+                    )
+                    .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+            case .transparent:
+                self.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            }
         }
     }
 }

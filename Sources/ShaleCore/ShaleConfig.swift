@@ -8,6 +8,16 @@ public enum PreviewStylePreset: String, CaseIterable, Identifiable, Sendable {
     public var id: Self { self }
 }
 
+/// Title bar appearance style on macOS.
+public enum TitleBarStyle: String, CaseIterable, Identifiable, Sendable {
+    case softBlur = "Soft Blur"
+    case frosted = "Frosted Blur"
+    case solid = "Solid"
+    case transparent = "Transparent"
+
+    public var id: Self { self }
+}
+
 /// Portable JSON configuration model for Shale (`~/.config/shale/config.json`).
 ///
 /// Missing keys in a hand-edited JSON file fall back to their default values.
@@ -36,6 +46,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public var floatByDefault: Bool
     public var translucentWhenFloating: Bool
     public var hideTitleBar: Bool
+    public var titleBarStyle: String
     public var showSectionCollapseChevrons: Bool
     public var repairStreamingMarkdown: Bool
 
@@ -61,6 +72,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         floatByDefault: Bool = false,
         translucentWhenFloating: Bool = true,
         hideTitleBar: Bool = false,
+        titleBarStyle: String = TitleBarStyle.softBlur.rawValue,
         showSectionCollapseChevrons: Bool = true,
         repairStreamingMarkdown: Bool = true
     ) {
@@ -85,6 +97,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         self.floatByDefault = floatByDefault
         self.translucentWhenFloating = translucentWhenFloating
         self.hideTitleBar = hideTitleBar
+        self.titleBarStyle = titleBarStyle
         self.showSectionCollapseChevrons = showSectionCollapseChevrons
         self.repairStreamingMarkdown = repairStreamingMarkdown
     }
@@ -113,6 +126,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         floatByDefault = try c.decodeIfPresent(Bool.self, forKey: .floatByDefault) ?? d.floatByDefault
         translucentWhenFloating = try c.decodeIfPresent(Bool.self, forKey: .translucentWhenFloating) ?? d.translucentWhenFloating
         hideTitleBar = try c.decodeIfPresent(Bool.self, forKey: .hideTitleBar) ?? d.hideTitleBar
+        titleBarStyle = try c.decodeIfPresent(String.self, forKey: .titleBarStyle) ?? d.titleBarStyle
         showSectionCollapseChevrons = try c.decodeIfPresent(Bool.self, forKey: .showSectionCollapseChevrons) ?? d.showSectionCollapseChevrons
         repairStreamingMarkdown = try c.decodeIfPresent(Bool.self, forKey: .repairStreamingMarkdown) ?? d.repairStreamingMarkdown
     }

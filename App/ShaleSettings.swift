@@ -28,6 +28,7 @@ enum ShaleSettingsKeys {
     static let floatByDefault = "floatByDefault"
     static let translucentWhenFloating = "translucentWhenFloating"
     static let hideTitleBar = "hideTitleBar"
+    static let titleBarStyle = "titleBarStyle"
 }
 
 enum ToolbarModeStyle: String, CaseIterable, Identifiable, Sendable {
@@ -117,6 +118,7 @@ struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.floatByDefault) private var floatByDefault = false
     @AppStorage(ShaleSettingsKeys.translucentWhenFloating) private var translucentWhenFloating = true
     @AppStorage(ShaleSettingsKeys.hideTitleBar) private var hideTitleBar = false
+    @AppStorage(ShaleSettingsKeys.titleBarStyle) private var titleBarStyle = TitleBarStyle.softBlur.rawValue
 
     #if !os(macOS)
     @Environment(\.dismiss) private var dismiss
@@ -262,6 +264,12 @@ struct ShaleSettingsView: View {
                 }
             }
         }
+        Picker("Title Bar Style", selection: $titleBarStyle) {
+            ForEach(TitleBarStyle.allCases) { style in
+                Text(style.rawValue).tag(style.rawValue)
+            }
+        }
+        .disabled(hideTitleBar)
         #endif
     }
 

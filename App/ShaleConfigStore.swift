@@ -122,6 +122,7 @@ final class ShaleConfigStore {
             floatByDefault: d.object(forKey: ShaleSettingsKeys.floatByDefault) as? Bool ?? defaults.floatByDefault,
             translucentWhenFloating: d.object(forKey: ShaleSettingsKeys.translucentWhenFloating) as? Bool ?? defaults.translucentWhenFloating,
             hideTitleBar: d.object(forKey: ShaleSettingsKeys.hideTitleBar) as? Bool ?? defaults.hideTitleBar,
+            titleBarStyle: d.string(forKey: ShaleSettingsKeys.titleBarStyle) ?? defaults.titleBarStyle,
             showSectionCollapseChevrons: d.object(forKey: ShaleSettingsKeys.showSectionCollapseChevrons) as? Bool ?? defaults.showSectionCollapseChevrons,
             repairStreamingMarkdown: d.object(forKey: ShaleSettingsKeys.repairStreamingMarkdown) as? Bool ?? defaults.repairStreamingMarkdown
         )
@@ -152,6 +153,7 @@ final class ShaleConfigStore {
         d.set(c.floatByDefault, forKey: ShaleSettingsKeys.floatByDefault)
         d.set(c.translucentWhenFloating, forKey: ShaleSettingsKeys.translucentWhenFloating)
         d.set(c.hideTitleBar, forKey: ShaleSettingsKeys.hideTitleBar)
+        d.set(c.titleBarStyle, forKey: ShaleSettingsKeys.titleBarStyle)
         d.set(c.showSectionCollapseChevrons, forKey: ShaleSettingsKeys.showSectionCollapseChevrons)
         d.set(c.repairStreamingMarkdown, forKey: ShaleSettingsKeys.repairStreamingMarkdown)
     }
