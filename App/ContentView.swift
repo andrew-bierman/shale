@@ -208,6 +208,7 @@ struct ContentView: View {
     @AppStorage(ShaleSettingsKeys.vibrancyMaterial) private var vibrancyMaterialRaw = WindowVibrancyStyle.hud.rawValue
     @AppStorage(ShaleSettingsKeys.hideTitleBar) private var hideTitleBar = false
     @AppStorage(ShaleSettingsKeys.titleBarStyle) private var titleBarStyleRaw = TitleBarStyle.softBlur.rawValue
+    @AppStorage(ShaleSettingsKeys.showPinButtonInToolbar) private var showPinButtonInToolbar = true
 
     @State private var viewMode: ShaleViewMode = .split
     @State private var lastEditMode: ShaleViewMode = .inline
@@ -682,15 +683,17 @@ struct ContentView: View {
                         if toolbarModeStyle == .toggle {
                             minimalModeToggleButton
                         }
-                        Button {
-                            isFloating.toggle()
-                        } label: {
-                            Label(
-                                isFloating ? "Unpin Window" : "Float Above Windows",
-                                systemImage: isFloating ? "pin.fill" : "pin"
-                            )
+                        if showPinButtonInToolbar {
+                            Button {
+                                isFloating.toggle()
+                            } label: {
+                                Label(
+                                    isFloating ? "Unpin Window" : "Float Above Windows",
+                                    systemImage: isFloating ? "pin.fill" : "pin"
+                                )
+                            }
+                            .help(isFloating ? "Stop floating above other windows (⌥⌘F)" : "Float above other windows (⌥⌘F)")
                         }
-                        .help(isFloating ? "Stop floating above other windows (⌥⌘F)" : "Float above other windows (⌥⌘F)")
                         moreActionsMenu
                     }
                 }

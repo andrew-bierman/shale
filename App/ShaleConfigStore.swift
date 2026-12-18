@@ -73,6 +73,12 @@ final class ShaleConfigStore {
     }
     #endif
 
+    func resetToDefaults() {
+        applyToDefaults(ShaleConfig())
+        syncFromDefaults()
+        lastStatusMessage = "Reset to defaults \(Date().formatted(date: .omitted, time: .standard))"
+    }
+
     private static func resolveConfigURL() -> URL {
         #if os(macOS)
         let xdgConfig = FileManager.default.homeDirectoryForCurrentUser
@@ -123,6 +129,7 @@ final class ShaleConfigStore {
             translucentWhenFloating: d.object(forKey: ShaleSettingsKeys.translucentWhenFloating) as? Bool ?? defaults.translucentWhenFloating,
             hideTitleBar: d.object(forKey: ShaleSettingsKeys.hideTitleBar) as? Bool ?? defaults.hideTitleBar,
             titleBarStyle: d.string(forKey: ShaleSettingsKeys.titleBarStyle) ?? defaults.titleBarStyle,
+            showPinButtonInToolbar: d.object(forKey: ShaleSettingsKeys.showPinButtonInToolbar) as? Bool ?? defaults.showPinButtonInToolbar,
             showSectionCollapseChevrons: d.object(forKey: ShaleSettingsKeys.showSectionCollapseChevrons) as? Bool ?? defaults.showSectionCollapseChevrons,
             repairStreamingMarkdown: d.object(forKey: ShaleSettingsKeys.repairStreamingMarkdown) as? Bool ?? defaults.repairStreamingMarkdown
         )
@@ -154,6 +161,7 @@ final class ShaleConfigStore {
         d.set(c.translucentWhenFloating, forKey: ShaleSettingsKeys.translucentWhenFloating)
         d.set(c.hideTitleBar, forKey: ShaleSettingsKeys.hideTitleBar)
         d.set(c.titleBarStyle, forKey: ShaleSettingsKeys.titleBarStyle)
+        d.set(c.showPinButtonInToolbar, forKey: ShaleSettingsKeys.showPinButtonInToolbar)
         d.set(c.showSectionCollapseChevrons, forKey: ShaleSettingsKeys.showSectionCollapseChevrons)
         d.set(c.repairStreamingMarkdown, forKey: ShaleSettingsKeys.repairStreamingMarkdown)
     }
