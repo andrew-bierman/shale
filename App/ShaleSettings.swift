@@ -29,6 +29,7 @@ enum ShaleSettingsKeys {
     static let translucentWhenFloating = "translucentWhenFloating"
     static let hideTitleBar = "hideTitleBar"
     static let titleBarStyle = "titleBarStyle"
+    static let showPinButtonInToolbar = "showPinButtonInToolbar"
 }
 
 enum ToolbarModeStyle: String, CaseIterable, Identifiable, Sendable {
@@ -119,6 +120,8 @@ struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.translucentWhenFloating) private var translucentWhenFloating = true
     @AppStorage(ShaleSettingsKeys.hideTitleBar) private var hideTitleBar = false
     @AppStorage(ShaleSettingsKeys.titleBarStyle) private var titleBarStyle = TitleBarStyle.softBlur.rawValue
+    @AppStorage(ShaleSettingsKeys.showPinButtonInToolbar) private var showPinButtonInToolbar = true
+    @State private var showResetConfirmation = false
 
     #if !os(macOS)
     @Environment(\.dismiss) private var dismiss
@@ -203,6 +206,9 @@ struct ShaleSettingsView: View {
                 Text(style.rawValue).tag(style.rawValue)
             }
         }
+        #if os(macOS)
+        Toggle("Show Pin (Always on Top) Button in Toolbar", isOn: $showPinButtonInToolbar)
+        #endif
         Toggle("Show Outline Sidebar", isOn: $showOutlineByDefault)
         Toggle("Show Collapsible Section Chevrons", isOn: $showSectionCollapseChevrons)
         Toggle("Repair Incomplete / Streaming Markdown in Preview", isOn: $repairStreamingMarkdown)
@@ -318,5 +324,20 @@ struct ShaleSettingsView: View {
             }
         }
         #endif
+        Button("Reset All Settings to Defaults", role: .destructive) {
+            showResetConfirmation = true
+        }
+        .confirmationDialog(
+            "Reset all settings to defaults?",
+            isPresented: $showResetConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Reset to Defaults", role: .destructive) {
+                ShaleConfigStore.shared.resetToDefaults()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This restores all preferences and config.json to their default values.")
+        }
     }
 }

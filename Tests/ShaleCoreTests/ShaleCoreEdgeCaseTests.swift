@@ -116,12 +116,15 @@ struct ShaleCoreEdgeCaseTests {
         #expect(config.toolbarModeStyle == "Minimal Toggle")
         #expect(config.hideTitleBar == false)
         #expect(config.titleBarStyle == TitleBarStyle.softBlur.rawValue)
+        #expect(config.showPinButtonInToolbar == true)
         #expect(config.showSectionCollapseChevrons == true)
         #expect(config.repairStreamingMarkdown == true)
 
         var custom = config
         custom.titleBarStyle = TitleBarStyle.solid.rawValue
+        custom.showPinButtonInToolbar = false
         let roundTripped = try ShaleConfig.decode(custom.encodedJSON())
         #expect(roundTripped.titleBarStyle == "Solid")
+        #expect(roundTripped.showPinButtonInToolbar == false)
     }
 }

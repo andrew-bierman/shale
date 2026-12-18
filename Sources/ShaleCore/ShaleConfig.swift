@@ -47,6 +47,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public var translucentWhenFloating: Bool
     public var hideTitleBar: Bool
     public var titleBarStyle: String
+    public var showPinButtonInToolbar: Bool
     public var showSectionCollapseChevrons: Bool
     public var repairStreamingMarkdown: Bool
 
@@ -73,6 +74,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         translucentWhenFloating: Bool = true,
         hideTitleBar: Bool = false,
         titleBarStyle: String = TitleBarStyle.softBlur.rawValue,
+        showPinButtonInToolbar: Bool = true,
         showSectionCollapseChevrons: Bool = true,
         repairStreamingMarkdown: Bool = true
     ) {
@@ -98,6 +100,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         self.translucentWhenFloating = translucentWhenFloating
         self.hideTitleBar = hideTitleBar
         self.titleBarStyle = titleBarStyle
+        self.showPinButtonInToolbar = showPinButtonInToolbar
         self.showSectionCollapseChevrons = showSectionCollapseChevrons
         self.repairStreamingMarkdown = repairStreamingMarkdown
     }
@@ -127,6 +130,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         translucentWhenFloating = try c.decodeIfPresent(Bool.self, forKey: .translucentWhenFloating) ?? d.translucentWhenFloating
         hideTitleBar = try c.decodeIfPresent(Bool.self, forKey: .hideTitleBar) ?? d.hideTitleBar
         titleBarStyle = try c.decodeIfPresent(String.self, forKey: .titleBarStyle) ?? d.titleBarStyle
+        showPinButtonInToolbar = try c.decodeIfPresent(Bool.self, forKey: .showPinButtonInToolbar) ?? d.showPinButtonInToolbar
         showSectionCollapseChevrons = try c.decodeIfPresent(Bool.self, forKey: .showSectionCollapseChevrons) ?? d.showSectionCollapseChevrons
         repairStreamingMarkdown = try c.decodeIfPresent(Bool.self, forKey: .repairStreamingMarkdown) ?? d.repairStreamingMarkdown
     }
