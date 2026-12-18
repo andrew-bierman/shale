@@ -4,6 +4,12 @@
 DerivedData/
 xcuserdata/
 *.xcworkspace
-Shale.xcodeproj/
+*.xcodeproj/
 QuickLookExtension/Info.plist
 .env
+.beads*
+.agents/
+.claude/
+.codex/
+.cursor/
+CLAUDE.md

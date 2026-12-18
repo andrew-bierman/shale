@@ -15,7 +15,7 @@ nice -n 10 swift test
 xcodegen generate
 
 # 3. Build macOS and iOS Simulator targets
-nice -n 10 xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+nice -n 10 xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build
 nice -n 10 xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build
 ```
 
@@ -26,3 +26,4 @@ nice -n 10 xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'gener
 3. **Project generation:** Edit `project.yml` rather than hand-editing `Shale.xcodeproj/project.pbxproj`, and run `xcodegen generate` to verify.
 4. **Pre-1.0 SemVer:** Versions stay below `1.0.0` (`0.MINOR.PATCH`); `./Scripts/check-version.sh` enforces this.
 5. **Testing:** Keep parsing, formatting, folding, and config logic in `Sources/ShaleCore/` with unit tests in `Tests/ShaleCoreTests/`.
+6. **App Icons:** Edit `IconStyle` in `Scripts/generate-icons.swift` and run `swift Scripts/generate-icons.swift` to regenerate macOS and iOS icons from `assets/shale-mark.png`.
