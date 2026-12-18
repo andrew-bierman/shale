@@ -706,9 +706,10 @@ struct ContentView: View {
 
     #if !os(macOS)
     private func mobileDetail(compact: Bool) -> some View {
-        VStack(spacing: 0) {
+        let modes: [ShaleViewMode] = compact ? [.preview, .inline, .edit] : ShaleViewMode.allCases
+        return VStack(spacing: 0) {
             if writingMode != .zen {
-                HStack {
+                HStack(spacing: 8) {
                     if compact {
                         Button {
                             waitForOutlineDismissal = true
@@ -716,21 +717,54 @@ struct ContentView: View {
                         } label: {
                             Label("Outline", systemImage: "list.bullet.indent")
                                 .labelStyle(.iconOnly)
-                                .frame(minWidth: 44, minHeight: 44)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                     }
-                    Spacer(minLength: 0)
-                    modePicker
-                    Spacer(minLength: 0)
-                    if viewMode != .preview {
-                        writingModePicker
+
+                    Picker("View Mode", selection: layoutSelection) {
+                        ForEach(modes) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
                     }
-                    themePicker
-                    documentActions
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+
+                    Menu {
+                        Button("Find & Replace…", systemImage: "magnifyingglass", action: openFind)
+                        Button("Command Palette…", systemImage: "command", action: openPalette)
+                        Divider()
+                        if viewMode != .preview {
+                            Picker("Writing Mode", selection: writingModeSelection) {
+                                ForEach(ShaleWritingMode.allCases) { mode in
+                                    Text(mode.rawValue).tag(mode)
+                                }
+                            }
+                            .disabled(isWritingModePickerDisabled)
+                        }
+                        Picker("Theme", selection: themeSelection) {
+                            ForEach(ShaleTheme.allCases) { theme in
+                                Text(theme.rawValue).tag(theme)
+                            }
+                        }
+                        Divider()
+                        Menu("Share & Export") {
+                            documentActionButtons
+                        }
+                        .disabled(!canRunDocumentAction)
+                        Divider()
+                        Button("Settings…", systemImage: "gearshape") {
+                            showSettingsSheet = true
+                        }
+                    } label: {
+                        Label("More", systemImage: "ellipsis.circle")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
                 Divider()
             }
             detail
