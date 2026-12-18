@@ -61,6 +61,7 @@ public struct CodeFenceHighlighter: Sendable {
               let language = CodeFenceLanguage(fenceTag: fenceTag),
               !Task.isCancelled else { return plain }
 
+        #if os(macOS)
         let colors: HighlightColors = appearance == .dark ? .dark(.github) : .light(.github)
         do {
             let result = try await engine.request(
@@ -82,5 +83,8 @@ public struct CodeFenceHighlighter: Sendable {
         } catch {
             return plain
         }
+        #else
+        return plain
+        #endif
     }
 }
