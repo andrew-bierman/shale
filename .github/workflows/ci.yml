@@ -21,5 +21,5 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen generate
-          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build
           xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build

@@ -20,7 +20,7 @@ struct PreviewMathSource: Sendable {
     init(_ markdown: String, document: Document) {
         let source = SourceLines(markdown)
         original = source
-        var prefix = "VELLUMTEX"
+        var prefix = "SHALETEX"
         while markdown.contains(prefix) { prefix += "X" }
         self.prefix = prefix
         let scanner = MathScanner(source: source)
