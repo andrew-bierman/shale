@@ -21,13 +21,14 @@ trap cleanup EXIT
 
 usage() {
   cat <<'EOF'
-Usage: Scripts/verify-local.sh [--preflight-only | --ql-smoke | --help]
+Usage: Scripts/verify-local.sh [--preflight-only | --ql-smoke | --audit | --help]
 
 Modes:
   (default)         Run preflight checks, verify Xcode.app + SwiftUIMacros availability,
                     then run swift test and unsigned macOS + iOS Simulator builds.
-  --preflight-only  Run version check, E2E fixture validation, and isolated xcodegen + plutil lint.
+  --preflight-only  Run version check, E2E fixture validation, plist lint, and isolated xcodegen.
   --ql-smoke        Run qlmanage thumbnail smoke test against docs/fixtures/e2e-fixture.md.
+  --audit           Run preflight checks, docs/packaging audit, and CLT Swift 6 core verification.
   --help            Show this help message.
 EOF
 }
@@ -40,6 +41,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --ql-smoke)
       MODE="ql-smoke"
+      shift
+      ;;
+    --audit)
+      MODE="audit"
       shift
       ;;
     -h|--help)
@@ -108,6 +113,9 @@ prepare_isolated_project_dir() {
   if [[ -f "$ROOT/Package.resolved" ]]; then
     ln -s "$ROOT/Package.resolved" "$tmp_dir/Package.resolved"
   fi
+  if [[ -d "$ROOT/UITests" ]]; then
+    ln -s "$ROOT/UITests" "$tmp_dir/UITests"
+  fi
   if [[ -d "$ROOT/assets" ]]; then
     ln -s "$ROOT/assets" "$tmp_dir/assets"
   fi
@@ -135,6 +143,17 @@ run_isolated_xcodegen() {
 run_preflight() {
   "$ROOT/Scripts/check-version.sh"
   validate_fixture
+
+  local plist
+  for plist in \
+    "App/Info.plist" \
+    "App/Shale.entitlements" \
+    "QuickLookExtension/ShaleQuickLook.entitlements" \
+    "App/PrivacyInfo.xcprivacy" \
+    "App/ExportOptions-AppStore.plist"; do
+    plutil -lint "$ROOT/$plist"
+  done
+
   run_isolated_xcodegen
 }
 
@@ -161,15 +180,25 @@ run_ql_smoke() {
 check_xcode_and_macros() {
   local dev_dir=""
   dev_dir="$(xcode-select -p 2>/dev/null || true)"
+  local xcode_version=""
 
-  if [[ "$dev_dir" != *.app/Contents/Developer* ]] || ! /usr/bin/xcodebuild -version >/dev/null 2>&1; then
+  if [[ "$dev_dir" != *.app/Contents/Developer* ]] || ! xcode_version="$(/usr/bin/python3 -c '
+import subprocess, sys
+try:
+    res = subprocess.run(["/usr/bin/xcodebuild", "-version"], capture_output=True, text=True, timeout=10)
+    if res.returncode != 0:
+        sys.exit(res.returncode)
+    print(" ".join(res.stdout.splitlines()).strip())
+except Exception:
+    sys.exit(1)
+' 2>/dev/null)"; then
     echo "error: Xcode.app is required for swift test (SwiftUIMacros/PreviewsMacros) and xcodebuild." >&2
-    echo "diagnostic: active developer directory is '${dev_dir:-unset}' (CommandLineTools-only host or Xcode.app not selected)." >&2
-    echo "hint: install Xcode.app and run 'sudo xcode-select -s /Applications/Xcode.app/Contents/Developer'." >&2
+    echo "diagnostic: active developer directory is '${dev_dir:-unset}' (CommandLineTools-only host, Xcode.app not selected, or Xcode license/first-launch incomplete)." >&2
+    echo "hint: install Xcode.app, run 'sudo xcode-select -s /Applications/Xcode.app/Contents/Developer', and run 'sudo xcodebuild -license accept'." >&2
     exit 2
   fi
 
-  echo "ok: Xcode detected ($(/usr/bin/xcodebuild -version | tr '\n' ' ' | sed 's/[[:space:]]*$//')), developerDir=$dev_dir"
+  echo "ok: Xcode detected (${xcode_version}), developerDir=$dev_dir"
 }
 
 run_full_build_and_test() {
@@ -197,6 +226,11 @@ case "$MODE" in
     ;;
   ql-smoke)
     run_ql_smoke
+    ;;
+  audit)
+    run_preflight
+    "$ROOT/Scripts/check-docs-and-packaging.sh"
+    "$ROOT/Scripts/verify-core-clt.sh"
     ;;
   default)
     run_preflight
