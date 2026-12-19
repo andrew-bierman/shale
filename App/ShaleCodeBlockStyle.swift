@@ -12,6 +12,7 @@ struct ShaleGitHubCodeBlockStyle: StructuredText.CodeBlockStyle {
                     Text(language)
                         .font(.caption.monospaced().weight(.medium))
                         .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("shale.codeBlock.language")
                 }
                 Spacer()
                 Button {
@@ -27,6 +28,7 @@ struct ShaleGitHubCodeBlockStyle: StructuredText.CodeBlockStyle {
                         .foregroundStyle(copied ? Color.accentColor : Color.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("shale.codeBlock.copyButton")
                 .help("Copy code block")
             }
             .padding(.horizontal, 12)

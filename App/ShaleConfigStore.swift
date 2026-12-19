@@ -86,6 +86,15 @@ final class ShaleConfigStore {
     }
 
     private static func resolveConfigURL() -> URL {
+        if let overridePath = ProcessInfo.processInfo.environment["SHALE_CONFIG_PATH"],
+           !overridePath.isEmpty {
+            let overrideURL = URL(fileURLWithPath: overridePath)
+            try? FileManager.default.createDirectory(
+                at: overrideURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            return overrideURL
+        }
         #if os(macOS)
         let xdgConfig = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/shale", isDirectory: true)

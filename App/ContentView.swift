@@ -694,6 +694,7 @@ struct ContentView: View {
                                     systemImage: isFloating ? "pin.fill" : "pin"
                                 )
                             }
+                            .accessibilityIdentifier("shale.pinButton")
                             .help(isFloating ? "Stop floating above other windows (⌥⌘F)" : "Float above other windows (⌥⌘F)")
                         }
                         moreActionsMenu
@@ -792,6 +793,7 @@ struct ContentView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("shale.outlineHeading.\(heading.slug)")
             .listRowBackground(selectedHeadingID == heading.id ? Color.accentColor.opacity(0.16) : Color.clear)
             .accessibilityAddTraits(selectedHeadingID == heading.id ? .isSelected : [])
         }

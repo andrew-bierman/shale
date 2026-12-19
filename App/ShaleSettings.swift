@@ -214,6 +214,7 @@ struct ShaleSettingsView: View {
         Toggle("Repair Incomplete / Streaming Markdown in Preview", isOn: $repairStreamingMarkdown)
         Toggle("Show Formatting Bar in Inline Mode", isOn: $showFormattingBarByDefault)
         Toggle("Show Word & Character Count Footer", isOn: $showWordCountFooter)
+            .accessibilityIdentifier("shale.settings.showWordCountFooter")
     }
 
     @ViewBuilder
