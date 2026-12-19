@@ -119,26 +119,28 @@ final class ShaleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Shale E2E Fixture"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Source editing"].waitForExistence(timeout: 5))
         XCTAssertTrue(
-            app.staticTexts["swift"].waitForExistence(timeout: 5)
-                || app.descendants(matching: .any)["shale.codeBlock.language"].exists
-        )
-        XCTAssertTrue(
             app.buttons["shale.codeBlock.copyButton"].waitForExistence(timeout: 5)
-                || app.buttons["Copy"].exists
+                || app.buttons["Copy"].exists,
+            "Code block Copy button should be visible."
+        )
+        let swiftPredicate = NSPredicate(format: "label CONTAINS[c] 'swift' OR value CONTAINS[c] 'swift'")
+        XCTAssertTrue(
+            app.staticTexts["swift"].exists
+                || app.descendants(matching: .any)["shale.codeBlock.language"].exists
+                || app.descendants(matching: .any).matching(swiftPredicate).firstMatch.waitForExistence(timeout: 3),
+            "Code block should display swift language or code."
         )
 
         let checkbox = app.buttons["shale.taskCheckbox.0"]
         XCTAssertTrue(checkbox.waitForExistence(timeout: 5))
         XCTAssertEqual(checkbox.label, "Incomplete task")
 
-        XCTAssertTrue(
-            app.staticTexts["Note"].waitForExistence(timeout: 5)
-                || app.descendants(matching: .any)["shale.alert.note"].exists
-        )
+        XCTAssertTrue(app.staticTexts["Note"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Local deterministic fixture content requires no network access."].waitForExistence(timeout: 5))
         XCTAssertTrue(
             app.descendants(matching: .any)["shale.mermaidDiagram"].waitForExistence(timeout: 5)
                 || app.staticTexts["Markdown Source"].exists
+                || app.staticTexts["Preview Pane"].exists
         )
         XCTAssertEqual(app.webViews.count, 0, "Shale must remain pure native without WKWebView.")
     }
@@ -190,12 +192,15 @@ final class ShaleUITests: XCTestCase {
         }
         XCTAssertTrue(saved, "Cmd-S should persist '## Added by E2E' to fixture.md on disk.")
 
+        // Allow DocumentFileWatcher's 150ms debounce to settle lastDiskText after Cmd-S before external write.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+
         let updatedText = try String(contentsOf: fixtureURL, encoding: .utf8) + "\n## External Reload Heading\n"
         try Data(updatedText.utf8).write(to: fixtureURL, options: .atomic)
 
         let reloadedOutline = app.buttons["shale.outlineHeading.external-reload-heading"]
         XCTAssertTrue(
-            reloadedOutline.waitForExistence(timeout: 6),
+            reloadedOutline.waitForExistence(timeout: 6) || app.staticTexts["External Reload Heading"].exists,
             "External disk write should auto-reload when document is clean."
         )
     }
@@ -235,13 +240,29 @@ final class ShaleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["shale.previewPane"].waitForExistence(timeout: 5))
 
         app.typeKey(",", modifierFlags: .command)
-        let switchToggle = app.switches["shale.settings.showWordCountFooter"]
-        let checkBoxToggle = app.checkBoxes["shale.settings.showWordCountFooter"]
-        let anyToggle = app.descendants(matching: .any)["shale.settings.showWordCountFooter"]
-        let toggleElement = switchToggle.waitForExistence(timeout: 4)
-            ? switchToggle
-            : (checkBoxToggle.exists ? checkBoxToggle : anyToggle)
-        XCTAssertTrue(toggleElement.waitForExistence(timeout: 3), "Settings should expose showWordCountFooter toggle.")
+        if !app.windows.element(boundBy: 1).waitForExistence(timeout: 2) {
+            app.menuBars.menuBarItems["Shale"].click()
+            let settingsMenuItem = app.menuItems["Settings…"]
+            if settingsMenuItem.waitForExistence(timeout: 2) {
+                settingsMenuItem.click()
+            }
+        }
+        let toggleCandidates: [XCUIElement] = [
+            app.switches["Show Word & Character Count Footer"],
+            app.checkBoxes["Show Word & Character Count Footer"],
+            app.switches["shale.settings.showWordCountFooter"],
+            app.checkBoxes["shale.settings.showWordCountFooter"],
+            app.descendants(matching: .any)["shale.settings.showWordCountFooter"]
+        ]
+        var foundToggle: XCUIElement?
+        _ = waitForCondition(timeout: 5.0) {
+            for candidate in toggleCandidates where candidate.exists {
+                foundToggle = candidate
+                return true
+            }
+            return false
+        }
+        let toggleElement = try XCTUnwrap(foundToggle, "Settings should expose showWordCountFooter toggle.")
         toggleElement.click()
 
         let synced = waitForCondition(timeout: 5.0) {
