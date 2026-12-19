@@ -1,8 +1,37 @@
 import SwiftUI
 import ShaleCore
+#if os(macOS)
+import AppKit
+#endif
+
+#if os(macOS)
+@MainActor
+final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        guard let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"], !path.isEmpty else {
+            return true
+        }
+        return false
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"], !path.isEmpty else {
+            return
+        }
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        Task { @MainActor in
+            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }
+        }
+    }
+}
+#endif
 
 @main
 struct ShaleApp: App {
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(ShaleAppDelegate.self) private var appDelegate
+    #endif
     @FocusedValue(\.documentActions) private var documentActions
     @FocusedValue(\.shaleViewMode) private var viewMode
     @FocusedValue(\.shaleWritingMode) private var writingMode

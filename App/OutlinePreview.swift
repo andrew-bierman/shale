@@ -114,6 +114,7 @@ struct OutlinePreview: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(!isEditable)
+                        .accessibilityIdentifier("shale.taskCheckbox.\(row.index)")
                         .accessibilityLabel(row.isChecked ? "Completed task" : "Incomplete task")
 
                         InlineText(markdown: row.text, syntaxExtensions: [.math])
@@ -134,6 +135,8 @@ struct OutlinePreview: View {
                 .padding(12)
                 .frame(maxWidth: .infinity)
                 .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("shale.mermaidDiagram")
         }
     }
 
@@ -163,6 +166,8 @@ struct OutlinePreview: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shale.alert.\(alert.kind.rawValue)")
     }
 
     private func alertTint(for kind: AlertKind) -> Color {
