@@ -6,7 +6,7 @@ This checklist covers submitting **Shale** (`com.andrewbierman.shale`, Team `666
 
 - [x] `1024x1024` & `512x512` opaque PNG icons added to `App/Assets.xcassets/AppIcon.appiconset/`.
 - [x] Bundle ID `com.andrewbierman.shale` (`Shale`, `UNIVERSAL`, Team `666HGMV2LU`) registered in Apple Developer Portal.
-- [ ] Register Quick Look extension Bundle ID `com.andrewbierman.shale.quicklook` (`macOS`) in Apple Developer Portal before archiving for App Store / TestFlight.
+- [x] Bundle ID `com.andrewbierman.shale.quicklook` (`Shale Quick Look`, `UNIVERSAL`, ID `9J65HQVMGP`, Team `666HGMV2LU`) registered in Apple Developer Portal.
 - [x] App Store Connect app record created (**Shale Markdown**, ID `6848336243`, SKU `shale-app-001`).
 - [x] `App/ExportOptions-AppStore.plist`, `.github/workflows/testflight.yml`, and GitHub Actions ASC secrets (`APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_BASE64`) configured.
 - [x] `App/PrivacyInfo.xcprivacy` matches App Store Connect privacy questionnaire:
