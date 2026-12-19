@@ -8,6 +8,7 @@ This checklist covers submitting **Shale** (`com.andrewbierman.shale`, Team `666
 - [x] Bundle ID `com.andrewbierman.shale` (`Shale`, `UNIVERSAL`, Team `666HGMV2LU`) registered in Apple Developer Portal.
 - [ ] Register Quick Look extension Bundle ID `com.andrewbierman.shale.quicklook` (`macOS`) in Apple Developer Portal before archiving for App Store / TestFlight.
 - [x] App Store Connect app record created (**Shale Markdown**, ID `6848336243`, SKU `shale-app-001`).
+- [x] `App/ExportOptions-AppStore.plist`, `.github/workflows/testflight.yml`, and GitHub Actions ASC secrets (`APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_BASE64`) configured.
 - [x] `App/PrivacyInfo.xcprivacy` matches App Store Connect privacy questionnaire:
   - Tracking: **No**
   - Data Collection: **None** (`NSPrivacyCollectedDataTypes` empty)
@@ -17,9 +18,10 @@ This checklist covers submitting **Shale** (`com.andrewbierman.shale`, Team `666
 
 ## 2. Archive & Upload to TestFlight / App Store Connect
 
-Always regenerate the Xcode project from `project.yml` before archiving:
+Always run release preflight checks and regenerate the Xcode project from `project.yml` before archiving:
 
 ```sh
+./Scripts/release-preflight.sh
 ./Scripts/check-version.sh
 xcodegen generate
 ```
@@ -27,6 +29,7 @@ xcodegen generate
 ### macOS Archive (`arm64`)
 
 ```sh
+umask 022
 nice -n 10 xcodebuild -project Shale.xcodeproj \
   -scheme Shale \
   -configuration Release \
@@ -54,9 +57,11 @@ Export & upload each `.xcarchive` via Xcode Organizer or `xcodebuild -exportArch
 ## 3. App Review Metadata
 
 - [x] Category: **Productivity** (`public.app-category.productivity`).
-- [ ] Screenshots captured & uploaded:
-  - macOS: `2560x1600` (Preview, Floating Glass Inline Editor, Split View, Pure Canvas).
-  - iPadOS (`13-inch`) & iOS (`6.9-inch`): Preview + Inline Editor + Outline.
+- [x] Screenshots captured in `docs/screenshots/`:
+  - macOS (`docs/screenshots/macos/*.png`): `2560x1600` (Preview, Floating Glass Inline Editor, Split View, Pure Canvas).
+  - iPadOS (`docs/screenshots/ipad/*.png`, `13-inch`): `2048x2732` (Preview, Inline Editor, Split View).
+  - iOS (`docs/screenshots/ios/*.png`, `6.9-inch`): `1320x2868` (Preview, Inline Editor, Edit).
+- [ ] Screenshots uploaded to App Store Connect.
 - [x] App Review Notes drafted in `docs/APP-STORE-LISTING.md`.
 
 ## 4. Direct Distribution (Homebrew Tap — Developer ID + Notarization)
