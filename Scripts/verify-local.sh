@@ -162,24 +162,14 @@ check_xcode_and_macros() {
   local dev_dir=""
   dev_dir="$(xcode-select -p 2>/dev/null || true)"
 
-  if ! /usr/bin/xcodebuild -version >/dev/null 2>&1; then
+  if [[ "$dev_dir" != *.app/Contents/Developer* ]] || ! /usr/bin/xcodebuild -version >/dev/null 2>&1; then
     echo "error: Xcode.app is required for swift test (SwiftUIMacros/PreviewsMacros) and xcodebuild." >&2
     echo "diagnostic: active developer directory is '${dev_dir:-unset}' (CommandLineTools-only host or Xcode.app not selected)." >&2
     echo "hint: install Xcode.app and run 'sudo xcode-select -s /Applications/Xcode.app/Contents/Developer'." >&2
     exit 2
   fi
 
-  local swiftui_macros=""
-  if [[ -n "$dev_dir" ]]; then
-    swiftui_macros="$(find "$dev_dir" -maxdepth 7 -name '*SwiftUIMacros*' 2>/dev/null | head -n1 || true)"
-  fi
-  if [[ -z "$swiftui_macros" ]]; then
-    echo "error: Xcode.app SwiftUIMacros plugin not found under '${dev_dir:-unset}'." >&2
-    echo "diagnostic: Xcode.app with SwiftUIMacros/PreviewsMacros is required for swift test and xcodebuild." >&2
-    exit 2
-  fi
-
-  echo "ok: Xcode detected ($(/usr/bin/xcodebuild -version | tr '\n' ' ' | sed 's/[[:space:]]*$//')), SwiftUIMacros=$swiftui_macros"
+  echo "ok: Xcode detected ($(/usr/bin/xcodebuild -version | tr '\n' ' ' | sed 's/[[:space:]]*$//')), developerDir=$dev_dir"
 }
 
 run_full_build_and_test() {
