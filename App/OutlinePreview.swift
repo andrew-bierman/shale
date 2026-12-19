@@ -38,7 +38,12 @@ struct OutlinePreview: View {
                             if let headingMarkdown = section.headingMarkdown {
                                 if showsCollapseChevrons {
                                     let isCollapsed = activeCollapsedSectionIDs.wrappedValue.contains(section.id)
-                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    #if os(iOS)
+                                    let headingAlignment: VerticalAlignment = .center
+                                    #else
+                                    let headingAlignment: VerticalAlignment = .firstTextBaseline
+                                    #endif
+                                    HStack(alignment: headingAlignment, spacing: 6) {
                                         Button {
                                             withAnimation(.easeInOut(duration: 0.15)) {
                                                 if isCollapsed {
