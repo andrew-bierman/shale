@@ -56,14 +56,29 @@ enum DocumentClipboard {
 }
 
 final class DocumentShareFile {
+    private let directory: URL
     let url: URL
 
     init(data: Data, filename: String) throws {
+        guard !filename.isEmpty,
+              filename != ".",
+              filename != "..",
+              !filename.contains("/"),
+              !filename.contains("\\"),
+              !filename.contains(":"),
+              !filename.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
         let directory = URL.cachesDirectory
             .appending(path: "ShaleShare", directoryHint: .isDirectory)
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let candidateURL = directory.appending(path: filename, directoryHint: .notDirectory)
+        guard candidateURL.standardizedFileURL.deletingLastPathComponent() == directory.standardizedFileURL else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        url = directory.appending(path: filename)
+        self.directory = directory
+        self.url = candidateURL
         do {
             try data.write(to: url, options: .atomic)
         } catch {
@@ -75,7 +90,7 @@ final class DocumentShareFile {
     deinit { remove() }
 
     func remove() {
-        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+        try? FileManager.default.removeItem(at: directory)
     }
 }
 
