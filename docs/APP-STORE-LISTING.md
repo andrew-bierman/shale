@@ -11,7 +11,7 @@ Live metadata for **Shale Markdown** (`com.andrewbierman.shale`, ASC ID `6848336
 - **Copyright:** `© 2026 Bierman Collective LLC`
 - **Pricing:** Free (`$0.00`), All 175 Territories
 - **Privacy Policy URL:** `https://biermancollective.com/privacy-policy`
-- **Support URL:** `https://biermancollective.com/support`
+- **Support URL:** `https://github.com/andrew-bierman/shale/issues`
 - **Marketing URL:** `https://biermancollective.com`
 
 ## Promotional Text (≤170 chars)
