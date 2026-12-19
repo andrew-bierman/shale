@@ -23,8 +23,7 @@ public enum MarkdownStreamRepair {
         var activeFenceLength = 0
 
         for line in lines {
-            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
-            if let fence = parseFence(trimmed) {
+            if let fence = parseFence(line[...]) {
                 if let current = activeFence {
                     if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
                         activeFence = nil
@@ -49,8 +48,7 @@ public enum MarkdownStreamRepair {
         var dollarPairCount = 0
 
         for line in lines {
-            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
-            if let fence = parseFence(trimmed) {
+            if let fence = parseFence(line[...]) {
                 if let current = activeFence {
                     if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
                         activeFence = nil
@@ -67,9 +65,28 @@ public enum MarkdownStreamRepair {
 
             let chars = Array(line)
             var idx = 0
+            var openCodeBackticks: Int?
             while idx < chars.count {
+                if let openRun = openCodeBackticks {
+                    if chars[idx] == "`" {
+                        let run = backtickRunLength(in: chars, at: idx)
+                        if run == openRun {
+                            openCodeBackticks = nil
+                        }
+                        idx += run
+                    } else {
+                        idx += 1
+                    }
+                    continue
+                }
                 if chars[idx] == "\\" {
                     idx += 2
+                    continue
+                }
+                if chars[idx] == "`" {
+                    let run = backtickRunLength(in: chars, at: idx)
+                    openCodeBackticks = run
+                    idx += run
                     continue
                 }
                 if chars[idx] == "$", idx + 1 < chars.count, chars[idx + 1] == "$" {
@@ -88,9 +105,11 @@ public enum MarkdownStreamRepair {
     private static func repairTrailingLineInlineSyntax(_ markdown: String) -> String {
         let lastNewline = markdown.lastIndex(of: "\n")
         let lastLineStart = lastNewline.map { markdown.index(after: $0) } ?? markdown.startIndex
-        let lastLine = String(markdown[lastLineStart...])
+        let rawLastLine = markdown[lastLineStart...]
+        let hasTrailingCR = rawLastLine.hasSuffix("\r")
+        let lastLine = hasTrailingCR ? String(rawLastLine.dropLast()) : String(rawLastLine)
         guard !lastLine.isEmpty else { return markdown }
-        if parseFence(lastLine.drop(while: { $0 == " " || $0 == "\t" })) != nil {
+        if parseFence(lastLine[...]) != nil {
             return markdown
         }
 
@@ -100,12 +119,25 @@ public enum MarkdownStreamRepair {
 
         var openCodeBackticks: Int?
         var stack: [(token: String, hasNonWhitespaceContent: Bool)] = []
-        var openLinkParen = false
+        var openLinkParenDepth = 0
         var sawBracketOpen = false
 
         var idx = 0
         while idx < chars.count {
             let ch = chars[idx]
+
+            if let openRun = openCodeBackticks {
+                if ch == "`" {
+                    let run = backtickRunLength(in: chars, at: idx)
+                    if run == openRun {
+                        openCodeBackticks = nil
+                    }
+                    idx += run
+                } else {
+                    idx += 1
+                }
+                continue
+            }
 
             if ch == "\\" {
                 if let last = stack.indices.last {
@@ -116,17 +148,8 @@ public enum MarkdownStreamRepair {
             }
 
             if ch == "`" {
-                var run = 0
-                while idx + run < chars.count, chars[idx + run] == "`" {
-                    run += 1
-                }
-                if let openRun = openCodeBackticks {
-                    if run == openRun {
-                        openCodeBackticks = nil
-                    }
-                } else {
-                    openCodeBackticks = run
-                }
+                let run = backtickRunLength(in: chars, at: idx)
+                openCodeBackticks = run
                 if let last = stack.indices.last {
                     stack[last].hasNonWhitespaceContent = true
                 }
@@ -134,20 +157,20 @@ public enum MarkdownStreamRepair {
                 continue
             }
 
-            if openCodeBackticks != nil {
-                idx += 1
-                continue
-            }
-
             if ch == "[" {
                 sawBracketOpen = true
-            } else if ch == "]", sawBracketOpen, idx + 1 < chars.count, chars[idx + 1] == "(" {
-                openLinkParen = true
+            } else if ch == "]" {
+                if sawBracketOpen, idx + 1 < chars.count, chars[idx + 1] == "(" {
+                    openLinkParenDepth += 1
+                    sawBracketOpen = false
+                    idx += 2
+                    continue
+                }
                 sawBracketOpen = false
-                idx += 2
-                continue
-            } else if ch == ")", openLinkParen {
-                openLinkParen = false
+            } else if ch == "(", openLinkParenDepth > 0 {
+                openLinkParenDepth += 1
+            } else if ch == ")", openLinkParenDepth > 0 {
+                openLinkParenDepth -= 1
             }
 
             if let token = matchDelimiter(in: chars, at: idx) {
@@ -158,6 +181,11 @@ public enum MarkdownStreamRepair {
                 if let matchIdx = stack.lastIndex(where: { $0.token == token }) {
                     // Close matching delimiter if not immediately adjacent to opener
                     stack.removeSubrange(matchIdx...)
+                } else if let last = stack.last, token.count > last.token.count, token.hasPrefix(last.token) {
+                    // A run like `***` can close an inner `*` followed by an outer `**`
+                    stack.removeLast()
+                    idx += last.token.count
+                    continue
                 } else if isValidOpener(token: token, prevChar: prevChar, nextChar: nextChar) {
                     stack.append((token: token, hasNonWhitespaceContent: false))
                 } else if let last = stack.indices.last {
@@ -178,16 +206,27 @@ public enum MarkdownStreamRepair {
         var suffix = ""
         if let openRun = openCodeBackticks {
             suffix += String(repeating: "`", count: openRun)
-        } else {
-            if openLinkParen {
-                suffix += ")"
-            }
-            for item in stack.reversed() where item.hasNonWhitespaceContent {
-                suffix += item.token
-            }
+        }
+        if openLinkParenDepth > 0 {
+            suffix += String(repeating: ")", count: openLinkParenDepth)
+        }
+        for item in stack.reversed() where item.hasNonWhitespaceContent {
+            suffix += item.token
         }
 
-        return suffix.isEmpty ? markdown : markdown + suffix
+        guard !suffix.isEmpty else { return markdown }
+        if hasTrailingCR {
+            return String(markdown.dropLast()) + suffix + "\r"
+        }
+        return markdown + suffix
+    }
+
+    private static func backtickRunLength(in chars: [Character], at idx: Int) -> Int {
+        var run = 0
+        while idx + run < chars.count, chars[idx + run] == "`" {
+            run += 1
+        }
+        return run
     }
 
     private static func skipLeadingBlockPrefix(in line: String) -> String.Index {
@@ -218,10 +257,37 @@ public enum MarkdownStreamRepair {
         if idx < line.endIndex && (line[idx] == "-" || line[idx] == "*" || line[idx] == "+") {
             let next = line.index(after: idx)
             if next < line.endIndex && (line[next] == " " || line[next] == "\t") {
-                return line.index(after: next)
+                idx = line.index(after: next)
+                return skipTaskListCheckbox(in: line, from: idx)
+            }
+        }
+        // Ordered list marker prefix (1. , 1) )
+        var d = idx
+        var digitCount = 0
+        while d < line.endIndex && line[d].isASCII && line[d].isNumber && digitCount < 9 {
+            d = line.index(after: d)
+            digitCount += 1
+        }
+        if digitCount > 0 && d < line.endIndex && (line[d] == "." || line[d] == ")") {
+            let afterMarker = line.index(after: d)
+            if afterMarker < line.endIndex && (line[afterMarker] == " " || line[afterMarker] == "\t") {
+                idx = line.index(after: afterMarker)
+                return skipTaskListCheckbox(in: line, from: idx)
             }
         }
         return idx
+    }
+
+    private static func skipTaskListCheckbox(in line: String, from idx: String.Index) -> String.Index {
+        guard idx < line.endIndex, line[idx] == "[" else { return idx }
+        let stateIdx = line.index(after: idx)
+        guard stateIdx < line.endIndex,
+              line[stateIdx] == " " || line[stateIdx] == "x" || line[stateIdx] == "X" else { return idx }
+        let closeIdx = line.index(after: stateIdx)
+        guard closeIdx < line.endIndex, line[closeIdx] == "]" else { return idx }
+        let spaceIdx = line.index(after: closeIdx)
+        guard spaceIdx < line.endIndex, line[spaceIdx] == " " || line[spaceIdx] == "\t" else { return idx }
+        return line.index(after: spaceIdx)
     }
 
     private static func matchDelimiter(in chars: [Character], at idx: Int) -> String? {
@@ -239,6 +305,12 @@ public enum MarkdownStreamRepair {
             return "~~"
         }
         if ch == "_" {
+            if idx + 2 < chars.count, chars[idx + 1] == "_", chars[idx + 2] == "_" {
+                return "___"
+            }
+            if idx + 1 < chars.count, chars[idx + 1] == "_" {
+                return "__"
+            }
             return "_"
         }
         return nil
@@ -246,7 +318,7 @@ public enum MarkdownStreamRepair {
 
     private static func isValidOpener(token: String, prevChar: Character?, nextChar: Character?) -> Bool {
         guard let nextChar, !nextChar.isWhitespace else { return false }
-        if token == "_" {
+        if token == "_" || token == "__" || token == "___" {
             if let prevChar, prevChar.isLetter || prevChar.isNumber {
                 return false
             }
@@ -260,11 +332,22 @@ public enum MarkdownStreamRepair {
         let isClosing: Bool
     }
 
-    private static func parseFence(_ trimmedLeading: Substring) -> FenceInfo? {
+    private static func parseFence(_ line: Substring) -> FenceInfo? {
+        var idx = line.startIndex
+        var leadingSpaces = 0
+        while idx < line.endIndex, line[idx] == " " {
+            leadingSpaces += 1
+            if leadingSpaces > 3 { return nil }
+            idx = line.index(after: idx)
+        }
+        let trimmedLeading = line[idx...]
         guard let first = trimmedLeading.first, first == "`" || first == "~" else { return nil }
         let count = trimmedLeading.prefix(while: { $0 == first }).count
         guard count >= 3 else { return nil }
         let rest = trimmedLeading.dropFirst(count)
+        if first == "`", rest.contains("`") {
+            return nil
+        }
         let isClosing = rest.allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
         return FenceInfo(char: first, length: count, isClosing: isClosing)
     }
