@@ -8,16 +8,28 @@ Thank you for your interest in contributing to **Shale**!
 - **XcodeGen** (`brew install xcodegen`)
 
 ```sh
-# 1. Run core unit tests
-nice -n 10 swift test
+# 1. Check Pre-1.0 SemVer
+./Scripts/check-version.sh
 
-# 2. Generate Shale.xcodeproj from project.yml
+# 2. Run core unit tests
+swift test
+
+# 3. Generate Shale.xcodeproj from project.yml
 xcodegen generate
 
-# 3. Build macOS and iOS Simulator targets
-nice -n 10 xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build
-nice -n 10 xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+# 4. Build macOS and iOS Simulator targets
+xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
+
+## Architecture
+
+- `Sources/ShaleCore/` — Swift 6 library (`MarkdownDocument`, `PreviewSegmenter`, `MarkdownStreamRepair`, `EditorFolding`, `OutlineParser`, `TaskListEditor`, `AlertParser`, `ShaleConfig`, exporters).
+- `Tests/ShaleCoreTests/` — Swift Testing unit test suite.
+- `App/` — Universal macOS / iPadOS / iOS SwiftUI `DocumentGroup` app.
+- `QuickLookExtension/` — macOS `QLPreviewingController` extension (`ShaleQuickLook`).
+- `Scripts/generate-icons.swift` — Swift gradient icon generator producing transparent macOS squircle icons and opaque iOS icons from `assets/shale-mark.png`.
+- `project.yml` — XcodeGen specification generating `Shale.xcodeproj`.
 
 ## Guidelines
 
