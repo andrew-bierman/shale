@@ -107,6 +107,9 @@ prepare_isolated_project_dir() {
   cp "$ROOT/project.yml" "$tmp_dir/project.yml"
   cp -R "$ROOT/App" "$tmp_dir/App"
   cp -R "$ROOT/QuickLookExtension" "$tmp_dir/QuickLookExtension"
+  if [[ -d "$ROOT/UITests" ]]; then
+    ln -s "$ROOT/UITests" "$tmp_dir/UITests"
+  fi
   ln -s "$ROOT/Sources" "$tmp_dir/Sources"
   ln -s "$ROOT/Tests" "$tmp_dir/Tests"
   ln -s "$ROOT/Package.swift" "$tmp_dir/Package.swift"
