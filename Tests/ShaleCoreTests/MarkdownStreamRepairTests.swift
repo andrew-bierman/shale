@@ -1,8 +1,15 @@
+import Foundation
 import Testing
 @testable import ShaleCore
 
 @Suite("MarkdownStreamRepair")
 struct MarkdownStreamRepairTests {
+    private struct FixtureCase: Decodable, Sendable {
+        let name: String
+        let input: String
+        let expected: String
+    }
+
     @Test("Leaves complete Markdown and snake_case identifiers unchanged")
     func leavesCompleteMarkdownUnchanged() {
         let complete = """
@@ -48,5 +55,67 @@ struct MarkdownStreamRepairTests {
         #expect(MarkdownStreamRepair.repair("Hello **") == "Hello **")
         #expect(MarkdownStreamRepair.repair("* bullet") == "* bullet")
         #expect(MarkdownStreamRepair.repair("my_variable_name") == "my_variable_name")
+        #expect(MarkdownStreamRepair.repair("my__var and my___var") == "my__var and my___var")
+    }
+
+    @Test("Skips inline code spans when counting display math delimiters")
+    func skipsInlineCodeForDisplayMath() {
+        #expect(MarkdownStreamRepair.repair("Use `$$` to start math") == "Use `$$` to start math")
+        #expect(MarkdownStreamRepair.repair("Use `` `$$` `` to start math") == "Use `` `$$` `` to start math")
+        #expect(MarkdownStreamRepair.repair("Use `$$` then\n$$\nE = mc^2") == "Use `$$` then\n$$\nE = mc^2\n$$")
+    }
+
+    @Test("Applies CommonMark fence rules for backtick info strings and indentation")
+    func appliesCommonMarkFenceRules() {
+        #expect(MarkdownStreamRepair.repair("```inline```") == "```inline```")
+        #expect(MarkdownStreamRepair.repair("    ```swift\n    let x = 1") == "    ```swift\n    let x = 1")
+        #expect(MarkdownStreamRepair.repair("   ```swift\nlet x = 1") == "   ```swift\nlet x = 1\n```")
+    }
+
+    @Test("Handles CRLF, double/triple underscores, nested link parens, and outer delimiters")
+    func handlesHardenedInlineEdgeCases() {
+        #expect(MarkdownStreamRepair.repair("Hello **world\r") == "Hello **world**\r")
+        #expect(MarkdownStreamRepair.repair("Hello __world") == "Hello __world__")
+        #expect(MarkdownStreamRepair.repair("Hello ___world") == "Hello ___world___")
+        #expect(
+            MarkdownStreamRepair.repair("[Swift](https://en.wikipedia.org/wiki/Swift_(programming_language))")
+                == "[Swift](https://en.wikipedia.org/wiki/Swift_(programming_language))"
+        )
+        #expect(
+            MarkdownStreamRepair.repair("[Swift](https://en.wikipedia.org/wiki/Swift_(programming_language")
+                == "[Swift](https://en.wikipedia.org/wiki/Swift_(programming_language))"
+        )
+        #expect(MarkdownStreamRepair.repair("**bold with `code") == "**bold with `code`**")
+    }
+
+    @Test("Skips ordered list markers and task list checkboxes")
+    func skipsOrderedAndTaskListPrefixes() {
+        #expect(MarkdownStreamRepair.repair("1. *item") == "1. *item*")
+        #expect(MarkdownStreamRepair.repair("1) **bold") == "1) **bold**")
+        #expect(MarkdownStreamRepair.repair("1. ") == "1. ")
+        #expect(MarkdownStreamRepair.repair("- [ ] **task") == "- [ ] **task**")
+        #expect(MarkdownStreamRepair.repair("- [x] *done") == "- [x] *done*")
+        #expect(MarkdownStreamRepair.repair("- [X] ~~old") == "- [X] ~~old~~")
+    }
+
+    @Test("Matches all fixture cases and preserves idempotence")
+    func matchesFixtureCasesAndIsIdempotent() throws {
+        let fixtureURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("docs/fixtures/streaming-repair-cases.json")
+        let data = try Data(contentsOf: fixtureURL)
+        let cases = try JSONDecoder().decode([FixtureCase].self, from: data)
+        #expect(!cases.isEmpty)
+
+        for fixtureCase in cases {
+            let repaired = MarkdownStreamRepair.repair(fixtureCase.input)
+            #expect(repaired == fixtureCase.expected, "Case '\(fixtureCase.name)' failed")
+            #expect(
+                MarkdownStreamRepair.repair(repaired) == repaired,
+                "Case '\(fixtureCase.name)' is not idempotent"
+            )
+        }
     }
 }

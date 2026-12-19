@@ -1,0 +1,172 @@
+[
+  {
+    "name": "empty_string",
+    "input": "",
+    "expected": ""
+  },
+  {
+    "name": "complete_markdown_unchanged",
+    "input": "# Plan\n\nUse `snake_case_name` and **bold** plus *italic* and ~~old~~.\n\n* List item with _emphasis_\n\n```swift\nlet x = 1 * 2\n```\n\nSee [Shale](https://example.com).",
+    "expected": "# Plan\n\nUse `snake_case_name` and **bold** plus *italic* and ~~old~~.\n\n* List item with _emphasis_\n\n```swift\nlet x = 1 * 2\n```\n\nSee [Shale](https://example.com)."
+  },
+  {
+    "name": "unclosed_bold",
+    "input": "Hello **world",
+    "expected": "Hello **world**"
+  },
+  {
+    "name": "unclosed_italic",
+    "input": "Hello *world",
+    "expected": "Hello *world*"
+  },
+  {
+    "name": "unclosed_bold_italic",
+    "input": "Hello ***world",
+    "expected": "Hello ***world***"
+  },
+  {
+    "name": "unclosed_strikethrough",
+    "input": "Hello ~~world",
+    "expected": "Hello ~~world~~"
+  },
+  {
+    "name": "unclosed_inline_code",
+    "input": "Run `git status",
+    "expected": "Run `git status`"
+  },
+  {
+    "name": "nested_bold_and_italic",
+    "input": "Hello **bold and *italic",
+    "expected": "Hello **bold and *italic***"
+  },
+  {
+    "name": "unclosed_code_fence",
+    "input": "Intro\n\n```swift\nlet value = 2 * 3",
+    "expected": "Intro\n\n```swift\nlet value = 2 * 3\n```"
+  },
+  {
+    "name": "unclosed_display_math",
+    "input": "$$\nE = mc^2",
+    "expected": "$$\nE = mc^2\n$$"
+  },
+  {
+    "name": "unclosed_inline_link",
+    "input": "See [docs](https://example.com",
+    "expected": "See [docs](https://example.com)"
+  },
+  {
+    "name": "bare_trailing_opener",
+    "input": "Hello **",
+    "expected": "Hello **"
+  },
+  {
+    "name": "unordered_bullet_without_delimiters",
+    "input": "* bullet",
+    "expected": "* bullet"
+  },
+  {
+    "name": "snake_case_identifier",
+    "input": "my_variable_name",
+    "expected": "my_variable_name"
+  },
+  {
+    "name": "display_math_tokens_inside_inline_code",
+    "input": "Use `$$` to start math",
+    "expected": "Use `$$` to start math"
+  },
+  {
+    "name": "display_math_tokens_inside_double_backtick_code",
+    "input": "Use `` `$$` `` to start math",
+    "expected": "Use `` `$$` `` to start math"
+  },
+  {
+    "name": "backtick_in_fence_info_string_is_inline_code",
+    "input": "```inline```",
+    "expected": "```inline```"
+  },
+  {
+    "name": "four_space_indented_not_a_fence",
+    "input": "    ```swift\n    let x = 1",
+    "expected": "    ```swift\n    let x = 1"
+  },
+  {
+    "name": "three_space_indented_is_a_fence",
+    "input": "   ```swift\nlet x = 1",
+    "expected": "   ```swift\nlet x = 1\n```"
+  },
+  {
+    "name": "trailing_crlf_inserts_before_cr",
+    "input": "Hello **world\r",
+    "expected": "Hello **world**\r"
+  },
+  {
+    "name": "unclosed_double_underscore",
+    "input": "Hello __world",
+    "expected": "Hello __world__"
+  },
+  {
+    "name": "unclosed_triple_underscore",
+    "input": "Hello ___world",
+    "expected": "Hello ___world___"
+  },
+  {
+    "name": "double_and_triple_underscore_identifiers_untouched",
+    "input": "my__var and my___var",
+    "expected": "my__var and my___var"
+  },
+  {
+    "name": "balanced_nested_parens_in_link",
+    "input": "[Swift](https://en.wikipedia.org/wiki/Swift_(programming_language))",
+    "expected": "[Swift](https://en.wikipedia.org/wiki/Swift_(programming_language))"
+  },
+  {
+    "name": "unclosed_nested_parens_in_link",
+    "input": "[Swift](https://en.wikipedia.org/wiki/Swift_(programming_language",
+    "expected": "[Swift](https://en.wikipedia.org/wiki/Swift_(programming_language))"
+  },
+  {
+    "name": "partially_closed_nested_parens_in_link",
+    "input": "[Swift](https://en.wikipedia.org/wiki/Swift_(programming_language)",
+    "expected": "[Swift](https://en.wikipedia.org/wiki/Swift_(programming_language))"
+  },
+  {
+    "name": "unclosed_inline_code_inside_bold",
+    "input": "**bold with `code",
+    "expected": "**bold with `code`**"
+  },
+  {
+    "name": "ordered_list_dot_marker_with_italic",
+    "input": "1. *item",
+    "expected": "1. *item*"
+  },
+  {
+    "name": "ordered_list_paren_marker_with_bold",
+    "input": "1) **bold",
+    "expected": "1) **bold**"
+  },
+  {
+    "name": "bare_ordered_list_marker",
+    "input": "1. ",
+    "expected": "1. "
+  },
+  {
+    "name": "task_list_unchecked_with_bold",
+    "input": "- [ ] **task",
+    "expected": "- [ ] **task**"
+  },
+  {
+    "name": "task_list_lowercase_x_with_italic",
+    "input": "- [x] *done",
+    "expected": "- [x] *done*"
+  },
+  {
+    "name": "task_list_uppercase_x_with_strikethrough",
+    "input": "- [X] ~~old",
+    "expected": "- [X] ~~old~~"
+  },
+  {
+    "name": "backslash_inside_inline_code_literal",
+    "input": "`foo\\`",
+    "expected": "`foo\\`"
+  }
+]
