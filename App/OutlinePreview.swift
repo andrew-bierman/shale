@@ -48,11 +48,19 @@ struct OutlinePreview: View {
                                                 }
                                             }
                                         } label: {
-                                            Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(.tertiary)
-                                                .frame(width: 14, height: 14)
-                                                .contentShape(Rectangle())
+                                            Label(
+                                                isCollapsed ? "Expand section" : "Collapse section",
+                                                systemImage: isCollapsed ? "chevron.right" : "chevron.down"
+                                            )
+                                            .labelStyle(.iconOnly)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                            #if os(iOS)
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            #else
+                                            .frame(width: 14, height: 14)
+                                            #endif
+                                            .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .help(isCollapsed ? "Expand section" : "Collapse section")

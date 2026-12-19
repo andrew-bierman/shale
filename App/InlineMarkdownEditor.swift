@@ -123,13 +123,21 @@ struct InlineEditorFooter: View {
                 Button {
                     showFormattingBar.toggle()
                 } label: {
-                    Image(systemName: "textformat")
-                        .font(.caption.weight(.medium))
-                        .frame(width: 24, height: 24)
-                        .background(
-                            showFormattingBar ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),
-                            in: Circle()
-                        )
+                    Label(
+                        showFormattingBar ? "Hide Formatting Bar" : "Show Formatting Bar",
+                        systemImage: "textformat"
+                    )
+                    .labelStyle(.iconOnly)
+                    .font(.caption.weight(.medium))
+                    .frame(width: 24, height: 24)
+                    .background(
+                        showFormattingBar ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),
+                        in: Circle()
+                    )
+                    #if os(iOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                    #endif
                 }
                 .buttonStyle(.plain)
                 .help("Toggle Formatting Bar (⌥⌘T)")
