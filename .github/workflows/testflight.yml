@@ -33,6 +33,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check version & build number consistency
+        run: ./Scripts/check-version.sh
+
       - name: Generate Xcode project
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
@@ -85,6 +88,7 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '666HGMV2LU' }}
         run: |
+          umask 022
           xcodebuild archive \
             -project Shale.xcodeproj \
             -scheme Shale \
@@ -114,6 +118,7 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '666HGMV2LU' }}
         run: |
+          umask 022
           xcodebuild archive \
             -project Shale.xcodeproj \
             -scheme Shale \
