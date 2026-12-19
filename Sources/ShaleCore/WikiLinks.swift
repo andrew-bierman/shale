@@ -85,8 +85,8 @@ public enum WikiLinkResolver {
                 guard real.deletingLastPathComponent().pathComponents == canonicalURL(directory).pathComponents,
                       extensions.contains(real.pathExtension.lowercased()) else { return .inaccessible }
                 guard try real.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
-                guard fileManager.isReadableFile(atPath: candidate.path),
-                      fileManager.isWritableFile(atPath: candidate.path) else { return .inaccessible }
+                guard fileManager.isReadableFile(atPath: real.path),
+                      fileManager.isWritableFile(atPath: real.path) else { return .inaccessible }
                 targets.append(candidate)
             }
             if targets.count > 1 { return .ambiguous }
