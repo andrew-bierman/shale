@@ -604,6 +604,7 @@ struct ContentView: View {
             if showOutlineByDefault {
                 NavigationSplitView(columnVisibility: $columnVisibility) {
                     outline()
+                        .accessibilityIdentifier("shale.outlineSidebar")
                         .navigationTitle("Outline")
                         .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 360)
                 } detail: {
@@ -625,6 +626,7 @@ struct ContentView: View {
                             .accessibilityAddTraits(.isHeader)
                             .padding([.horizontal, .top], 16)
                         outline()
+                            .accessibilityIdentifier("shale.outlineSidebar")
                         Slider(
                             value: Binding(
                                 get: { min(outlineWidth, maxWidth) },
@@ -1239,6 +1241,7 @@ struct ContentView: View {
             }
             if showsSplitPreview || !showsEditor {
                 previewPane
+                    .accessibilityIdentifier("shale.previewPane")
             }
         }
         .safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
@@ -1281,6 +1284,7 @@ struct ContentView: View {
                     options: inlineEditorOptions,
                     focusRequest: editorFocusRequest
                 )
+                .accessibilityIdentifier("shale.inlineEditor")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if showDiagramsDrawerInInline && (document.text.contains("$") || document.text.localizedCaseInsensitiveContains("mermaid")) {
                     InlineRichDrawer(markdown: document.text, isExpanded: $showRichDrawer)
@@ -1307,6 +1311,7 @@ struct ContentView: View {
                 fontSize: editorFontSize,
                 palette: palette
             )
+            .accessibilityIdentifier("shale.sourceEditor")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
                 if showFind, find.isCurrent(for: sourceVersion) {

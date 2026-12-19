@@ -128,3 +128,32 @@ targets:
             QLSupportsSearchableItems: false
           NSExtensionPointIdentifier: com.apple.quicklook.preview
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PreviewViewController
+  ShaleUITests:
+    type: bundle.ui-testing
+    platform: auto
+    supportedDestinations:
+      - macOS
+      - iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: Shale
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.shale.uitests
+        DEVELOPMENT_TEAM: 666HGMV2LU
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "4"
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Shale
+schemes:
+  Shale:
+    build:
+      targets:
+        Shale: all
+        ShaleUITests: [test]
+    test:
+      targets:
+        - ShaleUITests
