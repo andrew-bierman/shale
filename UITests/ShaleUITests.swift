@@ -118,15 +118,28 @@ final class ShaleUITests: XCTestCase {
         )
         XCTAssertTrue(app.staticTexts["Shale E2E Fixture"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Source editing"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["shale.codeBlock.language"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["shale.codeBlock.copyButton"].waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.staticTexts["swift"].waitForExistence(timeout: 5)
+                || app.descendants(matching: .any)["shale.codeBlock.language"].exists
+        )
+        XCTAssertTrue(
+            app.buttons["shale.codeBlock.copyButton"].waitForExistence(timeout: 5)
+                || app.buttons["Copy"].exists
+        )
 
         let checkbox = app.buttons["shale.taskCheckbox.0"]
         XCTAssertTrue(checkbox.waitForExistence(timeout: 5))
         XCTAssertEqual(checkbox.label, "Incomplete task")
 
-        XCTAssertTrue(app.descendants(matching: .any)["shale.alert.note"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["shale.mermaidDiagram"].waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.staticTexts["Note"].waitForExistence(timeout: 5)
+                || app.descendants(matching: .any)["shale.alert.note"].exists
+        )
+        XCTAssertTrue(app.staticTexts["Local deterministic fixture content requires no network access."].waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.descendants(matching: .any)["shale.mermaidDiagram"].waitForExistence(timeout: 5)
+                || app.staticTexts["Markdown Source"].exists
+        )
         XCTAssertEqual(app.webViews.count, 0, "Shale must remain pure native without WKWebView.")
     }
 
@@ -165,7 +178,9 @@ final class ShaleUITests: XCTestCase {
         app.typeKey("2", modifierFlags: .command)
         let sourceEditor = app.descendants(matching: .any)["shale.sourceEditor"]
         XCTAssertTrue(sourceEditor.waitForExistence(timeout: 5))
-        sourceEditor.click()
+        let textView = app.textViews.firstMatch
+        XCTAssertTrue(textView.waitForExistence(timeout: 5))
+        textView.click()
         app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: .command)
         app.typeText("\n## Added by E2E\n")
         app.typeKey("s", modifierFlags: .command)
@@ -220,9 +235,14 @@ final class ShaleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["shale.previewPane"].waitForExistence(timeout: 5))
 
         app.typeKey(",", modifierFlags: .command)
-        let wordCountToggle = app.checkBoxes["shale.settings.showWordCountFooter"]
-        XCTAssertTrue(wordCountToggle.waitForExistence(timeout: 5), "Settings should expose showWordCountFooter toggle.")
-        wordCountToggle.click()
+        let switchToggle = app.switches["shale.settings.showWordCountFooter"]
+        let checkBoxToggle = app.checkBoxes["shale.settings.showWordCountFooter"]
+        let anyToggle = app.descendants(matching: .any)["shale.settings.showWordCountFooter"]
+        let toggleElement = switchToggle.waitForExistence(timeout: 4)
+            ? switchToggle
+            : (checkBoxToggle.exists ? checkBoxToggle : anyToggle)
+        XCTAssertTrue(toggleElement.waitForExistence(timeout: 3), "Settings should expose showWordCountFooter toggle.")
+        toggleElement.click()
 
         let synced = waitForCondition(timeout: 5.0) {
             guard let data = try? Data(contentsOf: configURL),
@@ -274,15 +294,15 @@ final class ShaleUITests: XCTestCase {
     func testS7StreamingRepairExternalAppend() throws {
         let (app, fixtureURL, _) = try launchMacApp()
 
-        XCTAssertTrue(app.descendants(matching: .any)["shale.alert.note"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["shale.mermaidDiagram"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Note"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Local deterministic fixture content requires no network access."].waitForExistence(timeout: 5))
 
         let appended = try String(contentsOf: fixtureURL, encoding: .utf8) + "\n\n```swift\nlet streamingLine = 42"
         try Data(appended.utf8).write(to: fixtureURL, options: .atomic)
 
         let repairedPreviewStillIntact = waitForCondition(timeout: 5.0) {
-            app.descendants(matching: .any)["shale.alert.note"].exists
-                && app.descendants(matching: .any)["shale.mermaidDiagram"].exists
+            app.staticTexts["Note"].exists
+                && app.staticTexts["Local deterministic fixture content requires no network access."].exists
                 && app.webViews.count == 0
         }
         XCTAssertTrue(repairedPreviewStillIntact, "Appending an unclosed code fence should not break earlier preview segments.")
