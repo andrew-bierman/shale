@@ -61,7 +61,7 @@ Export & upload each `.xcarchive` via Xcode Organizer or `xcodebuild -exportArch
   - macOS (`docs/screenshots/macos/*.png`): `2560x1600` (Preview, Floating Glass Inline Editor, Split View, Pure Canvas).
   - iPadOS (`docs/screenshots/ipad/*.png`, `13-inch`): `2048x2732` (Preview, Inline Editor, Split View).
   - iOS (`docs/screenshots/ios/*.png`, `6.9-inch`): `1320x2868` (Preview, Inline Editor, Edit).
-- [ ] Screenshots uploaded to App Store Connect.
+- [x] Screenshots uploaded to App Store Connect (verified `COMPLETE` in ASC `6848336243`: `APP_IPHONE_67` 3, `APP_IPAD_PRO_3GEN_129` 3, `APP_DESKTOP` 4).
 - [x] App Review Notes drafted in `docs/APP-STORE-LISTING.md`.
 
 ## 4. Direct Distribution (Homebrew Tap — Developer ID + Notarization)
