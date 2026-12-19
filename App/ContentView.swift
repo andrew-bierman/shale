@@ -253,6 +253,7 @@ struct ContentView: View {
     @State private var showRichDrawer = true
     @State private var collapseAllPreviewToken: UUID?
     @State private var expandAllPreviewToken: UUID?
+    @State private var collapsedSectionIDs: Set<String> = []
 
     private var canRunDocumentAction: Bool {
         !isRendering && export == nil && shareExport == nil && actionError == nil
@@ -382,6 +383,22 @@ struct ContentView: View {
             viewMode = layout
         })
     }
+
+    #if !os(macOS)
+    private func mobileLayoutSelection(canSplit: Bool) -> Binding<ShaleViewMode> {
+        Binding(
+            get: {
+                if !canSplit && viewMode == .split {
+                    return .edit
+                }
+                return viewMode
+            },
+            set: { layout in
+                layoutSelection.wrappedValue = layout
+            }
+        )
+    }
+    #endif
 
     private func setWritingMode(_ mode: ShaleWritingMode) {
         guard mode != writingMode, viewMode != .preview else { return }
@@ -580,6 +597,7 @@ struct ContentView: View {
                 find = DocumentFind()
                 navigation.sourceDidChange(to: outlineSourceVersion)
                 selectedHeadingID = nil
+                collapsedSectionIDs = []
                 editorFocusRequest = nil
                 pendingCommand = nil
                 showCompactOutline = false
@@ -618,8 +636,14 @@ struct ContentView: View {
         #else
         GeometryReader { geometry in
             let maxWidth = min(360, floor(geometry.size.width - 321))
-            if horizontalSizeClass != .compact, maxWidth > 180, writingMode != .zen, showOutlineByDefault {
-                HStack(spacing: 0) {
+            let showsInlineSidebar = horizontalSizeClass != .compact && maxWidth > 180 && writingMode != .zen && showOutlineByDefault
+            let sidebarWidth = showsInlineSidebar ? min(outlineWidth, maxWidth) : 0
+            let detailWidth = max(0, geometry.size.width - sidebarWidth - (showsInlineSidebar ? 1 : 0))
+            let canSplit = detailWidth >= 500
+            let modes: [ShaleViewMode] = canSplit ? ShaleViewMode.allCases : [.preview, .inline, .edit]
+
+            HStack(spacing: 0) {
+                if showsInlineSidebar {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Outline")
                             .font(.headline)
@@ -639,12 +663,66 @@ struct ContentView: View {
                         .padding(.horizontal)
                         .padding(.vertical, 8)
                     }
-                    .frame(width: min(outlineWidth, maxWidth))
+                    .frame(width: sidebarWidth)
                     Divider()
-                    mobileDetail(compact: false)
                 }
-            } else {
-                mobileDetail(compact: true)
+
+                detail
+                    .toolbar {
+                        if writingMode != .zen {
+                            if !showsInlineSidebar {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    Button {
+                                        waitForOutlineDismissal = true
+                                        showCompactOutline = true
+                                    } label: {
+                                        Label("Outline", systemImage: "list.bullet.indent")
+                                    }
+                                    .accessibilityIdentifier("shale.outlineButton")
+                                }
+                            }
+                            ToolbarItem(placement: .principal) {
+                                Picker("View Mode", selection: mobileLayoutSelection(canSplit: canSplit)) {
+                                    ForEach(modes) { mode in
+                                        Text(mode.rawValue).tag(mode)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                            }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Menu {
+                                    Button("Find & Replace…", systemImage: "magnifyingglass", action: openFind)
+                                    Button("Command Palette…", systemImage: "command", action: openPalette)
+                                    Divider()
+                                    if viewMode != .preview {
+                                        Picker("Writing Mode", selection: writingModeSelection) {
+                                            ForEach(ShaleWritingMode.allCases) { mode in
+                                                Text(mode.rawValue).tag(mode)
+                                            }
+                                        }
+                                        .disabled(isWritingModePickerDisabled)
+                                    }
+                                    Picker("Theme", selection: themeSelection) {
+                                        ForEach(ShaleTheme.allCases) { theme in
+                                            Text(theme.rawValue).tag(theme)
+                                        }
+                                    }
+                                    Divider()
+                                    Menu("Share & Export") {
+                                        documentActionButtons
+                                    }
+                                    .disabled(!canRunDocumentAction)
+                                    Divider()
+                                    Button("Settings…", systemImage: "gearshape") {
+                                        showSettingsSheet = true
+                                    }
+                                } label: {
+                                    Label("More", systemImage: "ellipsis.circle")
+                                }
+                            }
+                        }
+                    }
             }
         }
         .navigationTitle(documentTitle)
@@ -707,74 +785,6 @@ struct ContentView: View {
                 isChromeHidden: isChromeHidden,
                 solidBackground: activeTheme.usesNativeBackground ? nil : palette.surface
             )
-    }
-    #endif
-
-    #if !os(macOS)
-    private func mobileDetail(compact: Bool) -> some View {
-        let modes: [ShaleViewMode] = compact ? [.preview, .inline, .edit] : ShaleViewMode.allCases
-        return VStack(spacing: 0) {
-            if writingMode != .zen {
-                HStack(spacing: 8) {
-                    if compact {
-                        Button {
-                            waitForOutlineDismissal = true
-                            showCompactOutline = true
-                        } label: {
-                            Label("Outline", systemImage: "list.bullet.indent")
-                                .labelStyle(.iconOnly)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                    }
-
-                    Picker("View Mode", selection: layoutSelection) {
-                        ForEach(modes) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-
-                    Menu {
-                        Button("Find & Replace…", systemImage: "magnifyingglass", action: openFind)
-                        Button("Command Palette…", systemImage: "command", action: openPalette)
-                        Divider()
-                        if viewMode != .preview {
-                            Picker("Writing Mode", selection: writingModeSelection) {
-                                ForEach(ShaleWritingMode.allCases) { mode in
-                                    Text(mode.rawValue).tag(mode)
-                                }
-                            }
-                            .disabled(isWritingModePickerDisabled)
-                        }
-                        Picker("Theme", selection: themeSelection) {
-                            ForEach(ShaleTheme.allCases) { theme in
-                                Text(theme.rawValue).tag(theme)
-                            }
-                        }
-                        Divider()
-                        Menu("Share & Export") {
-                            documentActionButtons
-                        }
-                        .disabled(!canRunDocumentAction)
-                        Divider()
-                        Button("Settings…", systemImage: "gearshape") {
-                            showSettingsSheet = true
-                        }
-                    } label: {
-                        Label("More", systemImage: "ellipsis.circle")
-                            .labelStyle(.iconOnly)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                Divider()
-            }
-            detail
-        }
     }
     #endif
 
@@ -1346,6 +1356,7 @@ struct ContentView: View {
                 titleBarStyle: titleBarStyle,
                 collapseAllToken: collapseAllPreviewToken,
                 expandAllToken: expandAllPreviewToken,
+                collapsedSectionIDs: $collapsedSectionIDs,
                 toggleTask: {
                     if isEditable {
                         document.text = TaskListEditor.toggleTask(in: document.text, at: $0)
