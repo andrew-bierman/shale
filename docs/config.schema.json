@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shale.app/schemas/config.schema.json",
+  "title": "Shale Configuration",
+  "description": "Portable JSON configuration schema for Shale (~/.config/shale/config.json).",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "defaultViewMode": {
+      "type": "string",
+      "description": "Default view mode when opening documents.",
+      "enum": ["Preview", "Inline", "Edit", "Split"],
+      "default": "Split"
+    },
+    "toolbarModeStyle": {
+      "type": "string",
+      "description": "Appearance of the view mode switcher in the toolbar.",
+      "enum": ["Minimal Toggle", "Hidden", "Compact Icons", "Dropdown Menu", "Segmented Text"],
+      "default": "Minimal Toggle"
+    },
+    "showOutlineByDefault": {
+      "type": "boolean",
+      "description": "Whether the document outline sidebar is shown by default.",
+      "default": true
+    },
+    "showFormattingBarByDefault": {
+      "type": "boolean",
+      "description": "Whether the Markdown formatting bar is shown by default.",
+      "default": false
+    },
+    "showWordCountFooter": {
+      "type": "boolean",
+      "description": "Whether the word count footer is displayed.",
+      "default": true
+    },
+    "theme": {
+      "type": "string",
+      "description": "Editor and preview color theme.",
+      "enum": [
+        "System",
+        "Catppuccin",
+        "Tokyo Night",
+        "Rosé Pine",
+        "Gruvbox",
+        "Dracula",
+        "Kanagawa",
+        "GitHub",
+        "Nord",
+        "Solarized",
+        "One Dark"
+      ],
+      "default": "System"
+    },
+    "fontSize": {
+      "type": "number",
+      "description": "Editor and reader base font size in points.",
+      "minimum": 12.0,
+      "maximum": 22.0,
+      "default": 15.0
+    },
+    "contentPadding": {
+      "type": "number",
+      "description": "Horizontal and vertical content padding in points.",
+      "minimum": 12.0,
+      "maximum": 64.0,
+      "default": 24.0
+    },
+    "readingWidth": {
+      "type": "string",
+      "description": "Maximum column width preset for reading mode.",
+      "enum": ["Full Width", "Narrow (680pt)", "Medium (820pt)", "Wide (980pt)"],
+      "default": "Full Width"
+    },
+    "lineSpacing": {
+      "type": "string",
+      "description": "Line spacing preset for the editor and reader.",
+      "enum": ["Compact", "Comfortable", "Relaxed"],
+      "default": "Comfortable"
+    },
+    "previewStyle": {
+      "type": "string",
+      "description": "Preview rendering style preset.",
+      "enum": ["GitHub", "Default"],
+      "default": "GitHub"
+    },
+    "windowTransparency": {
+      "type": "number",
+      "description": "Window background transparency factor (0 is opaque, 0.85 is maximum translucency).",
+      "minimum": 0.0,
+      "maximum": 0.85,
+      "default": 0.0
+    },
+    "vibrancyMaterial": {
+      "type": "string",
+      "description": "macOS vibrancy material used when window transparency is active.",
+      "enum": ["HUD Glass", "Sidebar Glass", "Popover Glass"],
+      "default": "HUD Glass"
+    },
+    "hideInactiveSyntaxMarkers": {
+      "type": "boolean",
+      "description": "Hide Markdown syntax markers on inactive lines in inline mode.",
+      "default": true
+    },
+    "highlightCodeFencesInline": {
+      "type": "boolean",
+      "description": "Apply syntax highlighting to fenced code blocks in inline mode.",
+      "default": true
+    },
+    "showDiagramsDrawerInInline": {
+      "type": "boolean",
+      "description": "Show rendered Mermaid/diagram drawer in inline mode.",
+      "default": true
+    },
+    "autoLinkPastedURLs": {
+      "type": "boolean",
+      "description": "Automatically format pasted URLs as Markdown links when text is selected.",
+      "default": true
+    },
+    "externalReloadBehavior": {
+      "type": "string",
+      "description": "How Shale responds when the open file changes on disk.",
+      "enum": ["Auto-reload when clean", "Always ask before reloading", "Disabled"],
+      "default": "Auto-reload when clean"
+    },
+    "floatByDefault": {
+      "type": "boolean",
+      "description": "Float new document windows above other windows by default.",
+      "default": false
+    },
+    "translucentWhenFloating": {
+      "type": "boolean",
+      "description": "Apply subtle translucency when a window is pinned floating.",
+      "default": true
+    },
+    "hideTitleBar": {
+      "type": "boolean",
+      "description": "Hide the window title bar when supported.",
+      "default": false
+    },
+    "titleBarStyle": {
+      "type": "string",
+      "description": "Title bar appearance style on macOS.",
+      "enum": ["Soft Blur", "Frosted Blur", "Solid", "Transparent"],
+      "default": "Soft Blur"
+    },
+    "showPinButtonInToolbar": {
+      "type": "boolean",
+      "description": "Show the window pin/float button in the toolbar.",
+      "default": true
+    },
+    "showSectionCollapseChevrons": {
+      "type": "boolean",
+      "description": "Show collapse/expand chevrons next to headings.",
+      "default": true
+    },
+    "repairStreamingMarkdown": {
+      "type": "boolean",
+      "description": "Repair incomplete Markdown structures during live streaming updates.",
+      "default": true
+    }
+  }
+}

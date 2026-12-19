@@ -29,7 +29,7 @@ final class ShaleConfigStore {
         started = true
         if let data = try? Data(contentsOf: configURL),
            let loaded = try? ShaleConfig.decode(data) {
-            applyToDefaults(loaded)
+            applyToDefaults(loaded.sanitized())
         } else {
             syncFromDefaults()
         }
@@ -57,8 +57,14 @@ final class ShaleConfigStore {
         do {
             let data = try Data(contentsOf: configURL)
             let config = try ShaleConfig.decode(data)
-            applyToDefaults(config)
-            lastStatusMessage = "Reloaded \(Date().formatted(date: .omitted, time: .standard))"
+            let issues = config.validate()
+            applyToDefaults(config.sanitized())
+            let timestamp = Date().formatted(date: .omitted, time: .standard)
+            if issues.isEmpty {
+                lastStatusMessage = "Reloaded \(timestamp)"
+            } else {
+                lastStatusMessage = "Reloaded (\(issues.count) sanitized) \(timestamp)"
+            }
             return true
         } catch {
             lastStatusMessage = "Failed: \(error.localizedDescription)"
