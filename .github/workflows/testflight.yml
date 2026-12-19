@@ -99,7 +99,7 @@ jobs:
           APPLE_IOS_APP_PROFILE_BASE64: ${{ secrets.APPLE_IOS_APP_PROFILE_BASE64 }}
           APPLE_MACOS_APP_PROFILE_BASE64: ${{ secrets.APPLE_MACOS_APP_PROFILE_BASE64 }}
           APPLE_MACOS_QUICKLOOK_PROFILE_BASE64: ${{ secrets.APPLE_MACOS_QUICKLOOK_PROFILE_BASE64 }}
-        run: python3 scripts/testflight_profiles.py
+        run: python3 Scripts/testflight_profiles.py
 
       - name: Show Xcode & Swift versions
         run: |
