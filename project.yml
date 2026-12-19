@@ -22,7 +22,7 @@ targets:
       - iOS
     sources:
       - path: App
-        excludes: [Shale.entitlements, Info.plist]
+        excludes: [Shale.entitlements, Info.plist, ExportOptions-AppStore.plist]
     dependencies:
       - package: ShaleCore
       - package: Textual
