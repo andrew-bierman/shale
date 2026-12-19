@@ -157,7 +157,7 @@ struct DocumentFindBar: View {
     @FocusState private var queryFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 TextField("Find in Markdown", text: $find.query)
                     .textFieldStyle(.roundedBorder)
@@ -174,15 +174,18 @@ struct DocumentFindBar: View {
                     .labelStyle(.iconOnly)
                     .keyboardShortcut(.cancelAction)
             }
-            HStack {
+            HStack(spacing: 8) {
                 Toggle("Match case", isOn: $find.caseSensitive)
                 Toggle("Regex", isOn: $find.regularExpression)
+                Spacer(minLength: 4)
+                Text(find.status(for: version))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .accessibilityIdentifier("document-find-status")
             }
             .toggleStyle(.button)
-            Text(find.status(for: version))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("document-find-status")
             DisclosureGroup("Replacement") {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Replace with", text: $find.replacement)
@@ -202,7 +205,8 @@ struct DocumentFindBar: View {
                 .padding(.top, 6)
             }
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .buttonStyle(.bordered)
         .task(id: focusRequest) {
             await Task.yield()

@@ -251,6 +251,7 @@ struct ContentView: View {
     @State private var isFloating = false
     @State private var snapTopRightRequest: UUID?
     @State private var showRichDrawer = true
+    @State private var inlineEditorPaneHeight: CGFloat?
     @State private var collapseAllPreviewToken: UUID?
     @State private var expandAllPreviewToken: UUID?
     @State private var collapsedSectionIDs: Set<String> = []
@@ -1299,7 +1300,11 @@ struct ContentView: View {
                 .accessibilityIdentifier("shale.inlineEditor")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if showDiagramsDrawerInInline && (document.text.contains("$") || document.text.localizedCaseInsensitiveContains("mermaid")) {
-                    InlineRichDrawer(markdown: document.text, isExpanded: $showRichDrawer)
+                    InlineRichDrawer(
+                        markdown: document.text,
+                        isExpanded: $showRichDrawer,
+                        availableHeight: inlineEditorPaneHeight
+                    )
                 }
                 if showWordCountFooter {
                     Divider()
@@ -1311,6 +1316,7 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { inlineEditorPaneHeight = $0 }
         } else if !isEditable {
             MarkdownEditor(text: $document.text, selection: $editorSelection, isEditable: false)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1382,7 +1388,13 @@ struct ContentView: View {
 private struct InlineRichDrawer: View {
     let markdown: String
     @Binding var isExpanded: Bool
+    var availableHeight: CGFloat? = nil
     @State private var richBlocks: [PreviewBlock] = []
+
+    private var drawerMaxHeight: CGFloat {
+        guard let availableHeight else { return 240 }
+        return min(240, max(0, floor(availableHeight * 0.35)))
+    }
 
     var body: some View {
         Group {
@@ -1431,7 +1443,7 @@ private struct InlineRichDrawer: View {
                             .padding(.bottom, 8)
                         }
                         .scrollContentBackground(.hidden)
-                        .frame(maxHeight: 240)
+                        .frame(maxHeight: drawerMaxHeight)
                     }
                 }
                 .background(.bar)
