@@ -6,5 +6,5 @@ If you discover a security vulnerability in Shale, please **do not** open a publ
 
 ## Security Posture
 
-- Shale is an offline, sandboxed `DocumentGroup` application with **no network entitlements**, **no embedded WebViews**, and **no JavaScript execution** in its Markdown or Mermaid rendering pipeline.
+- Shale is a sandboxed `DocumentGroup` application with **no network client entitlement on macOS**, **no embedded WebViews**, and **no JavaScript execution** in its Markdown or Mermaid rendering pipeline. iOS Preview can still fetch `http` and `https` images that a document links to, because iOS does not use the macOS entitlement file. See `docs/PRIVACY.md`.
 - All Markdown parsing (`swift-markdown`, `Textual`) and diagram rendering (`MermaidKit`) run natively in Swift.

@@ -1,6 +1,6 @@
 # Privacy Policy for Shale
 
-**Effective Date:** December 16, 2026
+**Effective Date:** December 20, 2026
 
 Shale ("Shale Markdown") is a local, file-based Markdown viewer and editor for macOS, iPadOS, and iOS.
 
@@ -8,9 +8,10 @@ Shale ("Shale Markdown") is a local, file-based Markdown viewer and editor for m
 
 **Shale collects zero personal data.**
 
-- **No accounts or sign-in:** Shale works completely offline with no user accounts.
+- **No accounts or sign-in:** Shale has no user accounts. Reading and editing local files does not require a sign-in.
 - **No analytics or telemetry:** Shale does not include third-party analytics SDKs, crash-reporting trackers, or advertising frameworks.
-- **No network requests:** Shale never uploads, transmits, or shares your documents, file paths, or settings over the network.
+- **No uploads of your files:** Shale does not upload, transmit, or share your documents, file paths, or settings.
+- **Images linked from your Markdown:** If a document contains an image with an `http` or `https` URL, Preview downloads that image to display it. The host of that URL receives the request. Shale does not upload the document with it, and Shale has no server that receives it. Code highlighting, math, and diagrams are rendered on device. On iPhone and iPad this download can leave the device. The Mac App Store build is sandboxed without the outgoing-network entitlement, so the download is blocked there.
 - **Local & iCloud files only:** Documents are opened, edited, and saved directly through Apple's standard document and sandboxing APIs (`DocumentGroup`). Preferences are stored locally on your device (`UserDefaults` and, on macOS, optionally `~/.config/shale/config.json`).
 
 ## Contact
