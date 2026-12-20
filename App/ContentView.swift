@@ -386,8 +386,6 @@ struct ContentView: View {
     }
 
     #if !os(macOS)
-    /// The document title button sits over a principal toolbar picker on iPhone and
-    /// takes the tap. Compact width draws the picker under the navigation bar instead.
     @ViewBuilder
     private func iosModePicker(canSplit: Bool, modes: [ShaleViewMode]) -> some View {
         Picker("View Mode", selection: mobileLayoutSelection(canSplit: canSplit)) {
@@ -656,6 +654,7 @@ struct ContentView: View {
             let detailWidth = max(0, geometry.size.width - sidebarWidth - (showsInlineSidebar ? 1 : 0))
             let canSplit = detailWidth >= 500
             let modes: [ShaleViewMode] = canSplit ? ShaleViewMode.allCases : [.preview, .inline, .edit]
+            let usesPrincipalModePicker = horizontalSizeClass != .compact && UIDevice.current.userInterfaceIdiom != .phone
 
             HStack(spacing: 0) {
                 if showsInlineSidebar {
@@ -684,7 +683,7 @@ struct ContentView: View {
 
                 detail
                     .safeAreaInset(edge: .top, spacing: 0) {
-                        if writingMode != .zen, !showsInlineSidebar {
+                        if writingMode != .zen, !usesPrincipalModePicker {
                             iosModePicker(canSplit: canSplit, modes: modes)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
@@ -704,7 +703,7 @@ struct ContentView: View {
                                     .accessibilityIdentifier("shale.outlineButton")
                                 }
                             }
-                            if showsInlineSidebar {
+                            if usesPrincipalModePicker {
                                 ToolbarItem(placement: .principal) {
                                     iosModePicker(canSplit: canSplit, modes: modes)
                                 }
