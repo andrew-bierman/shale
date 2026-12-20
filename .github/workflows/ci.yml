@@ -25,3 +25,25 @@ jobs:
           xcodegen generate
           xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build
           xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+
+      - name: Run iOS Simulator XCUITests
+        run: |
+          SIM_ID=$(python3 - <<'EOF'
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          devs = [
+              d
+              for rt, ds in sorted(data.get("devices", {}).items(), reverse=True)
+              if "iOS" in rt
+              for d in ds
+              if d.get("isAvailable", True) and "iPhone" in d.get("name", "")
+          ]
+          if not devs:
+              sys.exit("No available iPhone simulator found")
+          booted = [d for d in devs if d.get("state") == "Booted"]
+          print((booted[0] if booted else devs[0])["udid"])
+          EOF
+          )
+          xcrun simctl boot "$SIM_ID" 2>/dev/null || true
+          xcrun simctl bootstatus "$SIM_ID" -b
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination "platform=iOS Simulator,id=$SIM_ID" -jobs 3 CODE_SIGNING_ALLOWED=NO test
