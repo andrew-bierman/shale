@@ -17,10 +17,15 @@ struct OutlinePreview: View {
     var titleBarStyle: TitleBarStyle = .softBlur
     var collapseAllToken: UUID? = nil
     var expandAllToken: UUID? = nil
+    var collapsedSectionIDs: Binding<Set<String>>? = nil
     let toggleTask: (Int) -> Void
     let reveal: (UUID, (String) -> Bool) -> Void
 
-    @State private var collapsedSectionIDs: Set<String> = []
+    @State private var localCollapsedSectionIDs: Set<String> = []
+
+    private var activeCollapsedSectionIDs: Binding<Set<String>> {
+        collapsedSectionIDs ?? $localCollapsedSectionIDs
+    }
 
     var body: some View {
         let renderedMarkdown = repairStreamingMarkdown ? MarkdownStreamRepair.repair(markdown) : markdown
@@ -32,22 +37,35 @@ struct OutlinePreview: View {
                         VStack(alignment: .leading, spacing: 12) {
                             if let headingMarkdown = section.headingMarkdown {
                                 if showsCollapseChevrons {
-                                    let isCollapsed = collapsedSectionIDs.contains(section.id)
-                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    let isCollapsed = activeCollapsedSectionIDs.wrappedValue.contains(section.id)
+                                    #if os(iOS)
+                                    let headingAlignment: VerticalAlignment = .center
+                                    #else
+                                    let headingAlignment: VerticalAlignment = .firstTextBaseline
+                                    #endif
+                                    HStack(alignment: headingAlignment, spacing: 6) {
                                         Button {
                                             withAnimation(.easeInOut(duration: 0.15)) {
                                                 if isCollapsed {
-                                                    collapsedSectionIDs.remove(section.id)
+                                                    activeCollapsedSectionIDs.wrappedValue.remove(section.id)
                                                 } else {
-                                                    collapsedSectionIDs.insert(section.id)
+                                                    activeCollapsedSectionIDs.wrappedValue.insert(section.id)
                                                 }
                                             }
                                         } label: {
-                                            Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(.tertiary)
-                                                .frame(width: 14, height: 14)
-                                                .contentShape(Rectangle())
+                                            Label(
+                                                isCollapsed ? "Expand section" : "Collapse section",
+                                                systemImage: isCollapsed ? "chevron.right" : "chevron.down"
+                                            )
+                                            .labelStyle(.iconOnly)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                            #if os(iOS)
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            #else
+                                            .frame(width: 14, height: 14)
+                                            #endif
+                                            .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .help(isCollapsed ? "Expand section" : "Collapse section")
@@ -58,7 +76,7 @@ struct OutlinePreview: View {
                                     styledMarkdown(headingMarkdown)
                                 }
                             }
-                            if !showsCollapseChevrons || !collapsedSectionIDs.contains(section.id) {
+                            if !showsCollapseChevrons || !activeCollapsedSectionIDs.wrappedValue.contains(section.id) {
                                 ForEach(Array(section.segments.enumerated()), id: \.offset) { _, segment in
                                     segmentView(segment)
                                 }
@@ -77,18 +95,18 @@ struct OutlinePreview: View {
                 guard !Task.isCancelled else { return }
                 reveal(token) { headingID in
                     guard headings.contains(where: { $0.id == headingID }) else { return false }
-                    collapsedSectionIDs.remove(headingID)
+                    activeCollapsedSectionIDs.wrappedValue.remove(headingID)
                     proxy.scrollTo(headingID, anchor: .top)
                     return true
                 }
             }
             .onChange(of: collapseAllToken) {
                 guard collapseAllToken != nil else { return }
-                collapsedSectionIDs = Set(sections.compactMap { $0.headingMarkdown != nil ? $0.id : nil })
+                activeCollapsedSectionIDs.wrappedValue = Set(sections.compactMap { $0.headingMarkdown != nil ? $0.id : nil })
             }
             .onChange(of: expandAllToken) {
                 guard expandAllToken != nil else { return }
-                collapsedSectionIDs.removeAll()
+                activeCollapsedSectionIDs.wrappedValue.removeAll()
             }
             .scrollContentBackground(.hidden)
             .nativeTopScrollEdgeStyle(titleBarStyle)
