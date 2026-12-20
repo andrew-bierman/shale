@@ -116,9 +116,6 @@ prepare_isolated_project_dir() {
   if [[ -f "$ROOT/Package.resolved" ]]; then
     ln -s "$ROOT/Package.resolved" "$tmp_dir/Package.resolved"
   fi
-  if [[ -d "$ROOT/UITests" ]]; then
-    ln -s "$ROOT/UITests" "$tmp_dir/UITests"
-  fi
   if [[ -d "$ROOT/assets" ]]; then
     ln -s "$ROOT/assets" "$tmp_dir/assets"
   fi
@@ -212,14 +209,16 @@ run_full_build_and_test() {
     nice -n 10 swift test
   )
 
-  local tmp_build
+  local tmp_build derived_data
   tmp_build="$(prepare_isolated_project_dir "shale-xcodebuild")"
+  derived_data="$TMPDIR/shale-xcode-derived"
+  mkdir -p "$derived_data"
 
   (
     cd "$tmp_build"
     nice -n 10 xcodegen generate
-    nice -n 10 /usr/bin/xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build
-    nice -n 10 /usr/bin/xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+    nice -n 10 /usr/bin/xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO -derivedDataPath "$derived_data" build
+    nice -n 10 /usr/bin/xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO -derivedDataPath "$derived_data" build
   )
 }
 

@@ -386,6 +386,18 @@ struct ContentView: View {
     }
 
     #if !os(macOS)
+    @ViewBuilder
+    private func iosModePicker(canSplit: Bool, modes: [ShaleViewMode]) -> some View {
+        Picker("View Mode", selection: mobileLayoutSelection(canSplit: canSplit)) {
+            ForEach(modes) { mode in
+                Text(mode.rawValue).tag(mode)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("shale.viewModePicker")
+    }
+
     private func mobileLayoutSelection(canSplit: Bool) -> Binding<ShaleViewMode> {
         Binding(
             get: {
@@ -642,6 +654,7 @@ struct ContentView: View {
             let detailWidth = max(0, geometry.size.width - sidebarWidth - (showsInlineSidebar ? 1 : 0))
             let canSplit = detailWidth >= 500
             let modes: [ShaleViewMode] = canSplit ? ShaleViewMode.allCases : [.preview, .inline, .edit]
+            let usesPrincipalModePicker = horizontalSizeClass != .compact && UIDevice.current.userInterfaceIdiom != .phone
 
             HStack(spacing: 0) {
                 if showsInlineSidebar {
@@ -669,6 +682,14 @@ struct ContentView: View {
                 }
 
                 detail
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if writingMode != .zen, !usesPrincipalModePicker {
+                            iosModePicker(canSplit: canSplit, modes: modes)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(.bar)
+                        }
+                    }
                     .toolbar {
                         if writingMode != .zen {
                             if !showsInlineSidebar {
@@ -682,14 +703,10 @@ struct ContentView: View {
                                     .accessibilityIdentifier("shale.outlineButton")
                                 }
                             }
-                            ToolbarItem(placement: .principal) {
-                                Picker("View Mode", selection: mobileLayoutSelection(canSplit: canSplit)) {
-                                    ForEach(modes) { mode in
-                                        Text(mode.rawValue).tag(mode)
-                                    }
+                            if usesPrincipalModePicker {
+                                ToolbarItem(placement: .principal) {
+                                    iosModePicker(canSplit: canSplit, modes: modes)
                                 }
-                                .labelsHidden()
-                                .pickerStyle(.segmented)
                             }
                             ToolbarItem(placement: .topBarTrailing) {
                                 Menu {
