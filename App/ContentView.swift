@@ -386,6 +386,20 @@ struct ContentView: View {
     }
 
     #if !os(macOS)
+    /// The document title button sits over a principal toolbar picker on iPhone and
+    /// takes the tap. Compact width draws the picker under the navigation bar instead.
+    @ViewBuilder
+    private func iosModePicker(canSplit: Bool, modes: [ShaleViewMode]) -> some View {
+        Picker("View Mode", selection: mobileLayoutSelection(canSplit: canSplit)) {
+            ForEach(modes) { mode in
+                Text(mode.rawValue).tag(mode)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("shale.viewModePicker")
+    }
+
     private func mobileLayoutSelection(canSplit: Bool) -> Binding<ShaleViewMode> {
         Binding(
             get: {
@@ -669,6 +683,14 @@ struct ContentView: View {
                 }
 
                 detail
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if writingMode != .zen, !showsInlineSidebar {
+                            iosModePicker(canSplit: canSplit, modes: modes)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(.bar)
+                        }
+                    }
                     .toolbar {
                         if writingMode != .zen {
                             if !showsInlineSidebar {
@@ -682,14 +704,10 @@ struct ContentView: View {
                                     .accessibilityIdentifier("shale.outlineButton")
                                 }
                             }
-                            ToolbarItem(placement: .principal) {
-                                Picker("View Mode", selection: mobileLayoutSelection(canSplit: canSplit)) {
-                                    ForEach(modes) { mode in
-                                        Text(mode.rawValue).tag(mode)
-                                    }
+                            if showsInlineSidebar {
+                                ToolbarItem(placement: .principal) {
+                                    iosModePicker(canSplit: canSplit, modes: modes)
                                 }
-                                .labelsHidden()
-                                .pickerStyle(.segmented)
                             }
                             ToolbarItem(placement: .topBarTrailing) {
                                 Menu {
