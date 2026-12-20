@@ -374,7 +374,7 @@ struct ContentView: View {
     }
 
     private var writingModeSelection: Binding<ShaleWritingMode> {
-        Binding(get: { writingMode }, set: setWritingMode)
+        Binding(get: { writingMode }, set: { setWritingMode($0) })
     }
 
     private var layoutSelection: Binding<ShaleViewMode> {
