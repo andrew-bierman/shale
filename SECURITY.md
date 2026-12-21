@@ -6,5 +6,5 @@ If you discover a security vulnerability in Shale, please **do not** open a publ
 
 ## Security Posture
 
-- Shale is a sandboxed `DocumentGroup` application with **no network client entitlement on macOS**, **no embedded WebViews**, and **no JavaScript execution** in its Markdown or Mermaid rendering pipeline. iOS Preview can still fetch `http` and `https` images that a document links to, because iOS does not use the macOS entitlement file. See `docs/PRIVACY.md`.
+- Shale is a sandboxed `DocumentGroup` application with **no network client entitlement on macOS**, **no embedded WebViews**, and **no JavaScript execution** in its Markdown or Mermaid rendering pipeline. iOS Preview can still fetch `https` images that a document links to, because iOS does not use the macOS entitlement file. Shale sets no App Transport Security exception, so Apple's default applies and plain `http` image URLs are not loaded. See `docs/PRIVACY.md`.
 - All Markdown parsing (`swift-markdown`, `Textual`) and diagram rendering (`MermaidKit`) run natively in Swift.
