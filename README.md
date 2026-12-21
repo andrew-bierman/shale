@@ -14,14 +14,14 @@ App Store and TestFlight links coming soon. To build from source, see [CONTRIBUT
 - Streaming repair: while an agent is still writing a file, unfinished code fences, math, and links render cleanly instead of breaking the page.
 - Mermaid flowcharts, sequence, class, ER, and state diagrams, drawn natively via [MermaidKit](https://github.com/2389-research/MermaidKit).
 - GitHub-style preview via [Textual](https://github.com/gonzalezreal/textual): tables, code blocks with a Copy button, clickable checklists, `NOTE`/`TIP`/`WARNING` alerts, collapsible headings.
-- Four views (Preview, Source, Split, Inline editor) plus Focus, Typewriter, and Zen writing modes.
+- Four views (Preview, Edit, Split, Inline editor) plus Focus, Typewriter, and Zen writing modes.
 - On macOS: pin the window above everything, adjust transparency, hide the title bar, and preview Markdown in Finder with Quick Look.
 
 ## Keyboard Shortcuts (macOS)
 
 | Shortcut | Action |
 | :--- | :--- |
-| `⌘1` / `⌘2` / `⌘3` / `⌘4` | Preview / Source / Split / Inline Editor |
+| `⌘1` / `⌘2` / `⌘3` / `⌘4` | Preview / Edit / Split / Inline Editor |
 | `⌥⌘S` | Toggle Outline Sidebar |
 | `⌥⌘F` | Float Above Windows (Pin) |
 | `⌥⌘R` | Snap Floating Window to Top-Right |

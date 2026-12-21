@@ -33,7 +33,7 @@ Native GitHub-Grade Rendering:
 - Streaming Markdown Repair: Temporarily closes unfinished code fences, math, links, and emphasis while an AI agent or external editor updates a file on disk.
 
 Built for Writing & Workflows:
-- 4 View Modes: Preview, Raw Source, Split View, and Inline Formatted Editor with Focus, Typewriter, and Zen modes.
+- 4 View Modes: Preview, Edit, Split View, and Inline Formatted Editor with Focus, Typewriter, and Zen modes.
 - Floating Glass Window (macOS): Pin Shale above all windows, adjust transparency/vibrancy and title bar style, or hide the title bar for a distraction-free canvas.
 - External File Hot Reload: Automatically reloads `.md` files edited by coding agents or external editors, with conflict protection if you have unsaved local edits.
 - macOS Quick Look Extension: Press Spacebar in Finder to preview Markdown with tables, code highlighting, and Mermaid diagrams.
@@ -42,7 +42,7 @@ Built for Writing & Workflows:
 
 ## App Review Notes
 - Shale is a local, file-based `DocumentGroup` Markdown viewer and editor. No login or account is required. Reading and editing local files does not need a network connection. If a document links an `https` image, the preview pane on iPhone and iPad (Preview mode, and the preview side of Split) downloads that image. Shale sets no App Transport Security exception, so plain `http` image URLs are not loaded. Parsing, code highlighting, math, and diagrams stay on device.
-- To test: launch Shale, create a new document (or open any `.md` / `.markdown` file), and switch between Preview (`Cmd+1`), Edit (`Cmd+2`), Split (`Cmd+3`), and Inline (`Cmd+4`). The mode is Edit, not Source.
+- To test: launch Shale, create a new document (or open any `.md` / `.markdown` file), and switch between Preview (`Cmd+1`), Edit (`Cmd+2`), Split (`Cmd+3`), and Inline (`Cmd+4`).
 - On macOS, Finder Quick Look previews `.md` files via the embedded `ShaleQuickLook` extension (`com.andrewbierman.shale.quicklook`).
 
 ## Screenshots
