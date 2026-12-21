@@ -1,6 +1,6 @@
 # Privacy Policy for Shale
 
-**Effective Date:** December 16, 2026
+**Effective Date:** December 20, 2026
 
 Shale ("Shale Markdown") is a local, file-based Markdown viewer and editor for macOS, iPadOS, and iOS.
 
@@ -8,9 +8,10 @@ Shale ("Shale Markdown") is a local, file-based Markdown viewer and editor for m
 
 **Shale collects zero personal data.**
 
-- **No accounts or sign-in:** Shale works completely offline with no user accounts.
+- **No accounts or sign-in:** Shale has no user accounts. Reading and editing local files does not require a sign-in.
 - **No analytics or telemetry:** Shale does not include third-party analytics SDKs, crash-reporting trackers, or advertising frameworks.
-- **No network requests:** Shale never uploads, transmits, or shares your documents, file paths, or settings over the network.
+- **No uploads of your files:** Shale does not upload, transmit, or share your documents, file paths, or settings.
+- **Images linked from your Markdown:** If a document contains an image with an `https` URL, the preview pane (Preview mode, and the preview side of Split) downloads that image to display it. The host of that URL receives the request, so it learns your device's IP address and that an image was asked for (the request sends `Accept: image/*`). A document can trigger a tracking-pixel request just by being opened in Preview, so open Markdown you do not trust with that in mind. Downloaded images can be kept in the app's on-device URL cache so they load again without another request. Shale does not upload the document with the request, and Shale has no server that receives it. Code highlighting, math, and diagrams are rendered on device. On iPhone and iPad this download can leave the device. The Mac App Store build is sandboxed without the outgoing-network entitlement, so the download is blocked there.
 - **Local & iCloud files only:** Documents are opened, edited, and saved directly through Apple's standard document and sandboxing APIs (`DocumentGroup`). Preferences are stored locally on your device (`UserDefaults` and, on macOS, optionally `~/.config/shale/config.json`).
 
 ## Contact
