@@ -1,6 +1,6 @@
 # Native Rich Preview Architecture
 
-Shale renders Markdown **100% natively in Swift and SwiftUI** — with zero `WKWebView` and zero embedded JavaScript runtimes. Preview fetches an image only when the document links to one with an `https` URL, using Textual's default image loader. Shale sets no App Transport Security exception, so plain `http` image URLs are not loaded. Parsing, code highlighting, math, and Mermaid diagrams stay on device. See [Privacy](PRIVACY.md).
+Shale renders Markdown **100% natively in Swift and SwiftUI** — with zero `WKWebView` and zero embedded JavaScript runtimes. The preview pane (Preview mode, and the preview side of Split) fetches an image only when the document links to one with an `https` URL, using Textual's default image loader. Shale sets no App Transport Security exception, so plain `http` image URLs are not loaded. Parsing, code highlighting, math, and Mermaid diagrams stay on device. See [Privacy](PRIVACY.md).
 
 ## Pipeline
 

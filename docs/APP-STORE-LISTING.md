@@ -41,7 +41,7 @@ Built for Writing & Workflows:
 - Export: Save or share clean PDF, HTML, or formatted rich text.
 
 ## App Review Notes
-- Shale is a local, file-based `DocumentGroup` Markdown viewer and editor. No login or account is required. Reading and editing local files does not need a network connection. If a document links an `https` image, Preview on iPhone and iPad downloads that image. Shale sets no App Transport Security exception, so plain `http` image URLs are not loaded. Parsing, code highlighting, math, and diagrams stay on device.
+- Shale is a local, file-based `DocumentGroup` Markdown viewer and editor. No login or account is required. Reading and editing local files does not need a network connection. If a document links an `https` image, the preview pane on iPhone and iPad (Preview mode, and the preview side of Split) downloads that image. Shale sets no App Transport Security exception, so plain `http` image URLs are not loaded. Parsing, code highlighting, math, and diagrams stay on device.
 - To test: launch Shale, create a new document (or open any `.md` / `.markdown` file), and switch between Preview (`Cmd+1`), Edit (`Cmd+2`), Split (`Cmd+3`), and Inline (`Cmd+4`). The mode is Edit, not Source.
 - On macOS, Finder Quick Look previews `.md` files via the embedded `ShaleQuickLook` extension (`com.andrewbierman.shale.quicklook`).
 
