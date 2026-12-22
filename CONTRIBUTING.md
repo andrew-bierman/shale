@@ -34,7 +34,7 @@ xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform
 ## Guidelines
 
 1. **Platform parity:** Every change must compile cleanly on both `platform=macOS` and `generic/platform=iOS Simulator` with Swift 6 strict concurrency (`SWIFT_STRICT_CONCURRENCY: complete`).
-2. **Pure native:** Do not introduce `WKWebView` or JavaScript runtimes into the preview/editor pipeline.
+2. **Pure native:** Do not introduce `WKWebView` or new JavaScript runtimes into the preview/editor pipeline (HighlightSwift's bundled `highlight.js` in an on-device `JSContext` is the one exception).
 3. **Project generation:** Edit `project.yml` rather than hand-editing `Shale.xcodeproj/project.pbxproj`, and run `xcodegen generate` to verify.
 4. **Pre-1.0 SemVer:** Versions stay below `1.0.0` (`0.MINOR.PATCH`); `./Scripts/check-version.sh` enforces this.
 5. **Testing:** Keep parsing, formatting, folding, and config logic in `Sources/ShaleCore/` with unit tests in `Tests/ShaleCoreTests/`.
