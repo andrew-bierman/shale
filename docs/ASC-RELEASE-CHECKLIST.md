@@ -68,7 +68,7 @@ Export & upload each `.xcarchive` via Xcode Organizer or `xcodebuild -exportArch
 
 Once `andrew-bierman/shale` is made public:
 
-1. Build & sign `Shale.app` for macOS with `Developer ID Application: Bierman Collective LLC (666HGMV2LU)` (`CODE_SIGN_STYLE=Manual`, `OTHER_CODE_SIGN_FLAGS="--options=runtime"`).
+1. Build & sign `Shale.app` for macOS using the `Release` configuration (so `App/Shale.entitlements` App Sandbox without outgoing-network entitlement is applied, matching `docs/PRIVACY.md`) with `Developer ID Application: Bierman Collective LLC (666HGMV2LU)` (`CODE_SIGN_STYLE=Manual`, `OTHER_CODE_SIGN_FLAGS="--options=runtime"`).
 2. Zip the `.app` with `ditto -c -k --keepParent Shale.app Shale-<version>-arm64.zip`.
 3. Notarize & staple:
    ```sh
