@@ -97,7 +97,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
 
     public init(
         defaultViewMode: String = "Split",
-        toolbarModeStyle: String = "Minimal Toggle",
+        toolbarModeStyle: String = "Compact Icons",
         showOutlineByDefault: Bool = true,
         showFormattingBarByDefault: Bool = false,
         showWordCountFooter: Bool = true,

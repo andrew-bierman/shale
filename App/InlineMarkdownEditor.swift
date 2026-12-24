@@ -667,6 +667,8 @@ struct InlineMarkdownEditor: UIViewRepresentable {
     func makeUIView(context: Context) -> InlineMobileTextView {
         let editor = InlineMobileTextView(usingTextLayoutManager: false)
         editor.backgroundColor = .clear
+        editor.alwaysBounceVertical = true
+        editor.keyboardDismissMode = .interactive
         editor.smartQuotesType = .no
         editor.smartDashesType = .no
         editor.smartInsertDeleteType = .no

@@ -223,6 +223,8 @@ struct NativeMarkdownEditor: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MobileMarkdownTextView {
         let editor = MobileMarkdownTextView(usingTextLayoutManager: false)
+        editor.alwaysBounceVertical = true
+        editor.keyboardDismissMode = .interactive
         editor.font = .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize, weight: .regular)
         editor.adjustsFontForContentSizeCategory = true
         editor.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)

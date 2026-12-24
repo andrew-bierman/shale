@@ -16,7 +16,7 @@
       "type": "string",
       "description": "Appearance of the view mode switcher in the toolbar.",
       "enum": ["Minimal Toggle", "Hidden", "Compact Icons", "Dropdown Menu", "Segmented Text"],
-      "default": "Minimal Toggle"
+      "default": "Compact Icons"
     },
     "showOutlineByDefault": {
       "type": "boolean",

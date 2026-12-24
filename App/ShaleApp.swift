@@ -51,10 +51,21 @@ struct ShaleApp: App {
         ShaleConfigStore.shared.start()
     }
 
-    var body: some Scene {
+    @SceneBuilder
+    private var primaryScene: some Scene {
+        #if os(macOS)
         DocumentGroup(newDocument: MarkdownDocument()) { file in
             DocumentWorkspace(document: file.$document, fileURL: file.fileURL)
         }
+        #else
+        WindowGroup {
+            IOSDocumentRootView()
+        }
+        #endif
+    }
+
+    var body: some Scene {
+        primaryScene
         .commands {
             #if os(macOS)
             CommandGroup(after: .saveItem) {
@@ -219,3 +230,78 @@ struct ShaleApp: App {
         #endif
     }
 }
+
+#if !os(macOS)
+private struct IOSDocumentRootView: View {
+    @State private var document: MarkdownDocument
+    @State private var fileURL: URL?
+    @State private var showOpenPicker = false
+    @State private var openError: String?
+
+    init() {
+        if let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"],
+           !path.isEmpty {
+            let url = URL(fileURLWithPath: path)
+            if let data = try? Data(contentsOf: url),
+               let loaded = try? MarkdownDocument(utf8Data: data) {
+                _document = State(initialValue: loaded)
+                _fileURL = State(initialValue: url)
+                return
+            }
+        }
+        _document = State(initialValue: MarkdownDocument())
+        _fileURL = State(initialValue: nil)
+    }
+
+    var body: some View {
+        NavigationStack {
+            DocumentWorkspace(
+                document: $document,
+                fileURL: fileURL,
+                onNewDocument: {
+                    document = MarkdownDocument()
+                    fileURL = nil
+                },
+                onOpenDocument: {
+                    showOpenPicker = true
+                }
+            )
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .fileImporter(
+            isPresented: $showOpenPicker,
+            allowedContentTypes: MarkdownDocument.readableContentTypes
+        ) { result in
+            switch result {
+            case .success(let url):
+                openURL(url)
+            case .failure(let error):
+                openError = error.localizedDescription
+            }
+        }
+        .onOpenURL { url in
+            openURL(url)
+        }
+        .alert("Open Failed", isPresented: Binding(
+            get: { openError != nil },
+            set: { if !$0 { openError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(openError ?? "")
+        }
+    }
+
+    private func openURL(_ url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            document = try MarkdownDocument(utf8Data: data)
+            fileURL = url
+        } catch {
+            openError = error.localizedDescription
+        }
+    }
+}
+#endif
