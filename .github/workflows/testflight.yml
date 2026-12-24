@@ -17,8 +17,20 @@ on:
         required: false
         type: string
   push:
-    tags:
-      - "v*"
+    branches: [main]
+    paths:
+      - "App/**"
+      - "QuickLookExtension/**"
+      - "Sources/**"
+      - "Package.swift"
+      - "Package.resolved"
+      - "project.yml"
+      - "Scripts/**"
+      - ".github/workflows/testflight.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   testflight:
