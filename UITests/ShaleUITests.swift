@@ -430,7 +430,14 @@ final class ShaleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Preview"].exists, "Preview mode button should be accessible.")
         XCTAssertTrue(app.buttons["Inline"].exists, "Inline mode button should be accessible.")
         XCTAssertTrue(app.buttons["Edit"].exists, "Edit mode button should be accessible.")
-        XCTAssertTrue(app.buttons["shale.outlineButton"].exists, "Icon-only Outline button should exist.")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertFalse(
+                app.buttons["shale.outlineButton"].exists,
+                "iPad regular width shows the inline outline instead of the compact Outline button."
+            )
+        } else {
+            XCTAssertTrue(app.buttons["shale.outlineButton"].exists, "Icon-only Outline button should exist.")
+        }
     }
 
     @MainActor
