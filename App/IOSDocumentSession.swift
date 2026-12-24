@@ -5,6 +5,7 @@ import os
 import ShaleCore
 
 /// Holds a security-scoped URL open for as long as a document or folder is in use.
+@MainActor
 final class FileAccessScope {
     let url: URL
     private let didStartAccess: Bool
@@ -91,11 +92,17 @@ final class IOSDocumentSession {
     private(set) var fileURL: URL?
     /// The text most recently read from or written to `fileURL`.
     private(set) var savedText: String?
+    /// True while an external disk change conflicts with unsaved local edits.
+    private(set) var hasExternalConflict = false
+    /// Set if a pre-save disk check detects a conflict before the file watcher debounce fires.
+    private(set) var detectedConflictDiskText: String?
     var errorMessage: String?
 
     @ObservationIgnored private var file: MarkdownFile?
     @ObservationIgnored private var scope: FileAccessScope?
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
+    @ObservationIgnored private var activeSaveTask: Task<Bool, Never>?
+    @ObservationIgnored private var isTransitioning = false
 
     var suggestedFilename: String {
         TitleExtractor.extractTitle(from: document.text)
@@ -109,7 +116,14 @@ final class IOSDocumentSession {
     }
 
     func open(_ url: URL) async {
-        let scope = FileAccessScope(url)
+        guard !isTransitioning else { return }
+        if let currentURL = fileURL, currentURL.standardizedFileURL == url.standardizedFileURL {
+            return
+        }
+        isTransitioning = true
+        defer { isTransitioning = false }
+
+        let nextScope = FileAccessScope(url)
         let opened = MarkdownFile(fileURL: url)
         guard await opened.openForEditing() else {
             errorMessage = "Shale couldn’t open “\(url.lastPathComponent)”."
@@ -119,58 +133,154 @@ final class IOSDocumentSession {
             _ = await opened.saveAndClose()
             return
         }
-        self.scope = scope
+        self.scope = nextScope
         file = opened
         fileURL = url
+        hasExternalConflict = false
+        detectedConflictDiskText = nil
         savedText = opened.markdown.text
         document = opened.markdown
     }
 
     func newDocument() async {
+        guard !isTransitioning else { return }
+        isTransitioning = true
+        defer { isTransitioning = false }
+
         guard await closeFile() else { return }
         fileURL = nil
         savedText = nil
+        hasExternalConflict = false
+        detectedConflictDiskText = nil
         document = MarkdownDocument()
     }
 
-    /// Writes pending edits to the open file. Returns false for an untitled document or a failed write.
+    /// Writes pending edits to the open file. Returns false for an untitled document, an unresolved
+    /// conflict, or a failed write.
     @discardableResult
-    func save() async -> Bool {
-        guard let file else { return false }
-        let snapshot = file.markdown.text
-        guard await file.saveNow() else {
-            errorMessage = "Shale couldn’t save “\(file.fileURL.lastPathComponent)”. Your changes are still in the editor."
-            return false
+    func save(isAutosave: Bool = false) async -> Bool {
+        pendingSave?.cancel()
+        pendingSave = nil
+
+        if let activeSaveTask {
+            return await activeSaveTask.value
         }
-        if self.file === file { savedText = snapshot }
-        return true
+
+        let task = Task { @MainActor in
+            await performSave(isAutosave: isAutosave)
+        }
+        activeSaveTask = task
+        let result = await task.value
+        activeSaveTask = nil
+        return result
+    }
+
+    /// Updates conflict state from the file watcher and cancels any pending autosave on conflict.
+    func setExternalConflict(_ hasConflict: Bool) {
+        hasExternalConflict = hasConflict
+        if hasConflict {
+            pendingSave?.cancel()
+            pendingSave = nil
+        } else {
+            detectedConflictDiskText = nil
+        }
+    }
+
+    /// Resolves an external conflict in favor of local edits and persists them immediately.
+    func didKeepLocalEdits(diskText: String) {
+        hasExternalConflict = false
+        detectedConflictDiskText = nil
+        savedText = diskText
+        Task { @MainActor in
+            await save()
+        }
     }
 
     /// Adopts text the file watcher just reloaded from disk, so it is not written straight back
     /// over whatever the external writer does next.
     func didReloadFromDisk(_ text: String) {
+        pendingSave?.cancel()
+        pendingSave = nil
+        hasExternalConflict = false
+        detectedConflictDiskText = nil
         file?.adoptDiskContents(MarkdownDocument(text: text))
         savedText = text
     }
 
-    /// Saves and releases the open file. Keeps it open and returns false when the save fails.
+    private func performSave(isAutosave: Bool) async -> Bool {
+        guard let file, !hasExternalConflict else { return false }
+
+        let revisionBeforeSave = file.markdown.sourceRevision
+        let textBeforeSave = file.markdown.text
+
+        // Guard against the watcher's 150ms debounce window by checking disk right before overwriting.
+        if let lastDiskText = savedText,
+           let diskText = await Self.readDiskText(at: file.fileURL),
+           case .conflict(let conflictingDiskText) = ExternalFileSyncPolicy.evaluate(
+               lastDiskText: lastDiskText,
+               currentText: textBeforeSave,
+               incomingDiskText: diskText
+           ) {
+            hasExternalConflict = true
+            detectedConflictDiskText = conflictingDiskText
+            pendingSave?.cancel()
+            pendingSave = nil
+            return false
+        }
+
+        guard !hasExternalConflict else { return false }
+
+        guard await file.saveNow() else {
+            if !isAutosave {
+                errorMessage = "Shale couldn’t save “\(file.fileURL.lastPathComponent)”. Your changes are still in the editor."
+            }
+            return false
+        }
+
+        if self.file === file {
+            if file.markdown.sourceRevision == revisionBeforeSave {
+                savedText = textBeforeSave
+            } else {
+                // User typed while the coordinated write was in flight; ensure the newer edit saves.
+                scheduleSave()
+            }
+        }
+        return true
+    }
+
+    private nonisolated static func readDiskText(at url: URL) async -> String? {
+        await Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return String(data: data, encoding: .utf8)
+        }.value
+    }
+
+    /// Saves and releases the open file. Keeps it open and returns false when the save fails or a conflict is active.
     private func closeFile() async -> Bool {
         pendingSave?.cancel()
         pendingSave = nil
         guard let file else { return true }
+        if hasExternalConflict {
+            errorMessage = "Resolve the external file conflict before closing “\(file.fileURL.lastPathComponent)”."
+            return false
+        }
         guard await save() else { return false }
-        _ = await file.saveAndClose()
+        guard await file.saveAndClose() else {
+            errorMessage = "Shale couldn’t close “\(file.fileURL.lastPathComponent)”. Your changes are still in the editor."
+            return false
+        }
         self.file = nil
         scope = nil
         return true
     }
 
     private func scheduleSave() {
+        guard !hasExternalConflict else { return }
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
             try? await Task.sleep(for: IOSDocumentSession.autosaveDelay)
             guard !Task.isCancelled else { return }
-            await self?.save()
+            await self?.save(isAutosave: true)
         }
     }
 }

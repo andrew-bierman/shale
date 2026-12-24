@@ -254,6 +254,7 @@ private struct IOSDocumentRootView: View {
                 document: $session.document,
                 fileURL: session.fileURL,
                 savedText: session.savedText,
+                externalConflictDiskText: session.detectedConflictDiskText,
                 onNewDocument: {
                     Task { @MainActor in await session.newDocument() }
                 },
@@ -269,6 +270,12 @@ private struct IOSDocumentRootView: View {
                 },
                 onExternalReload: { text in
                     session.didReloadFromDisk(text)
+                },
+                onExternalConflictChange: { hasConflict in
+                    session.setExternalConflict(hasConflict)
+                },
+                onKeepLocalEdits: { diskText in
+                    session.didKeepLocalEdits(diskText: diskText)
                 }
             )
             .navigationBarTitleDisplayMode(.inline)
@@ -283,7 +290,9 @@ private struct IOSDocumentRootView: View {
                 case .success(let url):
                     Task { @MainActor in await session.open(url) }
                 case .failure(let error):
-                    session.errorMessage = error.localizedDescription
+                    if !isUserCancelledError(error) {
+                        session.errorMessage = error.localizedDescription
+                    }
                 }
             }
         }
@@ -295,7 +304,9 @@ private struct IOSDocumentRootView: View {
             case .success(let url):
                 Task { @MainActor in await session.open(url) }
             case .failure(let error):
-                session.errorMessage = error.localizedDescription
+                if !isUserCancelledError(error) {
+                    session.errorMessage = error.localizedDescription
+                }
             }
         }
         .onOpenURL { url in
@@ -317,6 +328,11 @@ private struct IOSDocumentRootView: View {
         } message: {
             Text(session.errorMessage ?? "")
         }
+    }
+
+    private func isUserCancelledError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError
     }
 }
 #endif

@@ -197,11 +197,17 @@ struct ContentView: View {
     var showsOutline = true
     /// The text an owner that saves outside `DocumentGroup` last read from or wrote to `fileURL`.
     var savedText: String? = nil
+    /// Non-nil when a pre-save check detected an external conflict before the watcher debounce fired.
+    var externalConflictDiskText: String? = nil
     var onNewDocument: (() -> Void)? = nil
     var onOpenDocument: (() -> Void)? = nil
     var onSaveDocument: (() -> Void)? = nil
     /// Called with text reloaded from disk just before it replaces the document.
     var onExternalReload: ((String) -> Void)? = nil
+    /// Called when the file watcher's unresolved conflict state changes.
+    var onExternalConflictChange: ((Bool) -> Void)? = nil
+    /// Called when the user resolves a conflict by choosing to keep local edits.
+    var onKeepLocalEdits: ((String) -> Void)? = nil
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
@@ -526,6 +532,14 @@ struct ContentView: View {
             .onChange(of: savedText) {
                 // Our own write is not an external change; keep it from raising a conflict.
                 if let savedText { fileWatcher.recordSavedOrLoaded(text: savedText) }
+            }
+            .onChange(of: externalConflictDiskText) {
+                if let externalConflictDiskText {
+                    fileWatcher.reportConflict(diskText: externalConflictDiskText)
+                }
+            }
+            .onChange(of: fileWatcher.conflictDiskText != nil) { _, hasConflict in
+                onExternalConflictChange?(hasConflict)
             }
     }
 
@@ -907,14 +921,19 @@ struct ContentView: View {
                     Label("This file changed on disk while you have unsaved edits.", systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("shale.conflictBanner")
                     Spacer()
                     Button("Keep Local Edits") {
+                        let diskText = fileWatcher.conflictDiskText
                         fileWatcher.keepLocalEdits()
+                        if let diskText { onKeepLocalEdits?(diskText) }
                     }
+                    .accessibilityIdentifier("shale.conflictBanner.keepLocal")
                     Button("Reload from Disk") {
                         fileWatcher.acceptDiskReload()
                     }
                     .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("shale.conflictBanner.reloadFromDisk")
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)

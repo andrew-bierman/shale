@@ -63,6 +63,9 @@ final class ShaleUITests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        #if os(iOS)
+        XCUIDevice.shared.orientation = .portrait
+        #endif
         if let testDirectory {
             try? FileManager.default.removeItem(at: testDirectory)
         }
@@ -148,6 +151,9 @@ final class ShaleUITests: XCTestCase {
     @MainActor
     func testS2ViewModeShortcuts() throws {
         let (app, _, _) = try launchMacApp()
+
+        // Establish scene focus before sending hardware keyboard shortcuts.
+        sourceEditor.tap()
 
         // Cmd-1: Preview
         app.typeKey("1", modifierFlags: .command)
@@ -498,13 +504,21 @@ final class ShaleUITests: XCTestCase {
     }
 
     @MainActor
+    private func focusAndType(_ text: String, in editor: XCUIElement, app: XCUIApplication) {
+        editor.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 2.0) {
+            editor.tap()
+        }
+        app.typeText(text)
+    }
+
+    @MainActor
     func testS12iOSAutosavesOpenedFileInPlaceAndReloadsExternalEdits() throws {
         let (app, fixtureURL) = try launchIOSApp()
         let sourceEditor = loadedSourceEditor(in: app)
 
         // Typing is written back to the opened file without any explicit save.
-        sourceEditor.tap()
-        app.typeText("ShaleAutosaveMarker")
+        focusAndType("ShaleAutosaveMarker", in: sourceEditor, app: app)
         XCTAssertTrue(
             waitForCondition(timeout: 10.0) { diskText(fixtureURL).contains("ShaleAutosaveMarker") },
             "Edits should autosave in place to the opened file."
@@ -535,6 +549,39 @@ final class ShaleUITests: XCTestCase {
         // A reload is not an edit: the external text must not be overwritten by a stale autosave.
         RunLoop.current.run(until: Date().addingTimeInterval(2.0))
         XCTAssertEqual(diskText(fixtureURL), external, "Reloading from disk must not rewrite the file.")
+
+        // Local edits + an external disk change must raise the conflict banner and block autosave.
+        focusAndType("Z ", in: sourceEditor, app: app)
+        let conflictHandle = try FileHandle(forWritingTo: fixtureURL)
+        try conflictHandle.seekToEnd()
+        try conflictHandle.write(contentsOf: Data("\n\n## External Conflict Heading\n".utf8))
+        try conflictHandle.close()
+        let externalConflict = diskText(fixtureURL)
+        XCTAssertTrue(externalConflict.contains("External Conflict Heading"), "FileHandle write should be on disk.")
+
+        let keepLocalButton = app.buttons["shale.conflictBanner.keepLocal"]
+        XCTAssertTrue(
+            keepLocalButton.waitForExistence(timeout: 5.0),
+            "External disk edit while local edits are unsaved should show the conflict banner."
+        )
+        // Wait longer than the 800ms autosave delay to prove autosave does not clobber disk.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertEqual(
+            diskText(fixtureURL),
+            externalConflict,
+            "Autosave must not overwrite an external change while the conflict banner is showing."
+        )
+
+        // Choosing Keep Local Edits resolves the conflict and persists the local edits.
+        keepLocalButton.tap()
+        XCTAssertTrue(
+            waitForCondition(timeout: 10.0) {
+                let text = diskText(fixtureURL)
+                return text.contains("Z ") && !text.contains("External Conflict Heading")
+            },
+            "Keep Local Edits should persist local edits to disk."
+        )
+        XCTAssertFalse(keepLocalButton.exists, "Keep Local Edits should dismiss the conflict banner.")
         XCTAssertEqual(app.webViews.count, 0, "Shale must remain pure native without WKWebView.")
     }
 
@@ -544,6 +591,9 @@ final class ShaleUITests: XCTestCase {
         let (app, fixtureURL) = try launchIOSApp(orientation: .landscapeLeft)
         let sourceEditor = loadedSourceEditor(in: app)
         let inlineEditor = app.textViews["shale.inlineEditor"]
+
+        // Establish scene focus before sending hardware keyboard shortcuts.
+        sourceEditor.tap()
 
         // Cmd-1: Preview
         app.typeKey("1", modifierFlags: .command)
@@ -610,6 +660,8 @@ final class ShaleUITests: XCTestCase {
             waitForCondition(timeout: 5.0) { (sourceEditor.value as? String)?.contains("Shale E2E Fixture") == true },
             "The opened document should survive rotation."
         )
+        XCTAssertTrue(sourceEditor.isHittable, "The source editor should remain interactive after rotation.")
+        XCTAssertTrue(waitForCondition(timeout: 5.0) { previewIsVisible(in: app) }, "Split preview should survive rotation.")
         XCTAssertEqual(app.state, .runningForeground)
         XCTAssertEqual(app.webViews.count, 0, "Shale must remain pure native without WKWebView.")
     }

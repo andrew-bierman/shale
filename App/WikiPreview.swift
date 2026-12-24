@@ -35,10 +35,13 @@ struct DocumentWorkspace: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
     var savedText: String? = nil
+    var externalConflictDiskText: String? = nil
     var onNewDocument: (() -> Void)? = nil
     var onOpenDocument: (() -> Void)? = nil
     var onSaveDocument: (() -> Void)? = nil
     var onExternalReload: ((String) -> Void)? = nil
+    var onExternalConflictChange: ((Bool) -> Void)? = nil
+    var onKeepLocalEdits: ((String) -> Void)? = nil
 
     @State private var owner = UUID()
 
@@ -48,10 +51,13 @@ struct DocumentWorkspace: View {
             fileURL: fileURL,
             isEditable: DocumentEditors.shared.canWrite(owner, at: fileURL),
             savedText: savedText,
+            externalConflictDiskText: externalConflictDiskText,
             onNewDocument: onNewDocument,
             onOpenDocument: onOpenDocument,
             onSaveDocument: onSaveDocument,
-            onExternalReload: onExternalReload
+            onExternalReload: onExternalReload,
+            onExternalConflictChange: onExternalConflictChange,
+            onKeepLocalEdits: onKeepLocalEdits
         )
             .onChange(of: fileURL, initial: true) { _, url in
                 DocumentEditors.shared.unregister(owner)
