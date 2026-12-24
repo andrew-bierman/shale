@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import ShaleCore
 #if os(macOS)
 import AppKit
@@ -46,6 +47,7 @@ struct ShaleApp: App {
     @FocusedValue(\.shaleUnfoldAllAction) private var unfoldAllAction
     @FocusedValue(\.shaleToggleTitleBarAction) private var toggleTitleBarAction
     @FocusedValue(\.shaleToggleSidebarAction) private var toggleSidebarAction
+    @FocusedValue(\.shaleSaveAction) private var saveAction
 
     init() {
         ShaleConfigStore.shared.start()
@@ -79,6 +81,14 @@ struct ShaleApp: App {
                     ShaleConfigStore.shared.reloadFromDisk()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
+            }
+            #else
+            CommandGroup(replacing: .saveItem) {
+                Button("Save") {
+                    saveAction?()
+                }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(saveAction == nil)
             }
             #endif
 
@@ -233,40 +243,49 @@ struct ShaleApp: App {
 
 #if !os(macOS)
 private struct IOSDocumentRootView: View {
-    @State private var document: MarkdownDocument
-    @State private var fileURL: URL?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var session = IOSDocumentSession()
     @State private var showOpenPicker = false
-    @State private var openError: String?
-
-    init() {
-        if let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"],
-           !path.isEmpty {
-            let url = URL(fileURLWithPath: path)
-            if let data = try? Data(contentsOf: url),
-               let loaded = try? MarkdownDocument(utf8Data: data) {
-                _document = State(initialValue: loaded)
-                _fileURL = State(initialValue: url)
-                return
-            }
-        }
-        _document = State(initialValue: MarkdownDocument())
-        _fileURL = State(initialValue: nil)
-    }
+    @State private var showSavePicker = false
 
     var body: some View {
         NavigationStack {
             DocumentWorkspace(
-                document: $document,
-                fileURL: fileURL,
+                document: $session.document,
+                fileURL: session.fileURL,
+                savedText: session.savedText,
                 onNewDocument: {
-                    document = MarkdownDocument()
-                    fileURL = nil
+                    Task { @MainActor in await session.newDocument() }
                 },
                 onOpenDocument: {
                     showOpenPicker = true
+                },
+                onSaveDocument: {
+                    if session.fileURL == nil {
+                        showSavePicker = true
+                    } else {
+                        Task { @MainActor in await session.save() }
+                    }
+                },
+                onExternalReload: { text in
+                    session.didReloadFromDisk(text)
                 }
             )
             .navigationBarTitleDisplayMode(.inline)
+            // An untitled document becomes file-backed at the location the user picks.
+            .fileExporter(
+                isPresented: $showSavePicker,
+                document: session.document,
+                contentType: .shaleMarkdown,
+                defaultFilename: session.suggestedFilename
+            ) { result in
+                switch result {
+                case .success(let url):
+                    Task { @MainActor in await session.open(url) }
+                case .failure(let error):
+                    session.errorMessage = error.localizedDescription
+                }
+            }
         }
         .fileImporter(
             isPresented: $showOpenPicker,
@@ -274,33 +293,29 @@ private struct IOSDocumentRootView: View {
         ) { result in
             switch result {
             case .success(let url):
-                openURL(url)
+                Task { @MainActor in await session.open(url) }
             case .failure(let error):
-                openError = error.localizedDescription
+                session.errorMessage = error.localizedDescription
             }
         }
         .onOpenURL { url in
-            openURL(url)
+            Task { @MainActor in await session.open(url) }
         }
-        .alert("Open Failed", isPresented: Binding(
-            get: { openError != nil },
-            set: { if !$0 { openError = nil } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                Task { @MainActor in await session.save() }
+            }
+        }
+        .task {
+            await session.openLaunchFile()
+        }
+        .alert("Document Error", isPresented: Binding(
+            get: { session.errorMessage != nil },
+            set: { if !$0 { session.errorMessage = nil } }
         )) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(openError ?? "")
-        }
-    }
-
-    private func openURL(_ url: URL) {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let data = try Data(contentsOf: url)
-            document = try MarkdownDocument(utf8Data: data)
-            fileURL = url
-        } catch {
-            openError = error.localizedDescription
+            Text(session.errorMessage ?? "")
         }
     }
 }

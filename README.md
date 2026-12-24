@@ -10,7 +10,7 @@ App Store and TestFlight links coming soon. To build from source, see [CONTRIBUT
 
 ## What it does
 
-- Opens and saves plain `.md` / `.markdown` files in place.
+- Opens and saves plain `.md` / `.markdown` files in place. On iPhone and iPad, edits autosave to the file you opened (`⌘S` saves at once on a hardware keyboard).
 - Streaming repair: while an agent is still writing a file, unfinished code fences, math, and links render cleanly instead of breaking the page.
 - Mermaid flowcharts, sequence, class, ER, and state diagrams, drawn natively via [MermaidKit](https://github.com/2389-research/MermaidKit).
 - GitHub-style preview via [Textual](https://github.com/gonzalezreal/textual): tables, code blocks with a Copy button, clickable checklists, `NOTE`/`TIP`/`WARNING` alerts, collapsible headings.
