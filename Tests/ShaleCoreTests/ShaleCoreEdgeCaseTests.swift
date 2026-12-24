@@ -113,7 +113,7 @@ struct ShaleCoreEdgeCaseTests {
         let config = try ShaleConfig.decode(Data(json.utf8))
         #expect(config.theme == "Tokyo Night")
         #expect(config.readingWidth == "Full Width")
-        #expect(config.toolbarModeStyle == "Minimal Toggle")
+        #expect(config.toolbarModeStyle == "Compact Icons")
         #expect(config.hideTitleBar == false)
         #expect(config.titleBarStyle == TitleBarStyle.softBlur.rawValue)
         #expect(config.showPinButtonInToolbar == true)

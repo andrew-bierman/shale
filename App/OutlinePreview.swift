@@ -109,6 +109,7 @@ struct OutlinePreview: View {
                 activeCollapsedSectionIDs.wrappedValue.removeAll()
             }
             .scrollContentBackground(.hidden)
+            .scrollBounceBehavior(.always)
             .nativeTopScrollEdgeStyle(titleBarStyle)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

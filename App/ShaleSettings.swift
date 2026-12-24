@@ -95,7 +95,7 @@ enum WindowVibrancyStyle: String, CaseIterable, Identifiable, Sendable {
 struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewMode = ShaleViewMode.split.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
-    @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyle = ToolbarModeStyle.toggle.rawValue
+    @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyle = ToolbarModeStyle.compactIcons.rawValue
     @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
     @AppStorage(ShaleSettingsKeys.showWordCountFooter) private var showWordCountFooter = true
     @AppStorage(ShaleSettingsKeys.showSectionCollapseChevrons) private var showSectionCollapseChevrons = true

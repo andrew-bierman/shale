@@ -27,6 +27,11 @@ final class ShaleConfigStore {
     func start() {
         guard !started else { return }
         started = true
+        if ProcessInfo.processInfo.environment["SHALE_RESET_CONFIG"] == "1" {
+            resetToDefaults()
+            startWatching()
+            return
+        }
         if let data = try? Data(contentsOf: configURL),
            let loaded = try? ShaleConfig.decode(data) {
             applyToDefaults(loaded.sanitized())

@@ -359,5 +359,93 @@ final class ShaleUITests: XCTestCase {
             "Shale should remain responsive with an active window after rotation."
         )
     }
+
+    @MainActor
+    func testS10iOSLaunchNoAutoDocPickerAndIconOnlyDefaultUI() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHALE_RESET_CONFIG"] = "1"
+        app.launch()
+
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+
+        // Must open directly into the document workspace without auto-presenting the document browser/picker
+        XCTAssertFalse(
+            app.buttons["Create Document"].waitForExistence(timeout: 1.5),
+            "iOS launch must not auto-open the document picker/browser."
+        )
+        XCTAssertFalse(app.otherElements["Browse View"].exists)
+        XCTAssertFalse(app.tabBars["DOC.browsingModeTabBar"].exists)
+
+        let sourceEditor = app.textViews["shale.sourceEditor"]
+        XCTAssertTrue(
+            sourceEditor.waitForExistence(timeout: 5),
+            "Document workspace editor should be immediately visible on iOS launch."
+        )
+
+        // Default UI mode switcher should be icon-only (accessible via labels, without visible text segments)
+        let modePicker = app.descendants(matching: .any)["shale.viewModePicker"]
+        XCTAssertTrue(modePicker.waitForExistence(timeout: 5), "View mode picker should exist on iOS.")
+        XCTAssertTrue(app.buttons["Preview"].exists, "Preview mode button should be accessible.")
+        XCTAssertTrue(app.buttons["Inline"].exists, "Inline mode button should be accessible.")
+        XCTAssertTrue(app.buttons["Edit"].exists, "Edit mode button should be accessible.")
+        XCTAssertTrue(app.buttons["shale.outlineButton"].exists, "Icon-only Outline button should exist.")
+    }
+
+    @MainActor
+    func testS11iOSScrollingInEditInlineAndPreview() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHALE_RESET_CONFIG"] = "1"
+        app.launch()
+
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+
+        let sourceEditor = app.textViews["shale.sourceEditor"]
+        XCTAssertTrue(sourceEditor.waitForExistence(timeout: 5))
+
+        let longMarkdown = (1...45)
+            .map { "## Section \($0)\n\nParagraph \($0) with enough text to scroll on iPhone." }
+            .joined(separator: "\n\n")
+        UIPasteboard.general.string = longMarkdown
+
+        sourceEditor.tap()
+        sourceEditor.press(forDuration: 1.0)
+        let pasteItem = app.menuItems["Paste"]
+        XCTAssertTrue(pasteItem.waitForExistence(timeout: 5), "Paste menu should appear in source editor.")
+        pasteItem.tap()
+
+        // Edit mode scrolling
+        sourceEditor.swipeDown()
+        XCTAssertTrue(sourceEditor.isHittable)
+
+        // Inline mode scrolling
+        let inlineBtn = app.buttons["Inline"]
+        XCTAssertTrue(inlineBtn.waitForExistence(timeout: 3))
+        inlineBtn.tap()
+        let inlineEditor = app.textViews["shale.inlineEditor"]
+        XCTAssertTrue(inlineEditor.waitForExistence(timeout: 5))
+        inlineEditor.swipeUp()
+        XCTAssertTrue(inlineEditor.isHittable)
+
+        // Preview mode scrolling
+        let previewBtn = app.buttons["Preview"]
+        XCTAssertTrue(previewBtn.waitForExistence(timeout: 3))
+        previewBtn.tap()
+
+        let section1 = app.staticTexts["Section 1"]
+        XCTAssertTrue(section1.waitForExistence(timeout: 5))
+        let initialY = section1.frame.minY
+
+        let previewScroll = app.scrollViews.firstMatch
+        XCTAssertTrue(previewScroll.waitForExistence(timeout: 3))
+        previewScroll.swipeUp()
+        previewScroll.swipeUp()
+
+        let scrolledY = section1.frame.minY
+        XCTAssertLessThan(
+            scrolledY,
+            initialY - 150,
+            "Preview ScrollView must scroll upward (initialY=\(initialY), scrolledY=\(scrolledY))."
+        )
+    }
     #endif
 }

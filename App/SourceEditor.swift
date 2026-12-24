@@ -259,6 +259,14 @@ extension SourceEditor: UIViewRepresentable {
     func makeUIView(context: Context) -> NativeSourceTextView {
         let view = NativeSourceTextView()
         view.backgroundColor = .clear
+        view.alwaysBounceVertical = true
+        view.keyboardDismissMode = .interactive
+        view.textContainerInset = UIEdgeInsets(
+            top: contentPadding * 0.75,
+            left: contentPadding,
+            bottom: contentPadding * 0.75,
+            right: contentPadding
+        )
         view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
         if let palette {
             view.textColor = palette.text

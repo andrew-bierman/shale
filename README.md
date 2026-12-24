@@ -38,7 +38,7 @@ Shale syncs Settings bidirectionally with `~/.config/shale/config.json` (on macO
 ```json
 {
   "defaultViewMode": "Split",
-  "toolbarModeStyle": "Minimal Toggle",
+  "toolbarModeStyle": "Compact Icons",
   "showPinButtonInToolbar": true,
   "theme": "System",
   "previewStyle": "GitHub",

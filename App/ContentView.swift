@@ -13,6 +13,15 @@ enum ShaleViewMode: String, CaseIterable, Identifiable, Sendable {
     case split = "Split"
 
     var id: String { rawValue }
+
+    var systemImage: String {
+        switch self {
+        case .preview: "eye"
+        case .inline: "doc.richtext"
+        case .edit: "pencil"
+        case .split: "rectangle.split.2x1"
+        }
+    }
 }
 
 enum ShaleWritingMode: String, CaseIterable, Identifiable, Sendable {
@@ -177,6 +186,8 @@ struct ContentView: View {
     let fileURL: URL?
     var isEditable = true
     var showsOutline = true
+    var onNewDocument: (() -> Void)? = nil
+    var onOpenDocument: (() -> Void)? = nil
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
@@ -186,7 +197,7 @@ struct ContentView: View {
     #endif
     @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewModeRaw = ShaleViewMode.split.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
-    @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyleRaw = ToolbarModeStyle.toggle.rawValue
+    @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyleRaw = ToolbarModeStyle.compactIcons.rawValue
     @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
     @AppStorage(ShaleSettingsKeys.showWordCountFooter) private var showWordCountFooter = true
     @AppStorage(ShaleSettingsKeys.showSectionCollapseChevrons) private var showSectionCollapseChevrons = true
@@ -289,7 +300,7 @@ struct ContentView: View {
     }
 
     private var toolbarModeStyle: ToolbarModeStyle {
-        ToolbarModeStyle(rawValue: toolbarModeStyleRaw) ?? .toggle
+        ToolbarModeStyle(rawValue: toolbarModeStyleRaw) ?? .compactIcons
     }
 
     private var maxReadingWidth: CGFloat? {
@@ -388,14 +399,43 @@ struct ContentView: View {
     #if !os(macOS)
     @ViewBuilder
     private func iosModePicker(canSplit: Bool, modes: [ShaleViewMode]) -> some View {
-        Picker("View Mode", selection: mobileLayoutSelection(canSplit: canSplit)) {
-            ForEach(modes) { mode in
-                Text(mode.rawValue).tag(mode)
+        switch toolbarModeStyle {
+        case .hidden:
+            EmptyView()
+        case .toggle:
+            minimalModeToggleButton
+                .labelStyle(.iconOnly)
+                .accessibilityIdentifier("shale.viewModePicker")
+        case .menu:
+            Picker("View Mode", selection: mobileLayoutSelection(canSplit: canSplit)) {
+                ForEach(modes) { mode in
+                    Label(mode.rawValue, systemImage: mode.systemImage).tag(mode)
+                }
             }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("shale.viewModePicker")
+        case .segmented:
+            Picker("View Mode", selection: mobileLayoutSelection(canSplit: canSplit)) {
+                ForEach(modes) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("shale.viewModePicker")
+        case .compactIcons:
+            Picker("View Mode", selection: mobileLayoutSelection(canSplit: canSplit)) {
+                ForEach(modes) { mode in
+                    Image(systemName: mode.systemImage)
+                        .accessibilityLabel(mode.rawValue)
+                        .tag(mode)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("shale.viewModePicker")
         }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier("shale.viewModePicker")
     }
 
     private func mobileLayoutSelection(canSplit: Bool) -> Binding<ShaleViewMode> {
@@ -683,10 +723,11 @@ struct ContentView: View {
 
                 detail
                     .safeAreaInset(edge: .top, spacing: 0) {
-                        if writingMode != .zen, !usesPrincipalModePicker {
+                        if writingMode != .zen, !usesPrincipalModePicker, toolbarModeStyle != .hidden {
                             iosModePicker(canSplit: canSplit, modes: modes)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity)
                                 .background(.bar)
                         }
                     }
@@ -724,6 +765,15 @@ struct ContentView: View {
                                     Picker("Theme", selection: themeSelection) {
                                         ForEach(ShaleTheme.allCases) { theme in
                                             Text(theme.rawValue).tag(theme)
+                                        }
+                                    }
+                                    if onNewDocument != nil || onOpenDocument != nil {
+                                        Divider()
+                                        if let onNewDocument {
+                                            Button("New Document", systemImage: "doc.badge.plus", action: onNewDocument)
+                                        }
+                                        if let onOpenDocument {
+                                            Button("Open File…", systemImage: "folder", action: onOpenDocument)
                                         }
                                     }
                                     Divider()

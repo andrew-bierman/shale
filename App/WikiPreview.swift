@@ -34,11 +34,19 @@ final class DocumentEditors {
 struct DocumentWorkspace: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
+    var onNewDocument: (() -> Void)? = nil
+    var onOpenDocument: (() -> Void)? = nil
 
     @State private var owner = UUID()
 
     var body: some View {
-        ContentView(document: $document, fileURL: fileURL, isEditable: DocumentEditors.shared.canWrite(owner, at: fileURL))
+        ContentView(
+            document: $document,
+            fileURL: fileURL,
+            isEditable: DocumentEditors.shared.canWrite(owner, at: fileURL),
+            onNewDocument: onNewDocument,
+            onOpenDocument: onOpenDocument
+        )
             .onChange(of: fileURL, initial: true) { _, url in
                 DocumentEditors.shared.unregister(owner)
                 if let url { DocumentEditors.shared.register(owner, at: url) }
