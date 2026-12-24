@@ -66,6 +66,10 @@ final class DocumentFileWatcher {
         conflictDiskText = nil
     }
 
+    func reportConflict(diskText: String) {
+        conflictDiskText = diskText
+    }
+
     func stop() {
         debounceTask?.cancel()
         debounceTask = nil
@@ -134,7 +138,7 @@ final class DocumentFileWatcher {
             return String(data: data, encoding: .utf8)
         }.value
 
-        guard let incoming, let currentText = currentTextProvider?() else { return }
+        guard watchedURL == url, let incoming, let currentText = currentTextProvider?() else { return }
 
         switch ExternalFileSyncPolicy.evaluate(
             lastDiskText: lastDiskText,

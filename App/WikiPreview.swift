@@ -34,8 +34,14 @@ final class DocumentEditors {
 struct DocumentWorkspace: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
+    var savedText: String? = nil
+    var externalConflictDiskText: String? = nil
     var onNewDocument: (() -> Void)? = nil
     var onOpenDocument: (() -> Void)? = nil
+    var onSaveDocument: (() -> Void)? = nil
+    var onExternalReload: ((String) -> Void)? = nil
+    var onExternalConflictChange: ((Bool) -> Void)? = nil
+    var onKeepLocalEdits: ((String) -> Void)? = nil
 
     @State private var owner = UUID()
 
@@ -44,8 +50,14 @@ struct DocumentWorkspace: View {
             document: $document,
             fileURL: fileURL,
             isEditable: DocumentEditors.shared.canWrite(owner, at: fileURL),
+            savedText: savedText,
+            externalConflictDiskText: externalConflictDiskText,
             onNewDocument: onNewDocument,
-            onOpenDocument: onOpenDocument
+            onOpenDocument: onOpenDocument,
+            onSaveDocument: onSaveDocument,
+            onExternalReload: onExternalReload,
+            onExternalConflictChange: onExternalConflictChange,
+            onKeepLocalEdits: onKeepLocalEdits
         )
             .onChange(of: fileURL, initial: true) { _, url in
                 DocumentEditors.shared.unregister(owner)
@@ -135,7 +147,9 @@ struct WikiPreview: View {
         opening = true
         Task { @MainActor in
             defer { opening = false }
-            let scope = folder.map(FolderScope.init)
+            #if os(iOS)
+            let scope = folder.map(FileAccessScope.init)
+            #endif
             switch WikiLinkResolver.resolve(token, from: fileURL, folder: folder) {
             case .found(let url):
                 guard !DocumentEditors.shared.isOpen(url) else {
@@ -186,75 +200,21 @@ struct WikiPreview: View {
     }
 }
 
-private final class FolderScope {
-    let url: URL
-    private let didStartAccess: Bool
-
-    init(_ url: URL) {
-        self.url = url
-        didStartAccess = url.startAccessingSecurityScopedResource()
-    }
-
-    deinit {
-        if didStartAccess { url.stopAccessingSecurityScopedResource() }
-    }
-}
-
 #if os(iOS)
-import UIKit
-import os
-
-private final class SiblingMarkdownFile: UIDocument {
-    // UIDocument loads and serializes on its coordinated I/O queue.
-    private let contents = OSAllocatedUnfairLock(initialState: MarkdownDocument())
-
-    var markdown: MarkdownDocument {
-        get { contents.withLock { $0 } }
-        set {
-            contents.withLock { $0 = newValue }
-            updateChangeCount(.done)
-        }
-    }
-
-    @MainActor
-    func openForEditing() async -> Bool {
-        await withCheckedContinuation { continuation in
-            open(completionHandler: { continuation.resume(returning: $0) })
-        }
-    }
-
-    @MainActor
-    func saveAndClose() async -> Bool {
-        await withCheckedContinuation { continuation in
-            close(completionHandler: { continuation.resume(returning: $0) })
-        }
-    }
-
-    override func load(fromContents contents: Any, ofType typeName: String?) throws {
-        guard let data = contents as? Data else { throw CocoaError(.fileReadCorruptFile) }
-        let document = try MarkdownDocument(utf8Data: data)
-        self.contents.withLock { $0 = document }
-    }
-
-    override func contents(forType typeName: String) throws -> Any {
-        contents.withLock { $0.utf8Data }
-    }
-}
-
 @MainActor @Observable
 private final class OpenMarkdownSibling: Identifiable {
     let id = UUID()
-    let file: SiblingMarkdownFile
-    private let scope: FolderScope?
+    let file: MarkdownFile
+    private let scope: FileAccessScope?
     var document = MarkdownDocument() {
         didSet {
             if !document.text.utf16.elementsEqual(file.markdown.text.utf16) { file.markdown = document }
         }
     }
 
-    init(url: URL, scope: FolderScope?) {
+    init(url: URL, scope: FileAccessScope?) {
         self.scope = scope
-        file = SiblingMarkdownFile(fileURL: url)
+        file = MarkdownFile(fileURL: url)
     }
 }
 

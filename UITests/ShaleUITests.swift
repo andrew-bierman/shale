@@ -63,10 +63,25 @@ final class ShaleUITests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        #if os(iOS)
+        XCUIDevice.shared.orientation = .portrait
+        #endif
         if let testDirectory {
             try? FileManager.default.removeItem(at: testDirectory)
         }
         testDirectory = nil
+    }
+
+    @MainActor
+    private func waitForCondition(timeout: TimeInterval = 5.0, condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() {
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return condition()
     }
 
     #if os(macOS)
@@ -89,18 +104,6 @@ final class ShaleUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "Shale should launch into the foreground.")
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 8), "Expected document window on macOS.")
         return (app, fixtureURL, configURL)
-    }
-
-    @MainActor
-    private func waitForCondition(timeout: TimeInterval = 5.0, condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if condition() {
-                return true
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        }
-        return condition()
     }
 
     @MainActor
@@ -148,6 +151,9 @@ final class ShaleUITests: XCTestCase {
     @MainActor
     func testS2ViewModeShortcuts() throws {
         let (app, _, _) = try launchMacApp()
+
+        // Establish scene focus before sending hardware keyboard shortcuts.
+        sourceEditor.tap()
 
         // Cmd-1: Preview
         app.typeKey("1", modifierFlags: .command)
@@ -331,6 +337,48 @@ final class ShaleUITests: XCTestCase {
     #endif
 
     #if os(iOS)
+    /// Launches into `fixture.md` in the test directory, the way opening a file in place does.
+    @MainActor
+    private func launchIOSApp(
+        fixtureContent: String = fixtureMarkdown,
+        orientation: UIDeviceOrientation = .portrait
+    ) throws -> (app: XCUIApplication, fixtureURL: URL) {
+        XCUIDevice.shared.orientation = orientation
+        let dir = try XCTUnwrap(testDirectory)
+        let fixtureURL = dir.appendingPathComponent("fixture.md")
+        try Data(fixtureContent.utf8).write(to: fixtureURL, options: .atomic)
+
+        let app = XCUIApplication()
+        app.launchEnvironment["SHALE_RESET_CONFIG"] = "1"
+        app.launchEnvironment["SHALE_OPEN_FILE"] = fixtureURL.path
+        app.launch()
+
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "Shale should launch into the foreground.")
+        return (app, fixtureURL)
+    }
+
+    /// Waits for the source editor to show the fixture, which loads just after the window appears.
+    @MainActor
+    private func loadedSourceEditor(in app: XCUIApplication) -> XCUIElement {
+        let sourceEditor = app.textViews["shale.sourceEditor"]
+        XCTAssertTrue(sourceEditor.waitForExistence(timeout: 8), "Source editor should be visible.")
+        XCTAssertTrue(
+            waitForCondition(timeout: 8.0) { (sourceEditor.value as? String)?.contains("Shale E2E Fixture") == true },
+            "The file named by SHALE_OPEN_FILE should load into the editor."
+        )
+        return sourceEditor
+    }
+
+    private func diskText(_ url: URL) -> String {
+        (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    }
+
+    @MainActor
+    private func previewIsVisible(in app: XCUIApplication) -> Bool {
+        app.descendants(matching: .any).matching(identifier: "shale.previewPane").firstMatch.exists
+            || app.staticTexts["Feature Matrix"].exists
+    }
+
     @MainActor
     func testS9iOSAndiPadOSDocumentAndRotation() throws {
         let app = XCUIApplication()
@@ -388,7 +436,14 @@ final class ShaleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Preview"].exists, "Preview mode button should be accessible.")
         XCTAssertTrue(app.buttons["Inline"].exists, "Inline mode button should be accessible.")
         XCTAssertTrue(app.buttons["Edit"].exists, "Edit mode button should be accessible.")
-        XCTAssertTrue(app.buttons["shale.outlineButton"].exists, "Icon-only Outline button should exist.")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertFalse(
+                app.buttons["shale.outlineButton"].exists,
+                "iPad regular width shows the inline outline instead of the compact Outline button."
+            )
+        } else {
+            XCTAssertTrue(app.buttons["shale.outlineButton"].exists, "Icon-only Outline button should exist.")
+        }
     }
 
     @MainActor
@@ -446,6 +501,169 @@ final class ShaleUITests: XCTestCase {
             initialY - 150,
             "Preview ScrollView must scroll upward (initialY=\(initialY), scrolledY=\(scrolledY))."
         )
+    }
+
+    @MainActor
+    private func focusAndType(_ text: String, in editor: XCUIElement, app: XCUIApplication) {
+        editor.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 2.0) {
+            editor.tap()
+        }
+        app.typeText(text)
+    }
+
+    @MainActor
+    func testS12iOSAutosavesOpenedFileInPlaceAndReloadsExternalEdits() throws {
+        let (app, fixtureURL) = try launchIOSApp()
+        let sourceEditor = loadedSourceEditor(in: app)
+
+        // Typing is written back to the opened file without any explicit save.
+        focusAndType("ShaleAutosaveMarker", in: sourceEditor, app: app)
+        XCTAssertTrue(
+            waitForCondition(timeout: 10.0) { diskText(fixtureURL).contains("ShaleAutosaveMarker") },
+            "Edits should autosave in place to the opened file."
+        )
+        let saved = diskText(fixtureURL)
+        XCTAssertTrue(saved.contains("# Shale E2E Fixture"), "Autosave must keep the start of the document.")
+        XCTAssertTrue(saved.contains("Parse --> Preview[Preview Pane]"), "Autosave must keep the end of the document.")
+
+        // Let the file watcher settle on the saved text before an external writer appends.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        let handle = try FileHandle(forWritingTo: fixtureURL)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("\n\n## External Reload Heading\n".utf8))
+        try handle.close()
+        let external = diskText(fixtureURL)
+
+        XCTAssertTrue(
+            waitForCondition(timeout: 10.0) {
+                (sourceEditor.value as? String)?.contains("External Reload Heading") == true
+            },
+            "An external write should reload into the editor once local edits are saved."
+        )
+        XCTAssertFalse(
+            app.buttons["Keep Local Edits"].exists,
+            "A saved document must reload without raising a conflict."
+        )
+
+        // A reload is not an edit: the external text must not be overwritten by a stale autosave.
+        RunLoop.current.run(until: Date().addingTimeInterval(2.0))
+        XCTAssertEqual(diskText(fixtureURL), external, "Reloading from disk must not rewrite the file.")
+
+        // Local edits + an external disk change must raise the conflict banner and block autosave.
+        focusAndType("Z ", in: sourceEditor, app: app)
+        let conflictHandle = try FileHandle(forWritingTo: fixtureURL)
+        try conflictHandle.seekToEnd()
+        try conflictHandle.write(contentsOf: Data("\n\n## External Conflict Heading\n".utf8))
+        try conflictHandle.close()
+        let externalConflict = diskText(fixtureURL)
+        XCTAssertTrue(externalConflict.contains("External Conflict Heading"), "FileHandle write should be on disk.")
+
+        let keepLocalButton = app.buttons["shale.conflictBanner.keepLocal"]
+        XCTAssertTrue(
+            keepLocalButton.waitForExistence(timeout: 5.0),
+            "External disk edit while local edits are unsaved should show the conflict banner."
+        )
+        // Wait longer than the 800ms autosave delay to prove autosave does not clobber disk.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertEqual(
+            diskText(fixtureURL),
+            externalConflict,
+            "Autosave must not overwrite an external change while the conflict banner is showing."
+        )
+
+        // Choosing Keep Local Edits resolves the conflict and persists the local edits.
+        keepLocalButton.tap()
+        XCTAssertTrue(
+            waitForCondition(timeout: 10.0) {
+                let text = diskText(fixtureURL)
+                return text.contains("Z ") && !text.contains("External Conflict Heading")
+            },
+            "Keep Local Edits should persist local edits to disk."
+        )
+        XCTAssertFalse(keepLocalButton.exists, "Keep Local Edits should dismiss the conflict banner.")
+        XCTAssertEqual(app.webViews.count, 0, "Shale must remain pure native without WKWebView.")
+    }
+
+    @MainActor
+    func testS13iPadHardwareKeyboardShortcutsSwitchModesAndSave() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Hardware keyboard shortcuts are covered on iPad.")
+        let (app, fixtureURL) = try launchIOSApp(orientation: .landscapeLeft)
+        let sourceEditor = loadedSourceEditor(in: app)
+        let inlineEditor = app.textViews["shale.inlineEditor"]
+
+        // Establish scene focus before sending hardware keyboard shortcuts.
+        sourceEditor.tap()
+
+        // Cmd-1: Preview
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(waitForCondition(timeout: 5.0) { !sourceEditor.exists }, "Cmd-1 should hide the source editor.")
+        XCTAssertTrue(waitForCondition(timeout: 5.0) { previewIsVisible(in: app) }, "Cmd-1 should show the preview.")
+
+        // Cmd-4: Inline editor
+        app.typeKey("4", modifierFlags: .command)
+        XCTAssertTrue(inlineEditor.waitForExistence(timeout: 5), "Cmd-4 should show the inline editor.")
+
+        // Cmd-3: Split shows the editor beside the preview in regular width
+        app.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(sourceEditor.waitForExistence(timeout: 5), "Cmd-3 should show the source editor.")
+        XCTAssertTrue(waitForCondition(timeout: 5.0) { previewIsVisible(in: app) }, "Cmd-3 should keep the preview visible.")
+
+        // Cmd-2: Edit only, then Cmd-S saves in place
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(sourceEditor.waitForExistence(timeout: 5), "Cmd-2 should show the source editor.")
+        XCTAssertFalse(inlineEditor.exists, "Cmd-2 should leave the inline editor.")
+        sourceEditor.tap()
+        app.typeText("ShaleCommandSaveMarker")
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(
+            waitForCondition(timeout: 10.0) { diskText(fixtureURL).contains("ShaleCommandSaveMarker") },
+            "Cmd-S should persist edits to the opened file."
+        )
+        XCTAssertFalse(app.alerts.firstMatch.exists, "Saving an opened file should not raise an error.")
+        XCTAssertEqual(app.state, .runningForeground)
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    @MainActor
+    func testS14iPadOutlineSidebarSplitViewAndRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "The inline outline sidebar needs regular width.")
+        let (app, _) = try launchIOSApp(orientation: .landscapeLeft)
+        let sourceEditor = loadedSourceEditor(in: app)
+
+        // Regular width keeps the outline inline, so the compact Outline button is not needed.
+        let diagramHeading = app.buttons["shale.outlineHeading.diagram"]
+        XCTAssertTrue(diagramHeading.waitForExistence(timeout: 8), "The inline outline should list the fixture headings.")
+        XCTAssertFalse(app.buttons["shale.outlineButton"].exists, "iPad should not fall back to the compact Outline sheet.")
+
+        // The default Split mode shows the editor beside the preview, and the picker offers it.
+        XCTAssertTrue(app.descendants(matching: .any)["shale.viewModePicker"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Split"].exists, "Regular width should offer Split mode.")
+        XCTAssertTrue(waitForCondition(timeout: 5.0) { previewIsVisible(in: app) }, "Split should show the preview pane.")
+
+        diagramHeading.tap()
+        XCTAssertTrue(
+            waitForCondition(timeout: 5.0) { diagramHeading.isSelected },
+            "Choosing an outline heading should select it."
+        )
+
+        // Preview only, then back to Split, by touch.
+        app.buttons["Preview"].tap()
+        XCTAssertTrue(waitForCondition(timeout: 5.0) { !sourceEditor.exists }, "Preview mode should hide the source editor.")
+        app.buttons["Split"].tap()
+        XCTAssertTrue(sourceEditor.waitForExistence(timeout: 5), "Split mode should restore the source editor.")
+
+        // Rotation keeps the document, the outline, and the editor.
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(diagramHeading.waitForExistence(timeout: 5), "The outline should survive rotation to portrait.")
+        XCTAssertTrue(
+            waitForCondition(timeout: 5.0) { (sourceEditor.value as? String)?.contains("Shale E2E Fixture") == true },
+            "The opened document should survive rotation."
+        )
+        XCTAssertTrue(sourceEditor.isHittable, "The source editor should remain interactive after rotation.")
+        XCTAssertTrue(waitForCondition(timeout: 5.0) { previewIsVisible(in: app) }, "Split preview should survive rotation.")
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertEqual(app.webViews.count, 0, "Shale must remain pure native without WKWebView.")
     }
     #endif
 }

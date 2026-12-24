@@ -85,6 +85,10 @@ private struct ShaleToggleSidebarActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+private struct ShaleSaveActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 extension FocusedValues {
     var shaleWritingMode: Binding<ShaleWritingMode>? {
         get { self[ShaleWritingModeKey.self] }
@@ -150,6 +154,11 @@ extension FocusedValues {
         get { self[ShaleToggleSidebarActionKey.self] }
         set { self[ShaleToggleSidebarActionKey.self] = newValue }
     }
+
+    var shaleSaveAction: (() -> Void)? {
+        get { self[ShaleSaveActionKey.self] }
+        set { self[ShaleSaveActionKey.self] = newValue }
+    }
 }
 
 enum DocumentAction: Hashable, CaseIterable {
@@ -186,8 +195,19 @@ struct ContentView: View {
     let fileURL: URL?
     var isEditable = true
     var showsOutline = true
+    /// The text an owner that saves outside `DocumentGroup` last read from or wrote to `fileURL`.
+    var savedText: String? = nil
+    /// Non-nil when a pre-save check detected an external conflict before the watcher debounce fired.
+    var externalConflictDiskText: String? = nil
     var onNewDocument: (() -> Void)? = nil
     var onOpenDocument: (() -> Void)? = nil
+    var onSaveDocument: (() -> Void)? = nil
+    /// Called with text reloaded from disk just before it replaces the document.
+    var onExternalReload: ((String) -> Void)? = nil
+    /// Called when the file watcher's unresolved conflict state changes.
+    var onExternalConflictChange: ((Bool) -> Void)? = nil
+    /// Called when the user resolves a conflict by choosing to keep local edits.
+    var onKeepLocalEdits: ((String) -> Void)? = nil
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
@@ -508,6 +528,19 @@ struct ContentView: View {
             .focusedSceneValue(\.shaleUnfoldAllAction, unfoldAllAction)
             .focusedSceneValue(\.shaleToggleTitleBarAction, { hideTitleBar.toggle() })
             .focusedSceneValue(\.shaleToggleSidebarAction, toggleSidebarAction)
+            .focusedSceneValue(\.shaleSaveAction, onSaveDocument)
+            .onChange(of: savedText) {
+                // Our own write is not an external change; keep it from raising a conflict.
+                if let savedText { fileWatcher.recordSavedOrLoaded(text: savedText) }
+            }
+            .onChange(of: externalConflictDiskText) {
+                if let externalConflictDiskText {
+                    fileWatcher.reportConflict(diskText: externalConflictDiskText)
+                }
+            }
+            .onChange(of: fileWatcher.conflictDiskText != nil) { _, hasConflict in
+                onExternalConflictChange?(hasConflict)
+            }
     }
 
     private func snapTopRightAction() {
@@ -767,8 +800,11 @@ struct ContentView: View {
                                             Text(theme.rawValue).tag(theme)
                                         }
                                     }
-                                    if onNewDocument != nil || onOpenDocument != nil {
+                                    if onNewDocument != nil || onOpenDocument != nil || onSaveDocument != nil {
                                         Divider()
+                                        if let onSaveDocument {
+                                            Button(fileURL == nil ? "Save…" : "Save", systemImage: "square.and.arrow.down", action: onSaveDocument)
+                                        }
                                         if let onNewDocument {
                                             Button("New Document", systemImage: "doc.badge.plus", action: onNewDocument)
                                         }
@@ -885,14 +921,19 @@ struct ContentView: View {
                     Label("This file changed on disk while you have unsaved edits.", systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("shale.conflictBanner")
                     Spacer()
                     Button("Keep Local Edits") {
+                        let diskText = fileWatcher.conflictDiskText
                         fileWatcher.keepLocalEdits()
+                        if let diskText { onKeepLocalEdits?(diskText) }
                     }
+                    .accessibilityIdentifier("shale.conflictBanner.keepLocal")
                     Button("Reload from Disk") {
                         fileWatcher.acceptDiskReload()
                     }
                     .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("shale.conflictBanner.reloadFromDisk")
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -1346,6 +1387,7 @@ struct ContentView: View {
             alwaysAsk: externalReloadBehavior == .alwaysAsk,
             currentText: { document.text },
             onReload: { newText in
+                onExternalReload?(newText)
                 document.text = newText
             }
         )
