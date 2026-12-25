@@ -311,7 +311,12 @@ private struct IOSDocumentRootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
-                Task { @MainActor in await session.save() }
+                // UIDocument's own background save is off, so ask for the time to finish this one.
+                let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Save document")
+                Task { @MainActor in
+                    await session.save()
+                    UIApplication.shared.endBackgroundTask(backgroundTask)
+                }
             }
         }
         .task {

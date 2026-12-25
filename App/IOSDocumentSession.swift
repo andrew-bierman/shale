@@ -24,6 +24,8 @@ final class FileAccessScope {
 final class MarkdownFile: UIDocument {
     // UIDocument loads and serializes on its coordinated I/O queue.
     private let contents = OSAllocatedUnfairLock(initialState: MarkdownDocument())
+    // UIDocument doesn't promise to call `save` on the main actor.
+    private let autosaveSuspended = OSAllocatedUnfairLock(initialState: false)
 
     var markdown: MarkdownDocument {
         get { contents.withLock { $0 } }
@@ -31,6 +33,28 @@ final class MarkdownFile: UIDocument {
             contents.withLock { $0 = newValue }
             updateChangeCount(.done)
         }
+    }
+
+    /// Refuses the saves UIDocument starts by itself, on a timer and when the app leaves the
+    /// foreground. They overwrite the file without checking whether someone else changed it.
+    /// `saveNow()` still writes.
+    var isAutosaveSuspended: Bool {
+        get { autosaveSuspended.withLock { $0 } }
+        set { autosaveSuspended.withLock { $0 = newValue } }
+    }
+
+    // Guarding `autosave(completionHandler:)` is not enough: when the app moves to the background,
+    // UIKit calls this method directly.
+    override func save(
+        to url: URL,
+        for saveOperation: UIDocument.SaveOperation,
+        completionHandler: ((Bool) -> Void)? = nil
+    ) {
+        guard !isAutosaveSuspended else {
+            completionHandler?(false)
+            return
+        }
+        super.save(to: url, for: saveOperation, completionHandler: completionHandler)
     }
 
     /// Takes text that is already on disk without marking the document as edited.
@@ -51,7 +75,8 @@ final class MarkdownFile: UIDocument {
     func saveNow() async -> Bool {
         guard hasUnsavedChanges else { return true }
         return await withCheckedContinuation { continuation in
-            save(to: fileURL, for: .forOverwriting, completionHandler: { continuation.resume(returning: $0) })
+            // `super` skips the autosave guard: the caller has already checked for conflicts.
+            super.save(to: fileURL, for: .forOverwriting, completionHandler: { continuation.resume(returning: $0) })
         }
     }
 
@@ -134,6 +159,8 @@ final class IOSDocumentSession {
             return
         }
         self.scope = nextScope
+        // This session saves the file itself, after checking the disk for conflicts.
+        opened.isAutosaveSuspended = true
         file = opened
         fileURL = url
         hasExternalConflict = false
@@ -303,7 +330,10 @@ final class IOSDocumentSession {
             return false
         }
         guard await save() else { return false }
+        // Closing writes anything typed since that save through UIDocument's autosave.
+        file.isAutosaveSuspended = false
         guard await file.saveAndClose() else {
+            file.isAutosaveSuspended = true
             errorMessage = "Shale couldn’t close “\(file.fileURL.lastPathComponent)”. Your changes are still in the editor."
             return false
         }

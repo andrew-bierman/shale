@@ -185,15 +185,26 @@ final class NativeChromeUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Outline"].waitForExistence(timeout: 5), "The sidebar should be titled Outline.")
         XCTAssertTrue(eventually { heading.exists && heading.isHittable }, "The sidebar should list the headings.")
 
-        // The system owns this button, so match either its identifier or its Show/Hide Sidebar label.
-        let toggle = app.navigationBars.buttons.matching(
+        // The system owns this button, and a hidden sidebar can keep its own copy, so tap the reachable one.
+        let toggles = app.buttons.matching(
             NSPredicate(format: "identifier == 'ToggleSidebar' OR label CONTAINS[c] 'sidebar'")
-        ).firstMatch
-        tapWhenReady(toggle, "The system sidebar button should be available.")
+        )
+        func tapSidebarToggle(_ message: String) {
+            var reachable: XCUIElement?
+            _ = eventually(10) {
+                reachable = toggles.allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+                return reachable != nil
+            }
+            guard let reachable else {
+                return XCTFail("\(message) Buttons: \(app.buttons.allElementsBoundByIndex.map(\.label))")
+            }
+            reachable.tap()
+        }
+        tapSidebarToggle("The system sidebar button should be available.")
         XCTAssertTrue(eventually { !heading.exists || !heading.isHittable }, "The sidebar should collapse.")
         XCTAssertTrue(editor.isHittable, "The document should stay visible without the sidebar.")
 
-        tapWhenReady(toggle, "The sidebar button should stay available while the sidebar is collapsed.")
+        tapSidebarToggle("The sidebar button should stay available while the sidebar is collapsed.")
         XCTAssertTrue(eventually { heading.exists && heading.isHittable }, "The sidebar should come back.")
     }
 
@@ -268,6 +279,13 @@ final class NativeChromeUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         XCTAssertEqual(contents(of: file), external, "An unresolved conflict must not overwrite the file.")
         XCTAssertTrue((editor.value as? String)?.contains(localText) == true, "Local edits should stay in the editor.")
+
+        // UIDocument saves by itself when the app leaves the foreground. That must not bypass the conflict.
+        XCUIDevice.shared.press(.home)
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        XCTAssertEqual(contents(of: file), external, "Backgrounding must not overwrite a conflicting file.")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
 
         tapWhenReady(conflictMenu, "The conflict menu should be tappable.")
         tapWhenReady(app.buttons["Reload from Disk"], "The conflict menu should offer Reload from Disk.")
