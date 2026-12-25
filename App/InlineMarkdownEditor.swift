@@ -28,6 +28,9 @@ final class InlineEditorAccess {
     #else
     fileprivate weak var view: InlineMobileTextView?
     #endif
+    // Lives here, not on the coordinator: the coordinator is recreated whenever the
+    // editor is torn down, which would re-fire an already handled focus request.
+    fileprivate var handledFocus: UUID?
 
     var isFocused: Bool {
         view?.editorFocused ?? false
@@ -209,6 +212,10 @@ struct InlineMarkdownEditor: NSViewRepresentable {
         editor.setAccessibilityLabel("Inline Markdown Editor")
         editor.string = text
         editor.delegate = context.coordinator
+        let coordinator = context.coordinator
+        editor.onCompositionEnd = { [weak editor, weak coordinator] in
+            if let editor { coordinator?.compositionEnded(in: editor) }
+        }
 
         access.view = editor
         scroll.documentView = editor
@@ -236,6 +243,12 @@ struct InlineMarkdownEditor: NSViewRepresentable {
                 in: NSRange(location: 0, length: editor.string.utf16.count),
                 with: text
             )
+            // The editor's recorded undo ranges describe the replaced text. The undo
+            // manager is shared with the window, so only drop the editor's own actions.
+            if let storage = editor.textStorage {
+                editor.undoManager?.removeAllActions(withTarget: storage)
+            }
+            editor.undoManager?.removeAllActions(withTarget: editor)
             let maxLen = text.utf16.count
             let clamped = selections.map { val -> NSValue in
                 let r = val.rangeValue
@@ -256,8 +269,8 @@ struct InlineMarkdownEditor: NSViewRepresentable {
             scroll.reflectScrolledClipView(scroll.contentView)
         }
 
-        if let focusRequest, context.coordinator.handledFocus != focusRequest {
-            context.coordinator.handledFocus = focusRequest
+        if let focusRequest, access.handledFocus != focusRequest {
+            access.handledFocus = focusRequest
             Task { @MainActor [weak editor] in
                 editor?.focusEditor()
             }
@@ -268,7 +281,6 @@ struct InlineMarkdownEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
         var isSyncing = false
-        var handledFocus: UUID?
 
         init(text: Binding<String>) {
             self.text = text
@@ -280,6 +292,18 @@ struct InlineMarkdownEditor: NSViewRepresentable {
                 text.wrappedValue = editor.string
             }
             editor.applyInlineStyling()
+        }
+
+        /// A composition committed without a text change (e.g. by clicking elsewhere)
+        /// sends no `textDidChange`, so push the committed text to the binding here.
+        func compositionEnded(in editor: InlineMacTextView) {
+            guard !isSyncing, !editor.hasMarkedText() else { return }
+            if !editor.string.utf16.elementsEqual(text.wrappedValue.utf16) {
+                text.wrappedValue = editor.string
+            }
+            Task { @MainActor [weak editor] in
+                editor?.applyInlineStyling()
+            }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -302,7 +326,17 @@ final class InlineMacTextView: NSTextView {
     private let highlighter = CodeFenceHighlighter()
     private var foldedStartLines: Set<Int> = []
 
+    var onCompositionEnd: (() -> Void)?
+
     var editorFocused: Bool { window?.firstResponder === self }
+
+    override func unmarkText() {
+        // AppKit also sends this with nothing marked; only a real composition end may
+        // push the editor text, or a stale editor could overwrite an external change.
+        let wasComposing = hasMarkedText()
+        super.unmarkText()
+        if wasComposing { onCompositionEnd?() }
+    }
 
     func focusEditor() {
         window?.makeFirstResponder(self)
@@ -405,7 +439,7 @@ final class InlineMacTextView: NSTextView {
     }
 
     func applyFormat(_ action: MarkdownFormatAction) {
-        guard isEditable else { return }
+        guard isEditable, !hasMarkedText() else { return }
         let edit = MarkdownFormatter.apply(action, to: string, selection: selectedRange())
         applyMarkdownEdit(edit)
     }
@@ -681,6 +715,10 @@ struct InlineMarkdownEditor: UIViewRepresentable {
         editor.accessibilityLabel = "Inline Markdown Editor"
         editor.text = text
         editor.delegate = context.coordinator
+        let coordinator = context.coordinator
+        editor.onCompositionEnd = { [weak editor, weak coordinator] in
+            if let editor { coordinator?.compositionEnded(in: editor) }
+        }
         access.view = editor
         editor.configure(palette: palette, isDark: isDark, options: options)
         editor.applyInlineStyling()
@@ -710,8 +748,8 @@ struct InlineMarkdownEditor: UIViewRepresentable {
         editor.configure(palette: palette, isDark: isDark, options: options)
         editor.applyInlineStyling()
 
-        if let focusRequest, context.coordinator.handledFocus != focusRequest {
-            context.coordinator.handledFocus = focusRequest
+        if let focusRequest, access.handledFocus != focusRequest {
+            access.handledFocus = focusRequest
             Task { @MainActor [weak editor] in
                 editor?.focusEditor()
             }
@@ -722,7 +760,6 @@ struct InlineMarkdownEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var text: Binding<String>
         var isSyncing = false
-        var handledFocus: UUID?
 
         init(text: Binding<String>) {
             self.text = text
@@ -734,6 +771,18 @@ struct InlineMarkdownEditor: UIViewRepresentable {
                 text.wrappedValue = editor.text
             }
             editor.applyInlineStyling()
+        }
+
+        /// A composition committed without a text change (e.g. by tapping elsewhere)
+        /// sends no `textViewDidChange`, so push the committed text to the binding here.
+        func compositionEnded(in editor: InlineMobileTextView) {
+            guard !isSyncing, editor.markedTextRange == nil else { return }
+            if !editor.text.utf16.elementsEqual(text.wrappedValue.utf16) {
+                text.wrappedValue = editor.text
+            }
+            Task { @MainActor [weak editor] in
+                editor?.applyInlineStyling()
+            }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
@@ -756,7 +805,17 @@ final class InlineMobileTextView: UITextView {
     private let highlighter = CodeFenceHighlighter()
     private var foldedStartLines: Set<Int> = []
 
+    var onCompositionEnd: (() -> Void)?
+
     var editorFocused: Bool { isFirstResponder }
+
+    override func unmarkText() {
+        // Only a real composition end may push the editor text; otherwise a stale
+        // editor could overwrite an external change that has not been synced yet.
+        let wasComposing = markedTextRange != nil
+        super.unmarkText()
+        if wasComposing { onCompositionEnd?() }
+    }
 
     func focusEditor() { becomeFirstResponder() }
     func resignEditorFocus() { if isFirstResponder { resignFirstResponder() } }
@@ -776,7 +835,7 @@ final class InlineMobileTextView: UITextView {
     }
 
     func applyFormat(_ action: MarkdownFormatAction) {
-        guard isEditable else { return }
+        guard isEditable, markedTextRange == nil else { return }
         let edit = MarkdownFormatter.apply(action, to: text, selection: selectedRange)
         let ns = text as NSString
         guard edit.range.location >= 0, NSMaxRange(edit.range) <= ns.length else { return }

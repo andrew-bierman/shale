@@ -155,6 +155,7 @@ extension SourceEditor: NSViewRepresentable {
         view.importsGraphics = false
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
         view.drawsBackground = false
         if #available(macOS 15.0, *) {
             view.writingToolsBehavior = .complete
@@ -182,10 +183,11 @@ extension SourceEditor: NSViewRepresentable {
             view.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
         }
         if let palette {
-            view.textColor = palette.text
-            view.insertionPointColor = palette.accent
+            if view.textColor != palette.text { view.textColor = palette.text }
+            if view.insertionPointColor != palette.accent { view.insertionPointColor = palette.accent }
         }
-        view.textContainerInset = NSSize(width: contentPadding, height: contentPadding)
+        let inset = NSSize(width: contentPadding, height: contentPadding)
+        if view.textContainerInset != inset { view.textContainerInset = inset }
         update(view, coordinator: context.coordinator)
     }
 }
@@ -286,10 +288,11 @@ extension SourceEditor: UIViewRepresentable {
     }
 
     func updateUIView(_ view: NativeSourceTextView, context: Context) {
-        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
+        let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
+        if view.font != font { view.font = font }
         if let palette {
-            view.textColor = palette.text
-            view.tintColor = palette.accent
+            if view.textColor != palette.text { view.textColor = palette.text }
+            if view.tintColor != palette.accent { view.tintColor = palette.accent }
         }
         update(view, coordinator: context.coordinator)
     }

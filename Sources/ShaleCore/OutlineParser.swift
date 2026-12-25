@@ -43,7 +43,11 @@ public enum OutlineParser {
         var inHTMLComment = false
 
         for (index, sourceLine) in lines.enumerated() {
-            let content = sourceLine.content
+            var content = sourceLine.content
+            // A UTF-8 byte order mark is not part of the first line's Markdown.
+            if index == 0, content.unicodeScalars.first == "\u{FEFF}" {
+                content = content[content.unicodeScalars.index(after: content.startIndex)...]
+            }
             let line = content.hasSuffix("\r") ? content.dropLast() : content
             if inHTMLComment {
                 // An HTML comment block ends on the first line containing `-->`.
@@ -113,7 +117,7 @@ public enum OutlineParser {
         let lower = title.lowercased()
         var result = ""
         for scalar in lower.unicodeScalars {
-            if CharacterSet.alphanumerics.contains(scalar) {
+            if CharacterSet.alphanumerics.contains(scalar) || scalar == "_" {
                 result.unicodeScalars.append(scalar)
             } else if scalar == " " || scalar == "-" {
                 result.append("-")

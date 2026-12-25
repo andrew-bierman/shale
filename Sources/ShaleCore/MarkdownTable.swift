@@ -26,11 +26,12 @@ extension MarkdownWritingTools {
                 max(width, rows[row].cells[column].text.count)
             }
         }
-        // A header-only table has no body row to advance into from its last header cell.
-        let lastRow = activeRow == rows.count - 1 || (activeRow == 0 && rows.count == 2)
-        let last = lastRow && activeCell == count - 1
+        // Wrapping from a row's final cell skips the delimiter row; with no row to land on
+        // (including a body-less table) the caret is already in the last cell.
+        let followingRow = activeRow == 0 ? 2 : activeRow + 1
+        let last = activeCell == count - 1 && followingRow >= rows.count
         let nextColumn = last ? activeCell : (activeCell + 1) % count
-        let nextRow = last || activeCell + 1 < count ? activeRow : (activeRow == 0 ? 2 : activeRow + 1)
+        let nextRow = last || activeCell + 1 < count ? activeRow : followingRow
         var formatted = ""
         var caret = lines[start].location
         for (row, layout) in rows.enumerated() {
