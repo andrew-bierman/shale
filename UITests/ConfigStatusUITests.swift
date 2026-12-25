@@ -47,29 +47,39 @@ final class IOSConfigStatusUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: end)
     }
 
-    /// Opens Settings the way a user does on iOS and iPadOS: the More menu's last item.
+    /// Opens Settings from the More menu: directly when "Settings…" is on screen, otherwise through the
+    /// Command Palette, which sits at the top of the menu. The menu lists every theme, so on a phone
+    /// "Settings…" can start below the visible part of it, and dragging outside the menu dismisses it.
     @MainActor
     private func openSettings(in app: XCUIApplication) -> XCUIElement {
         let more = app.buttons["More"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 10), "The More menu should be in the navigation bar.")
         more.tap()
 
-        // The menu lists every theme, so on a phone "Settings…" starts below the visible part of it.
-        let settingsItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Settings")).firstMatch
-        _ = settingsItem.waitForExistence(timeout: 3)
-        let menuX = more.frame.midX - 60
-        for _ in 0..<8 {
-            if settingsItem.exists && settingsItem.isHittable { break }
-            dragUp(in: app, x: menuX)
-        }
-        XCTAssertTrue(
-            settingsItem.waitForExistence(timeout: 3),
-            "The More menu should offer Settings. Buttons: \(app.buttons.allElementsBoundByIndex.map { $0.label })"
-        )
-        settingsItem.tap()
-
         let settingsBar = app.navigationBars["Settings"]
-        XCTAssertTrue(settingsBar.waitForExistence(timeout: 8), "Settings should open as a sheet.")
+        let settingsItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Settings")).firstMatch
+        let paletteItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Command Palette")).firstMatch
+        let menuOpened = waitForCondition(timeout: 5.0) { settingsItem.exists || paletteItem.exists }
+        XCTAssertTrue(menuOpened, "The More menu should open. Hierarchy: \(app.debugDescription.prefix(6000))")
+
+        if settingsItem.exists && settingsItem.isHittable {
+            settingsItem.tap()
+        } else {
+            XCTAssertTrue(paletteItem.exists, "The More menu should offer the Command Palette.")
+            paletteItem.tap()
+            let query = app.textFields["command-palette-query"]
+            XCTAssertTrue(query.waitForExistence(timeout: 8), "The Command Palette should open.")
+            query.tap()
+            query.typeText("Settings")
+            let command = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Settings")).firstMatch
+            XCTAssertTrue(command.waitForExistence(timeout: 5), "The Command Palette should offer Settings.")
+            command.tap()
+        }
+
+        XCTAssertTrue(
+            settingsBar.waitForExistence(timeout: 10),
+            "Settings should open as a sheet. Hierarchy: \(app.debugDescription.prefix(6000))"
+        )
         return settingsBar
     }
 
