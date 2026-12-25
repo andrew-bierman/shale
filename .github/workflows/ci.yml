@@ -106,9 +106,18 @@ jobs:
         run: |
           # Ad-hoc signed: the UI test runner cannot launch an unsigned macOS app. Entitlements are
           # dropped so the unsandboxed test build can read the fixture and config paths it is given.
+          # The settings go in an xcconfig because the conditional entitlements setting cannot be
+          # overridden on the command line.
+          XCCONFIG="$RUNNER_TEMP/mac-ui-tests.xcconfig"
+          printf '%s\n' \
+            'CODE_SIGN_IDENTITY = -' \
+            'CODE_SIGN_STYLE = Manual' \
+            'DEVELOPMENT_TEAM =' \
+            'PROVISIONING_PROFILE_SPECIFIER =' \
+            'CODE_SIGN_ENTITLEMENTS =' \
+            'CODE_SIGN_ENTITLEMENTS[sdk=macosx*] =' > "$XCCONFIG"
           xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS,arch=arm64' -jobs 3 \
-            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
-            CODE_SIGN_ENTITLEMENTS= 'CODE_SIGN_ENTITLEMENTS[sdk=macosx*]=' \
+            -xcconfig "$XCCONFIG" \
             -only-testing:ShaleUITests/MacInlineUndoUITests \
             -only-testing:ShaleUITests/MacConfigHoldUITests \
             test
