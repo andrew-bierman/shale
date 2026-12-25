@@ -152,41 +152,31 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = ShaleConfig()
-        defaultViewMode = Self.decodeLenient(c, .defaultViewMode, fallback: d.defaultViewMode)
-        toolbarModeStyle = Self.decodeLenient(c, .toolbarModeStyle, fallback: d.toolbarModeStyle)
-        showOutlineByDefault = Self.decodeLenient(c, .showOutlineByDefault, fallback: d.showOutlineByDefault)
-        showFormattingBarByDefault = Self.decodeLenient(c, .showFormattingBarByDefault, fallback: d.showFormattingBarByDefault)
-        showWordCountFooter = Self.decodeLenient(c, .showWordCountFooter, fallback: d.showWordCountFooter)
-        theme = Self.decodeLenient(c, .theme, fallback: d.theme)
-        fontSize = Self.decodeLenient(c, .fontSize, fallback: d.fontSize)
-        contentPadding = Self.decodeLenient(c, .contentPadding, fallback: d.contentPadding)
-        readingWidth = Self.decodeLenient(c, .readingWidth, fallback: d.readingWidth)
-        lineSpacing = Self.decodeLenient(c, .lineSpacing, fallback: d.lineSpacing)
-        previewStyle = Self.decodeLenient(c, .previewStyle, fallback: d.previewStyle)
-        windowTransparency = Self.decodeLenient(c, .windowTransparency, fallback: d.windowTransparency)
-        vibrancyMaterial = Self.decodeLenient(c, .vibrancyMaterial, fallback: d.vibrancyMaterial)
-        hideInactiveSyntaxMarkers = Self.decodeLenient(c, .hideInactiveSyntaxMarkers, fallback: d.hideInactiveSyntaxMarkers)
-        highlightCodeFencesInline = Self.decodeLenient(c, .highlightCodeFencesInline, fallback: d.highlightCodeFencesInline)
-        showDiagramsDrawerInInline = Self.decodeLenient(c, .showDiagramsDrawerInInline, fallback: d.showDiagramsDrawerInInline)
-        autoLinkPastedURLs = Self.decodeLenient(c, .autoLinkPastedURLs, fallback: d.autoLinkPastedURLs)
-        externalReloadBehavior = Self.decodeLenient(c, .externalReloadBehavior, fallback: d.externalReloadBehavior)
-        floatByDefault = Self.decodeLenient(c, .floatByDefault, fallback: d.floatByDefault)
-        translucentWhenFloating = Self.decodeLenient(c, .translucentWhenFloating, fallback: d.translucentWhenFloating)
-        hideTitleBar = Self.decodeLenient(c, .hideTitleBar, fallback: d.hideTitleBar)
-        titleBarStyle = Self.decodeLenient(c, .titleBarStyle, fallback: d.titleBarStyle)
-        showPinButtonInToolbar = Self.decodeLenient(c, .showPinButtonInToolbar, fallback: d.showPinButtonInToolbar)
-        showSectionCollapseChevrons = Self.decodeLenient(c, .showSectionCollapseChevrons, fallback: d.showSectionCollapseChevrons)
-        repairStreamingMarkdown = Self.decodeLenient(c, .repairStreamingMarkdown, fallback: d.repairStreamingMarkdown)
-    }
-
-    /// Decodes one key, falling back to the default when it is missing, `null`, or holds the wrong
-    /// JSON type, so a single bad value in a hand-edited file does not discard every other setting.
-    private static func decodeLenient<T: Decodable>(
-        _ container: KeyedDecodingContainer<CodingKeys>,
-        _ key: CodingKeys,
-        fallback: T
-    ) -> T {
-        (try? container.decodeIfPresent(T.self, forKey: key)) ?? fallback
+        defaultViewMode = c.decodeLenient(.defaultViewMode, fallback: d.defaultViewMode)
+        toolbarModeStyle = c.decodeLenient(.toolbarModeStyle, fallback: d.toolbarModeStyle)
+        showOutlineByDefault = c.decodeLenient(.showOutlineByDefault, fallback: d.showOutlineByDefault)
+        showFormattingBarByDefault = c.decodeLenient(.showFormattingBarByDefault, fallback: d.showFormattingBarByDefault)
+        showWordCountFooter = c.decodeLenient(.showWordCountFooter, fallback: d.showWordCountFooter)
+        theme = c.decodeLenient(.theme, fallback: d.theme)
+        fontSize = c.decodeLenient(.fontSize, fallback: d.fontSize)
+        contentPadding = c.decodeLenient(.contentPadding, fallback: d.contentPadding)
+        readingWidth = c.decodeLenient(.readingWidth, fallback: d.readingWidth)
+        lineSpacing = c.decodeLenient(.lineSpacing, fallback: d.lineSpacing)
+        previewStyle = c.decodeLenient(.previewStyle, fallback: d.previewStyle)
+        windowTransparency = c.decodeLenient(.windowTransparency, fallback: d.windowTransparency)
+        vibrancyMaterial = c.decodeLenient(.vibrancyMaterial, fallback: d.vibrancyMaterial)
+        hideInactiveSyntaxMarkers = c.decodeLenient(.hideInactiveSyntaxMarkers, fallback: d.hideInactiveSyntaxMarkers)
+        highlightCodeFencesInline = c.decodeLenient(.highlightCodeFencesInline, fallback: d.highlightCodeFencesInline)
+        showDiagramsDrawerInInline = c.decodeLenient(.showDiagramsDrawerInInline, fallback: d.showDiagramsDrawerInInline)
+        autoLinkPastedURLs = c.decodeLenient(.autoLinkPastedURLs, fallback: d.autoLinkPastedURLs)
+        externalReloadBehavior = c.decodeLenient(.externalReloadBehavior, fallback: d.externalReloadBehavior)
+        floatByDefault = c.decodeLenient(.floatByDefault, fallback: d.floatByDefault)
+        translucentWhenFloating = c.decodeLenient(.translucentWhenFloating, fallback: d.translucentWhenFloating)
+        hideTitleBar = c.decodeLenient(.hideTitleBar, fallback: d.hideTitleBar)
+        titleBarStyle = c.decodeLenient(.titleBarStyle, fallback: d.titleBarStyle)
+        showPinButtonInToolbar = c.decodeLenient(.showPinButtonInToolbar, fallback: d.showPinButtonInToolbar)
+        showSectionCollapseChevrons = c.decodeLenient(.showSectionCollapseChevrons, fallback: d.showSectionCollapseChevrons)
+        repairStreamingMarkdown = c.decodeLenient(.repairStreamingMarkdown, fallback: d.repairStreamingMarkdown)
     }
 
     public static func decode(_ data: Data) throws -> ShaleConfig {
@@ -277,5 +267,13 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     private static func sanitizeNumber(_ value: Double, range: ClosedRange<Double>, fallback: Double) -> Double {
         guard value.isFinite else { return fallback }
         return min(max(value, range.lowerBound), range.upperBound)
+    }
+}
+
+private extension KeyedDecodingContainer {
+    /// Decodes one key, falling back to the default when it is missing, `null`, or holds the wrong
+    /// JSON type, so a single bad value in a hand-edited file does not discard every other setting.
+    func decodeLenient<T: Decodable>(_ key: Key, fallback: T) -> T {
+        (try? decodeIfPresent(T.self, forKey: key)) ?? fallback
     }
 }
