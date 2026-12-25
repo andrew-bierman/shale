@@ -5,8 +5,43 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      apple: ${{ steps.filter.outputs.apple }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          # docs/fixtures is read by ShaleCoreTests.
+          filters: |
+            apple:
+              - "App/**"
+              - "QuickLookExtension/**"
+              - "Sources/**"
+              - "Tests/**"
+              - "UITests/**"
+              - "docs/fixtures/**"
+              - "Scripts/**"
+              - "Package.swift"
+              - "Package.resolved"
+              - "project.yml"
+              - ".github/workflows/ci.yml"
+
   verify:
+    needs: changes
+    # Skip only on an explicit "false": pushes and a failed changes job still run.
+    if: ${{ !cancelled() && needs.changes.outputs.apple != 'false' }}
     runs-on: macos-26
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
