@@ -850,7 +850,8 @@ struct ContentView: View {
                 .navigationTitle("Outline")
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 360)
-                .toolbar(removing: writingMode == .zen ? .sidebarToggle : nil)
+                // iOS 26 drops the system toggle once the sidebar is hidden, so the detail has its own.
+                .toolbar(removing: .sidebarToggle)
         } detail: {
             iosDetailContent
                 .navigationBarBackButtonHidden(horizontalSizeClass == .compact)
@@ -923,6 +924,19 @@ struct ContentView: View {
                                 }
                             }
                             .accessibilityIdentifier("shale.outlineButton")
+                        }
+                    }
+                    if showsOutline, horizontalSizeClass != .compact {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button(
+                                columnVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar",
+                                systemImage: "sidebar.leading"
+                            ) {
+                                withAnimation {
+                                    columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+                                }
+                            }
+                            .accessibilityIdentifier("shale.sidebarButton")
                         }
                     }
                     if toolbarModeStyle != .hidden {

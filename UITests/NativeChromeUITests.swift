@@ -185,26 +185,16 @@ final class NativeChromeUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Outline"].waitForExistence(timeout: 5), "The sidebar should be titled Outline.")
         XCTAssertTrue(eventually { heading.exists && heading.isHittable }, "The sidebar should list the headings.")
 
-        // The system owns this button, and a hidden sidebar can keep its own copy, so tap the reachable one.
-        let toggles = app.buttons.matching(
-            NSPredicate(format: "identifier == 'ToggleSidebar' OR label CONTAINS[c] 'sidebar'")
+        let toggle = app.buttons["shale.sidebarButton"]
+        XCTAssertEqual(
+            app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'sidebar'")).count, 1,
+            "There should be one sidebar button, not Shale's and the system's."
         )
-        func tapSidebarToggle(_ message: String) {
-            var reachable: XCUIElement?
-            _ = eventually(10) {
-                reachable = toggles.allElementsBoundByIndex.first { $0.exists && $0.isHittable }
-                return reachable != nil
-            }
-            guard let reachable else {
-                return XCTFail("\(message) Buttons: \(app.buttons.allElementsBoundByIndex.map(\.label))")
-            }
-            reachable.tap()
-        }
-        tapSidebarToggle("The system sidebar button should be available.")
+        tapWhenReady(toggle, "The sidebar button should be available.")
         XCTAssertTrue(eventually { !heading.exists || !heading.isHittable }, "The sidebar should collapse.")
         XCTAssertTrue(editor.isHittable, "The document should stay visible without the sidebar.")
 
-        tapSidebarToggle("The sidebar button should stay available while the sidebar is collapsed.")
+        tapWhenReady(toggle, "The sidebar button should stay available while the sidebar is collapsed.")
         XCTAssertTrue(eventually { heading.exists && heading.isHittable }, "The sidebar should come back.")
     }
 
@@ -286,6 +276,8 @@ final class NativeChromeUITests: XCTestCase {
         XCTAssertEqual(contents(of: file), external, "Backgrounding must not overwrite a conflicting file.")
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        // A tap during the return animation can be lost.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
 
         tapWhenReady(conflictMenu, "The conflict menu should be tappable.")
         tapWhenReady(app.buttons["Reload from Disk"], "The conflict menu should offer Reload from Disk.")
@@ -332,7 +324,8 @@ final class NativeChromeUITests: XCTestCase {
         chooseFromMore("Zen", in: app)
         XCTAssertTrue(exitZen.waitForExistence(timeout: 5), "Zen should keep a way out in the navigation bar.")
         XCTAssertTrue(
-            eventually { !more.exists && !preview.exists && !app.buttons["shale.outlineButton"].exists },
+            eventually { !more.exists && !preview.exists && !app.buttons["shale.outlineButton"].exists
+                && !app.buttons["shale.sidebarButton"].exists },
             "Zen should hide the other toolbar items."
         )
         XCTAssertTrue(app.textViews.firstMatch.exists, "Zen should keep the editor on screen.")
