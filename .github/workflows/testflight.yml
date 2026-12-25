@@ -78,7 +78,68 @@ jobs:
           echo "ASC_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
           printf "%s" "$APP_STORE_CONNECT_API_KEY_BASE64" | tr -d "[:space:]" | base64 --decode > "$KEY_PATH"
 
-          BUILD_NUM="${INPUT_BUILD_NUMBER:-$GITHUB_RUN_NUMBER}"
+          if [ -n "$INPUT_BUILD_NUMBER" ]; then
+            BUILD_NUM="$INPUT_BUILD_NUMBER"
+          else
+            ASC_MAX=$(ASC_KEY_PATH="$KEY_PATH" ASC_KEY_ID="$APP_STORE_CONNECT_API_KEY_ID" ASC_ISSUER_ID="$APP_STORE_CONNECT_ISSUER_ID" python3 - <<'EOF' || echo 0
+          import base64, json, os, subprocess, time, urllib.parse, urllib.request
+
+          def b64url(data: bytes) -> str:
+              return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+          def der_sig_to_raw(der: bytes) -> bytes:
+              if der[0] != 0x30:
+                  raise ValueError("Invalid DER signature")
+              idx = 2 if der[1] < 0x80 else 2 + (der[1] & 0x7F)
+              parts = []
+              for _ in range(2):
+                  if der[idx] != 0x02:
+                      raise ValueError("Invalid DER integer")
+                  length = der[idx + 1]
+                  val = der[idx + 2 : idx + 2 + length].lstrip(b"\x00")
+                  parts.append(val.rjust(32, b"\x00")[-32:])
+                  idx += 2 + length
+              return b"".join(parts)
+
+          now = int(time.time())
+          header = b64url(json.dumps({"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}).encode())
+          payload = b64url(json.dumps({"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 300, "aud": "appstoreconnect-v1"}).encode())
+          signing_input = f"{header}.{payload}".encode("ascii")
+          der_sig = subprocess.check_output(
+              ["openssl", "dgst", "-sha256", "-sign", os.environ["ASC_KEY_PATH"]],
+              input=signing_input,
+          )
+          token = f"{header}.{payload}.{b64url(der_sig_to_raw(der_sig))}"
+          headers = {"Authorization": f"Bearer {token}"}
+
+          def get_json(url: str):
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          apps = get_json("https://api.appstoreconnect.apple.com/v1/apps?filter[bundleId]=com.andrewbierman.shale").get("data", [])
+          if not apps:
+              print(0)
+              raise SystemExit(0)
+          app_id = apps[0]["id"]
+          builds = get_json(f"https://api.appstoreconnect.apple.com/v1/builds?filter[app]={urllib.parse.quote(app_id)}&fields[builds]=version&limit=200").get("data", [])
+          nums = []
+          for b in builds:
+              v = b.get("attributes", {}).get("version", "")
+              if str(v).isdigit():
+                  nums.append(int(v))
+          print(max(nums) if nums else 0)
+          EOF
+            )
+            ASC_NEXT=$(( ${ASC_MAX:-0} + 1 ))
+            OFFSET_NUM=$(( GITHUB_RUN_NUMBER + 100 ))
+            if [ "$ASC_NEXT" -gt "$OFFSET_NUM" ]; then
+              BUILD_NUM="$ASC_NEXT"
+            else
+              BUILD_NUM="$OFFSET_NUM"
+            fi
+            echo "Resolved build number: $BUILD_NUM (ASC max=${ASC_MAX:-0}, run_number+100=$OFFSET_NUM)"
+          fi
           if ! [[ "$BUILD_NUM" =~ ^[0-9]+([.][0-9]+){0,2}$ ]]; then
             echo "::error::Expected a numeric CFBundleVersion"
             exit 1
