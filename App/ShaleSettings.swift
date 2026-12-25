@@ -149,7 +149,17 @@ struct ShaleSettingsView: View {
                 Section("General") { generalControls }
                 Section("Appearance & Layout") { appearanceControls }
                 Section("Inline Editor") { editorControls }
-                Section("Files & Window") { filesWindowControls }
+                Section {
+                    filesWindowControls
+                } header: {
+                    Text("Files & Window")
+                } footer: {
+                    // Says why the config file is being left alone (unreadable, malformed, unwritable).
+                    if let status = ShaleConfigStore.shared.lastStatusMessage {
+                        Text(status)
+                            .accessibilityIdentifier("shale.settings.configStatus")
+                    }
+                }
             }
             .navigationTitle("Settings")
             .toolbar {
@@ -286,6 +296,7 @@ struct ShaleSettingsView: View {
         Toggle("Syntax-Highlight Fenced Code Blocks", isOn: $highlightCodeFencesInline)
         Toggle("Show Diagrams & Math Drawer in Inline Mode", isOn: $showDiagramsDrawerInInline)
         Toggle("Auto-Link Pasted URLs Over Selected Text", isOn: $autoLinkPastedURLs)
+            .accessibilityIdentifier("shale.settings.autoLinkPastedURLs")
     }
 
     @ViewBuilder
@@ -324,6 +335,7 @@ struct ShaleSettingsView: View {
                     Text(status)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("shale.settings.configStatus")
                 }
             }
         }

@@ -152,6 +152,9 @@ final class ShaleUITests: XCTestCase {
     func testS2ViewModeShortcuts() throws {
         let (app, _, _) = try launchMacApp()
 
+        // Establish scene focus before sending hardware keyboard shortcuts.
+        app.windows.firstMatch.click()
+
         // Cmd-1: Preview
         app.typeKey("1", modifierFlags: .command)
         XCTAssertTrue(app.descendants(matching: .any)["shale.previewPane"].waitForExistence(timeout: 3))

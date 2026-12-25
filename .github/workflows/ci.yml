@@ -86,3 +86,14 @@ jobs:
             xcodebuild -project Shale.xcodeproj -scheme Shale -destination "platform=iOS Simulator,id=$SIM_ID" -jobs 3 CODE_SIGNING_ALLOWED=NO test
             xcrun simctl shutdown "$SIM_ID" || true
           done
+
+      - name: Run macOS XCUITests for editor undo and config hold
+        run: |
+          # Ad-hoc signed: the UI test runner cannot launch an unsigned macOS app. Entitlements are
+          # dropped so the unsandboxed test build can read the fixture and config paths it is given.
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS,arch=arm64' -jobs 3 \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            CODE_SIGN_ENTITLEMENTS= 'CODE_SIGN_ENTITLEMENTS[sdk=macosx*]=' \
+            -only-testing:ShaleUITests/MacInlineUndoUITests \
+            -only-testing:ShaleUITests/MacConfigHoldUITests \
+            test
