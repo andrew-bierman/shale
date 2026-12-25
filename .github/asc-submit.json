@@ -1,0 +1,54 @@
+{
+  "bundle_id": "com.andrewbierman.shale",
+  "version": "project.yml",
+  "metadata_doc": "docs/APP-STORE-LISTING.md",
+  "screenshots_dir": "docs/screenshots",
+  "primary_category": "PRODUCTIVITY",
+  "secondary_category": "DEVELOPER_TOOLS",
+  "free_pricing": true,
+  "age_rating": {
+    "preset": "4+"
+  },
+  "metadata": {
+    "subtitle": {
+      "field": "Subtitle (≤30 chars)"
+    },
+    "promotional_text": {
+      "section": "Promotional Text (≤170 chars)"
+    },
+    "keywords": {
+      "section": "Keywords (≤100 chars)"
+    },
+    "description": {
+      "section": "Description"
+    },
+    "copyright": {
+      "field": "Copyright"
+    },
+    "marketing_url": {
+      "field": "Marketing URL"
+    },
+    "support_url": {
+      "field": "Support URL"
+    },
+    "privacy_url": {
+      "field": "Privacy Policy URL"
+    },
+    "review_notes": {
+      "section": "App Review Notes"
+    }
+  },
+  "platforms": {
+    "ios": {
+      "screenshots": {
+        "ios": "APP_IPHONE_67",
+        "ipad": "APP_IPAD_PRO_3GEN_129"
+      }
+    },
+    "macos": {
+      "screenshots": {
+        "macos": "APP_DESKTOP"
+      }
+    }
+  }
+}
