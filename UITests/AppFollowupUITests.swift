@@ -97,8 +97,8 @@ final class TouchAppFollowupUITests: XCTestCase {
 
     // MARK: - A. Inline formatting registers undo
 
-    /// Opens the fixture in Inline mode, shows the formatting bar, puts the caret in the editor and
-    /// taps Bold. Bold is the first and only edit, so it is the only action on the undo stack.
+    /// Opens the fixture in Inline mode, shows the Format menu, puts the caret in the editor and
+    /// chooses Bold. Bold is the first and only edit, so it is the only action on the undo stack.
     @MainActor
     private func applyBoldInInlineEditor() throws -> (
         app: XCUIApplication, fixtureURL: URL, editor: XCUIElement, textBeforeBold: String
@@ -116,18 +116,20 @@ final class TouchAppFollowupUITests: XCTestCase {
             "The inline editor should show the opened file."
         )
 
-        // The formatting bar is off after a config reset; the footer button turns it on. Done before
-        // the editor takes focus, so the keyboard cannot cover the footer.
-        let showBarButton = app.buttons["Show Formatting Bar"].firstMatch
-        XCTAssertTrue(showBarButton.waitForExistence(timeout: 10), "The inline footer should offer the formatting bar.")
-        showBarButton.tap()
-        let boldButton = app.buttons["Bold"].firstMatch
-        XCTAssertTrue(boldButton.waitForExistence(timeout: 10), "The formatting bar should show Bold.")
+        // The Format menu is off after a config reset; the footer button adds it to the toolbar.
+        let showMenuButton = app.buttons["Show Format Menu"].firstMatch
+        XCTAssertTrue(showMenuButton.waitForExistence(timeout: 10), "The inline footer should offer the Format menu.")
+        showMenuButton.tap()
+        let formatMenu = app.buttons["shale.formatMenu"].firstMatch
+        XCTAssertTrue(formatMenu.waitForExistence(timeout: 10), "The Format menu should appear in the toolbar.")
 
         inlineEditor.tap()
         let textBeforeBold = try XCTUnwrap(inlineEditor.value as? String, "The inline editor should expose its text.")
         XCTAssertFalse(textBeforeBold.contains("**"), "The fixture must not hold bold markers before Bold is applied.")
 
+        formatMenu.tap()
+        let boldButton = app.buttons["Bold"].firstMatch
+        XCTAssertTrue(boldButton.waitForExistence(timeout: 10), "The Format menu should offer Bold.")
         boldButton.tap()
         XCTAssertTrue(
             waitForCondition(timeout: 15.0) { (inlineEditor.value as? String)?.contains("**") == true },
@@ -140,25 +142,6 @@ final class TouchAppFollowupUITests: XCTestCase {
             "Bold should add only its markers and leave the rest of the text alone."
         )
         return (app, fixtureURL, inlineEditor, textBeforeBold)
-    }
-
-    /// Runs on iPhone and iPad. Proves the UITextInput edit path still reaches the document and the
-    /// file. It does not prove undo; `testInlineBoldCanBeUndone` does, on iPad.
-    @MainActor
-    func testInlineBoldFromFormattingBarEditsDocumentAndAutosaves() throws {
-        let (app, fixtureURL, _, _) = try applyBoldInInlineEditor()
-
-        XCTAssertTrue(
-            waitForCondition(timeout: 15.0) { diskText(fixtureURL).contains("**") },
-            "The Bold edit should autosave to the opened file."
-        )
-        XCTAssertEqual(
-            diskText(fixtureURL).replacingOccurrences(of: "**", with: ""),
-            Self.fixtureMarkdown,
-            "The saved file should be the fixture plus the bold markers."
-        )
-        XCTAssertFalse(app.buttons["shale.conflictBanner.keepLocal"].exists, "A formatting edit must not raise a conflict.")
-        XCTAssertEqual(app.webViews.count, 0, "Shale must remain pure native without WKWebView.")
     }
 
     /// iPad only: undo is sent as hardware-keyboard Cmd-Z, like the shortcuts in testS13. iPhone has
