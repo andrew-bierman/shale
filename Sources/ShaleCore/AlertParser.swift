@@ -53,11 +53,13 @@ public enum AlertParser {
     /// Extracts all GitHub-style blockquote alerts from Markdown text.
     public static func parse(_ markdown: String) -> [GitHubAlert] {
         var alerts: [GitHubAlert] = []
-        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
+        // CRLF is a single Character, so it has to be matched explicitly.
+        let lines = markdown.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
 
         var activeKind: AlertKind?
         var bodyLines: [String] = []
         var startLine = 0
+        var isInsideQuote = false
 
         func flush(endLine: Int) {
             if let kind = activeKind {
@@ -82,6 +84,7 @@ public enum AlertParser {
 
             guard trimmed.hasPrefix(">") else {
                 flush(endLine: index)
+                isInsideQuote = false
                 continue
             }
 
@@ -91,7 +94,8 @@ public enum AlertParser {
             }
 
             if activeKind == nil {
-                if let kind = matchAlertHeader(content) {
+                // The marker only counts on the first line of a blockquote.
+                if !isInsideQuote, let kind = matchAlertHeader(content) {
                     activeKind = kind
                     startLine = index + 1
                     bodyLines = []
@@ -99,6 +103,7 @@ public enum AlertParser {
             } else {
                 bodyLines.append(content)
             }
+            isInsideQuote = true
         }
 
         flush(endLine: lines.count)

@@ -88,13 +88,20 @@ public enum SourceSearch: Sendable {
             guard canReplace, let first = selected.first, let last = selected.last else { return nil }
             let location = ranges[first].location
             let span = NSRange(location: location, length: NSMaxRange(ranges[last]) - location)
-            let original = (source as NSString).substring(with: span)
-            let updated = NSMutableString(string: original)
+            let snapshot = source as NSString
+            let original = snapshot.substring(with: span)
             let template = mode == .literal ? NSRegularExpression.escapedTemplate(for: replacement) : replacement
 
-            for index in selected.reversed() {
+            // Append forward: replacing in place shifts the tail once per match, which is
+            // quadratic for a replace-all with thousands of matches.
+            let updated = NSMutableString()
+            var cursor = location
+            for index in selected {
                 let matchRange = ranges[index]
-                let range = NSRange(location: matchRange.location - location, length: matchRange.length)
+                guard matchRange.location >= cursor else { return nil }
+                updated.append(snapshot.substring(
+                    with: NSRange(location: cursor, length: matchRange.location - cursor)
+                ))
                 let text: String
                 if let regex {
                     var captures = captureRanges[index]
@@ -106,7 +113,8 @@ public enum SourceSearch: Sendable {
                 } else {
                     text = replacement
                 }
-                updated.replaceCharacters(in: range, with: text)
+                updated.append(text)
+                cursor = NSMaxRange(matchRange)
             }
 
             let output = updated as String

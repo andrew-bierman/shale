@@ -184,8 +184,9 @@ public enum PreviewSegmenter {
                         continue
                     }
                 } else {
-                    let info = fence.info.trimmingCharacters(in: .whitespaces).lowercased()
-                    if info == "mermaid" {
+                    // Split on any whitespace so a CRLF line's trailing "\r" is not part of the language.
+                    let language = fence.info.split(whereSeparator: \.isWhitespace).first?.lowercased()
+                    if language == "mermaid" {
                         flushMarkdown()
                         flushTasks()
                         activeFence = fence.char
@@ -270,6 +271,8 @@ public enum PreviewSegmenter {
         let count = trimmedLeading.prefix(while: { $0 == first }).count
         guard count >= 3 else { return nil }
         let rest = trimmedLeading.dropFirst(count)
+        // A backtick fence's info string cannot contain backticks; that line is inline code.
+        if first == "`" && rest.contains("`") { return nil }
         let isClosing = rest.allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
         return FenceInfo(char: first, length: count, info: String(rest), isClosing: isClosing)
     }

@@ -370,6 +370,8 @@ public enum InlineMarkdownStyler {
     ) {
         let codeSpans = text.markdownCodeSpans()
         var excludedRanges: [Range<String.Index>] = []
+        // Emphasis markers are literal inside code spans and link destinations (`[x](https://a/__init__.py)`).
+        var emphasisExcluded = codeSpans
 
         for span in codeSpans {
             excludedRanges.append(span)
@@ -398,6 +400,7 @@ public enum InlineMarkdownStyler {
             if text[cursor] == "[", !text.isMarkdownEscaped(at: cursor),
                let link = parseLink(in: text, from: cursor, excluded: excludedRanges) {
                 excludedRanges.append(link.fullRange)
+                emphasisExcluded.append(link.labelRange.upperBound..<link.fullRange.upperBound)
                 let openBracket = utf16Range(link.fullRange.lowerBound..<link.labelRange.lowerBound, in: text, base: baseLocation)
                 let labelRange = utf16Range(link.labelRange, in: text, base: baseLocation)
                 let suffixRange = utf16Range(link.labelRange.upperBound..<link.fullRange.upperBound, in: text, base: baseLocation)
@@ -413,11 +416,11 @@ public enum InlineMarkdownStyler {
         }
 
         // Delimited spans: **bold**, __bold__, ~~strike~~, *italic*, _italic_
-        scanDelimited(in: text, delimiter: "**", kind: .bold, baseLocation: baseLocation, isActive: isActive, excluded: codeSpans, into: &runs)
-        scanDelimited(in: text, delimiter: "__", kind: .bold, baseLocation: baseLocation, isActive: isActive, excluded: codeSpans, into: &runs)
-        scanDelimited(in: text, delimiter: "~~", kind: .strikethrough, baseLocation: baseLocation, isActive: isActive, excluded: codeSpans, into: &runs)
-        scanSingleItalic(in: text, delimiter: "*", baseLocation: baseLocation, isActive: isActive, excluded: codeSpans, into: &runs)
-        scanSingleItalic(in: text, delimiter: "_", baseLocation: baseLocation, isActive: isActive, excluded: codeSpans, into: &runs)
+        scanDelimited(in: text, delimiter: "**", kind: .bold, baseLocation: baseLocation, isActive: isActive, excluded: emphasisExcluded, into: &runs)
+        scanDelimited(in: text, delimiter: "__", kind: .bold, baseLocation: baseLocation, isActive: isActive, excluded: emphasisExcluded, into: &runs)
+        scanDelimited(in: text, delimiter: "~~", kind: .strikethrough, baseLocation: baseLocation, isActive: isActive, excluded: emphasisExcluded, into: &runs)
+        scanSingleItalic(in: text, delimiter: "*", baseLocation: baseLocation, isActive: isActive, excluded: emphasisExcluded, into: &runs)
+        scanSingleItalic(in: text, delimiter: "_", baseLocation: baseLocation, isActive: isActive, excluded: emphasisExcluded, into: &runs)
     }
 
     private static func parseLink(
@@ -475,6 +478,8 @@ public enum InlineMarkdownStyler {
         into runs: inout [InlineStyleRun]
     ) {
         let count = delimiter.count
+        // `__` only opens or closes emphasis at a word boundary (`snake__case__name` stays literal).
+        let wordBounded = delimiter == "__"
         var idx = text.startIndex
         while idx < text.endIndex {
             if isInside(idx, ranges: excluded) {
@@ -490,7 +495,15 @@ public enum InlineMarkdownStyler {
                 idx = contentStart
                 continue
             }
-            var search = contentStart
+            if wordBounded, idx > text.startIndex {
+                let before = text[text.index(before: idx)]
+                if before.isLetter || before.isNumber {
+                    idx = contentStart
+                    continue
+                }
+            }
+            // The span needs at least one character of content, so `****` is not an empty bold span.
+            var search = text.index(after: contentStart)
             var foundClose: String.Index?
             while search < text.endIndex {
                 if isInside(search, ranges: excluded) {
@@ -499,17 +512,20 @@ public enum InlineMarkdownStyler {
                 }
                 if text[search...].hasPrefix(delimiter), !text.isMarkdownEscaped(at: search) {
                     let prev = text.index(before: search)
-                    if !text[prev].isWhitespace {
+                    let afterClose = text.index(search, offsetBy: count)
+                    let validWordBoundary = !wordBounded || afterClose == text.endIndex
+                        || !(text[afterClose].isLetter || text[afterClose].isNumber)
+                    if !text[prev].isWhitespace && validWordBoundary {
                         foundClose = search
                         break
                     }
                 }
                 search = text.index(after: search)
             }
-            guard let closeStart = foundClose else {
-                idx = contentStart
-                continue
-            }
+            // Whether a position can close a span does not depend on the opener, so when no closer
+            // exists after this opener none exists for any later one. Stopping here keeps a line of
+            // unmatched openers linear instead of quadratic.
+            guard let closeStart = foundClose else { return }
             let closeEnd = text.index(closeStart, offsetBy: count)
             runs.append(InlineStyleRun(range: utf16Range(idx..<contentStart, in: text, base: baseLocation), kind: .syntaxMarker(hidden: !isActive)))
             runs.append(InlineStyleRun(range: utf16Range(contentStart..<closeStart, in: text, base: baseLocation), kind: kind))
@@ -536,13 +552,22 @@ public enum InlineMarkdownStyler {
                 idx = text.index(after: idx)
                 continue
             }
-            let next = text.index(after: idx)
-            // Skip ** / __
+            var opener = idx
+            var next = text.index(after: idx)
             if next < text.endIndex, text[next] == delimiter {
                 var skip = next
-                while skip < text.endIndex, text[skip] == delimiter { skip = text.index(after: skip) }
-                idx = skip
-                continue
+                var runLength = 1
+                while skip < text.endIndex, text[skip] == delimiter {
+                    skip = text.index(after: skip)
+                    runLength += 1
+                }
+                // Skip ** / __, but in `***x***` the first two markers are bold and the third opens italic.
+                guard runLength == 3 else {
+                    idx = skip
+                    continue
+                }
+                opener = text.index(before: skip)
+                next = skip
             }
             if delimiter == "_", idx > text.startIndex {
                 let prev = text[text.index(before: idx)]
@@ -563,28 +588,38 @@ public enum InlineMarkdownStyler {
                     continue
                 }
                 if text[search] == delimiter, !text.isMarkdownEscaped(at: search) {
-                    let afterClose = text.index(after: search)
+                    var closer = search
+                    var afterClose = text.index(after: search)
                     if afterClose < text.endIndex, text[afterClose] == delimiter {
                         var skip = afterClose
-                        while skip < text.endIndex, text[skip] == delimiter { skip = text.index(after: skip) }
-                        search = skip
-                        continue
+                        var runLength = 1
+                        while skip < text.endIndex, text[skip] == delimiter {
+                            skip = text.index(after: skip)
+                            runLength += 1
+                        }
+                        // Bold takes the first two markers of a closing `***`; the third closes italic.
+                        guard runLength == 3 else {
+                            search = skip
+                            continue
+                        }
+                        closer = text.index(before: skip)
+                        afterClose = skip
                     }
                     let prev = text[text.index(before: search)]
                     let validWordBoundary = delimiter != "_" || afterClose == text.endIndex || !(text[afterClose].isLetter || text[afterClose].isNumber)
                     if !prev.isWhitespace && validWordBoundary {
-                        foundClose = search
+                        foundClose = closer
                         break
                     }
+                    search = afterClose
+                    continue
                 }
                 search = text.index(after: search)
             }
-            guard let closeStart = foundClose else {
-                idx = next
-                continue
-            }
+            // As in `scanDelimited`: a failed search proves no later opener can close either.
+            guard let closeStart = foundClose else { return }
             let closeEnd = text.index(after: closeStart)
-            runs.append(InlineStyleRun(range: utf16Range(idx..<next, in: text, base: baseLocation), kind: .syntaxMarker(hidden: !isActive)))
+            runs.append(InlineStyleRun(range: utf16Range(opener..<next, in: text, base: baseLocation), kind: .syntaxMarker(hidden: !isActive)))
             runs.append(InlineStyleRun(range: utf16Range(next..<closeStart, in: text, base: baseLocation), kind: .italic))
             runs.append(InlineStyleRun(range: utf16Range(closeStart..<closeEnd, in: text, base: baseLocation), kind: .syntaxMarker(hidden: !isActive)))
             idx = closeEnd

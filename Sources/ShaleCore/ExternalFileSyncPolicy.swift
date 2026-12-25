@@ -14,15 +14,21 @@ public enum ExternalFileSyncPolicy {
         currentText: String,
         incomingDiskText: String
     ) -> ExternalFileSyncDecision {
-        if incomingDiskText == currentText {
+        // Compare bytes, not `String ==`: canonically equivalent text (NFC vs NFD) is still a
+        // different file on disk, and callers track clean/dirty state byte-for-byte.
+        if sameBytes(incomingDiskText, currentText) {
             return .unchanged
         }
-        if incomingDiskText == lastDiskText {
+        if sameBytes(incomingDiskText, lastDiskText) {
             return .unchanged
         }
-        if currentText == lastDiskText {
+        if sameBytes(currentText, lastDiskText) {
             return .reload(incomingDiskText)
         }
         return .conflict(diskText: incomingDiskText)
+    }
+
+    private static func sameBytes(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.utf8.elementsEqual(rhs.utf8)
     }
 }

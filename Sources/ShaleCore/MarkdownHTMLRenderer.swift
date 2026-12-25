@@ -19,6 +19,8 @@ public enum MarkdownHTMLRenderer {
         pre { padding: 1rem; background: color-mix(in srgb, currentColor 8%, transparent); white-space: pre-wrap; }
         pre, a { overflow-wrap: anywhere; }
         blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 0.2rem solid; }
+        table { border-collapse: collapse; }
+        th, td { border: 1px solid; padding: 0.25rem 0.5rem; }
         </style>
         </head>
         <body>
@@ -59,12 +61,47 @@ public enum MarkdownHTMLRenderer {
                 return "<hr>"
             case let .rawHTML(html):
                 return "<pre><code>\(escape(html))</code></pre>"
+            case let .table(alignments, header, rows):
+                var lines = ["<table>", "<thead>", renderRow(header, tag: "th", alignments: alignments), "</thead>"]
+                if !rows.isEmpty {
+                    lines.append("<tbody>")
+                    lines.append(contentsOf: rows.map { renderRow($0, tag: "td", alignments: alignments) })
+                    lines.append("</tbody>")
+                }
+                lines.append("</table>")
+                return lines.joined(separator: "\n")
             }
+        }
+
+        private func renderRow(
+            _ cells: [[MarkdownExportDocument.Inline]],
+            tag: String,
+            alignments: [MarkdownExportDocument.ColumnAlignment?]
+        ) -> String {
+            var row = "<tr>"
+            for (index, cell) in cells.enumerated() {
+                var style = ""
+                if index < alignments.count, let alignment = alignments[index] {
+                    switch alignment {
+                    case .left: style = " style=\"text-align: left\""
+                    case .center: style = " style=\"text-align: center\""
+                    case .right: style = " style=\"text-align: right\""
+                    }
+                }
+                row += "<\(tag)\(style)>\(renderInline(cell))</\(tag)>"
+            }
+            return row + "</tr>"
         }
 
         private mutating func renderItems(_ items: [MarkdownExportDocument.Item]) -> String {
             items.map { item in
                 let marker = item.isChecked.map { $0 ? "[x] " : "[ ] " } ?? ""
+                // Keep the task marker on the same line as the item's first paragraph.
+                if !marker.isEmpty, case let .paragraph(content)? = item.blocks.first {
+                    let first = "<p>\(marker)\(renderInline(content))</p>"
+                    let rest = Array(item.blocks.dropFirst())
+                    return rest.isEmpty ? "<li>\(first)</li>" : "<li>\(first)\n\(renderBlocks(rest))</li>"
+                }
                 return "<li>\(marker)\(renderBlocks(item.blocks))</li>"
             }.joined(separator: "\n")
         }

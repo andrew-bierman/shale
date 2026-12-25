@@ -24,16 +24,20 @@ struct PreviewMathSource: Sendable {
         while markdown.contains(prefix) { prefix += "X" }
         self.prefix = prefix
         let scanner = MathScanner(source: source)
-        var edits = markdown.contains("$") ? scanner.edits(in: document) : []
+        let scanned = markdown.contains("$") ? scanner.edits(in: document) : []
+        var edits: [Edit] = []
         var masked: [UInt8] = []
         var cursor = 0
-        for index in edits.indices {
-            let range = edits[index].range
+        for var edit in scanned {
+            let range = edit.range
+            // An out-of-order range from the parser cannot be masked; leave it literal instead of trapping.
+            guard range.lowerBound >= cursor else { continue }
             masked += source.bytes[cursor..<range.lowerBound]
-            masked += "\(prefix)\(index)Z".utf8
-            edits[index].maskedEnd = masked.count
-            edits[index].offsetCorrection = range.upperBound - masked.count
+            masked += "\(prefix)\(edits.count)Z".utf8
+            edit.maskedEnd = masked.count
+            edit.offsetCorrection = range.upperBound - masked.count
             cursor = range.upperBound
+            edits.append(edit)
         }
         self.edits = edits
         if edits.isEmpty {

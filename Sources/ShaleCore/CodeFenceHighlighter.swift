@@ -7,19 +7,24 @@ public enum CodeFenceLanguage: String, CaseIterable, Sendable {
     case bash, sql, html, css, markdown, c, cpp, java, kotlin, ruby, diff, shell, lua, csharp
 
     public init?(fenceTag: String) {
-        let tag = fenceTag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Only the first word of an info string names the language: `swift {1,3}`, `js title="x"`.
+        let tag = fenceTag.trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix { !$0.isWhitespace && $0 != "{" && $0 != "," }
+            .lowercased()
         switch tag {
         case "py": self = .python
-        case "ts": self = .typescript
-        case "js": self = .javascript
+        case "ts", "tsx": self = .typescript
+        case "js", "jsx", "mjs", "cjs": self = .javascript
         case "rs": self = .rust
+        case "golang": self = .go
         case "yml": self = .yaml
-        case "sh": self = .bash
-        case "xml": self = .html
+        case "sh", "zsh": self = .bash
+        case "xml", "htm": self = .html
         case "md": self = .markdown
-        case "c++": self = .cpp
-        case "kt": self = .kotlin
+        case "c++", "cc", "cxx", "hpp": self = .cpp
+        case "kt", "kts": self = .kotlin
         case "rb": self = .ruby
+        case "patch": self = .diff
         case "console", "shellsession": self = .shell
         case "cs", "c#": self = .csharp
         default: self.init(rawValue: tag)
