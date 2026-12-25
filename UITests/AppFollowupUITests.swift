@@ -6,7 +6,9 @@ import XCTest
 //   3. Inline-editor formatting on iOS goes through UITextInput, so it registers undo.
 
 #if os(iOS)
-final class IOSAppFollowupUITests: XCTestCase {
+/// Named to sort after `ShaleUITests`: XCTest runs classes alphabetically, and on iPad the
+/// hardware-keyboard undo here must not run before testS13's hardware-keyboard shortcuts.
+final class TouchAppFollowupUITests: XCTestCase {
     /// Short on purpose: it fits on one screen, so a tap in the middle of an editor lands below the
     /// text and puts the caret at the end. It holds no `*` and no `z`, which the tests search for.
     private static let fixtureMarkdown = "# Shale E2E Fixture\n\nAlpha bravo charlie delta.\n"

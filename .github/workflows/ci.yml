@@ -137,9 +137,12 @@ jobs:
             test || STATUS=$?
           kill "$SAMPLER" 2>/dev/null || true
           if [ "$STATUS" -ne 0 ]; then
-            for FILE in $(ls "$SAMPLES" | tail -4); do
-              echo "=== $FILE"
-              head -n 150 "$SAMPLES/$FILE"
-            done
+            LAST=$(ls "$SAMPLES" | tail -1)
+            if [ -n "$LAST" ]; then
+              echo "=== $LAST (main thread, indentation stripped)"
+              grep -E '^ +[+!:| ]*[0-9]+ ' "$SAMPLES/$LAST" | sed -E 's/^[ +!:|]*//' | cut -c1-170 | head -n 700
+              echo "=== $LAST (top of stack)"
+              sed -n '/Sort by top of stack/,/Binary Images/p' "$SAMPLES/$LAST" | head -n 60
+            fi
           fi
           exit "$STATUS"
