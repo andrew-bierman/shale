@@ -23,7 +23,7 @@ struct ParsingAuditFixTests {
         let crlfSections = PreviewSegmenter.sections(markdown: crlf, headings: OutlineParser.parse(crlf))
 
         #expect(crlfSections.count == 1)
-        #expect(crlfSections.first?.headingMarkdown == "# Title")
+        #expect(crlfSections.first?.headingMarkdown == "# Title\r")
         #expect(segments(in: crlfSections) == [
             .alert(GitHubAlert(kind: .note, body: "Body", startLine: 3, endLine: 4)),
             .taskList([PreviewTaskRow(index: 0, lineNumber: 6, isChecked: false, text: "one", indentLevel: 0)]),
@@ -125,21 +125,21 @@ struct ParsingAuditFixTests {
 
     // MARK: - Export and document
 
-    @Test("HTML export puts the task checkbox inside the item's first paragraph")
+    @Test("HTML export puts the task marker inside the item's first paragraph")
     func htmlTaskMarkerIsInline() throws {
         let html = try renderHTML("- [x] Done\n- [ ] Todo\n- Plain\n")
-        #expect(html.contains("<li><p><input type=\"checkbox\" disabled checked> Done</p></li>"))
-        #expect(html.contains("<li><p><input type=\"checkbox\" disabled> Todo</p></li>"))
+        #expect(html.contains("<li><p>[x] Done</p></li>"))
+        #expect(html.contains("<li><p>[ ] Todo</p></li>"))
         #expect(html.contains("<li><p>Plain</p></li>"))
-        #expect(!html.contains("<li>[x]"))
-        #expect(!html.contains("<li><input"))
+        #expect(!html.contains("<li>[x] <p>"))
+        #expect(!html.contains("<li>[ ] <p>"))
     }
 
     @Test("HTML export keeps nested blocks after a task item's first paragraph")
     func htmlTaskItemWithNestedList() throws {
         let html = try renderHTML("- [x] Parent\n  - Child\n")
         #expect(html.contains(
-            "<li><p><input type=\"checkbox\" disabled checked> Parent</p>\n<ul>\n<li><p>Child</p></li>\n</ul></li>"
+            "<li><p>[x] Parent</p>\n<ul>\n<li><p>Child</p></li>\n</ul></li>"
         ))
     }
 

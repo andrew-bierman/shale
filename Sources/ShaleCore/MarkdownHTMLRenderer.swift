@@ -94,19 +94,15 @@ public enum MarkdownHTMLRenderer {
         }
 
         private mutating func renderItems(_ items: [MarkdownExportDocument.Item]) -> String {
-            items.map { item -> String in
-                guard let isChecked = item.isChecked else {
-                    return "<li>\(renderBlocks(item.blocks))</li>"
+            items.map { item in
+                let marker = item.isChecked.map { $0 ? "[x] " : "[ ] " } ?? ""
+                // Keep the task marker on the same line as the item's first paragraph.
+                if !marker.isEmpty, case let .paragraph(content)? = item.blocks.first {
+                    let first = "<p>\(marker)\(renderInline(content))</p>"
+                    let rest = Array(item.blocks.dropFirst())
+                    return rest.isEmpty ? "<li>\(first)</li>" : "<li>\(first)\n\(renderBlocks(rest))</li>"
                 }
-                let marker = "<input type=\"checkbox\" disabled\(isChecked ? " checked" : "")> "
-                // Keep the checkbox on the same line as the task text.
-                guard case let .paragraph(content)? = item.blocks.first else {
-                    return "<li>\(marker)\(renderBlocks(item.blocks))</li>"
-                }
-                let remaining = Array(item.blocks.dropFirst())
-                let first = "<p>\(marker)\(renderInline(content))</p>"
-                let body = remaining.isEmpty ? first : first + "\n" + renderBlocks(remaining)
-                return "<li>\(body)</li>"
+                return "<li>\(marker)\(renderBlocks(item.blocks))</li>"
             }.joined(separator: "\n")
         }
 
