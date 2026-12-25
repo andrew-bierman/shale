@@ -47,7 +47,7 @@ public enum MarkdownFormatter {
         case .numberedList:
             return toggleNumberedList(in: source, selection: clamped)
         case .taskList:
-            return toggleLinePrefix("- [ ] ", in: source, selection: clamped)
+            return toggleTaskList(in: source, selection: clamped)
         }
     }
 
@@ -56,7 +56,9 @@ public enum MarkdownFormatter {
         let clamped = clamp(selection, in: source)
         guard clamped.length > 0 else { return nil }
         let trimmed = pastedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Newer Foundation percent-encodes instead of rejecting, so multi-word or multi-line pastes must be refused here.
         guard !trimmed.isEmpty,
+              !trimmed.contains(where: \.isWhitespace),
               let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
@@ -85,10 +87,15 @@ public enum MarkdownFormatter {
         let selectedText = ns.substring(with: selection)
 
         // Case 1: Selection itself starts and ends with the delimiter.
+        let selectedNS = selectedText as NSString
         if selection.length >= dLen * 2,
            selectedText.hasPrefix(delimiter),
-           selectedText.hasSuffix(delimiter) {
-            let innerStart = delimiter.endIndex
+           selectedText.hasSuffix(delimiter),
+           delimiter != "*" || isItalicRun(
+               leading: starRun(in: selectedNS, startingAt: 0),
+               trailing: starRun(in: selectedNS, endingAt: selectedNS.length)
+           ) {
+            let innerStart = selectedText.index(selectedText.startIndex, offsetBy: delimiter.count)
             let innerEnd = selectedText.index(selectedText.endIndex, offsetBy: -delimiter.count)
             let inner = String(selectedText[innerStart..<innerEnd])
             return MarkdownEdit(range: selection, replacement: inner, caret: selection.location + inner.utf16.count)
@@ -98,7 +105,11 @@ public enum MarkdownFormatter {
         if selection.location >= dLen && NSMaxRange(selection) + dLen <= ns.length {
             let beforeRange = NSRange(location: selection.location - dLen, length: dLen)
             let afterRange = NSRange(location: NSMaxRange(selection), length: dLen)
-            if ns.substring(with: beforeRange) == delimiter && ns.substring(with: afterRange) == delimiter {
+            if ns.substring(with: beforeRange) == delimiter && ns.substring(with: afterRange) == delimiter,
+               delimiter != "*" || isItalicRun(
+                   leading: starRun(in: ns, endingAt: selection.location),
+                   trailing: starRun(in: ns, startingAt: NSMaxRange(selection))
+               ) {
                 let outerRange = NSRange(location: beforeRange.location, length: selection.length + dLen * 2)
                 return MarkdownEdit(range: outerRange, replacement: selectedText, caret: beforeRange.location + selectedText.utf16.count)
             }
@@ -111,6 +122,28 @@ public enum MarkdownFormatter {
             replacement: replacement,
             caret: selection.location + dLen + selectedText.utf16.count
         )
+    }
+
+    /// A lone `*` beside another `*` is half of a bold `**` marker, so italic is only present
+    /// when the surrounding `*` runs are odd (`*x*`, `***x***`) and never for plain `**x**`.
+    private static func isItalicRun(leading: Int, trailing: Int) -> Bool {
+        min(leading, trailing) % 2 == 1
+    }
+
+    private static func starRun(in ns: NSString, startingAt location: Int) -> Int {
+        var count = 0
+        while location + count < ns.length, ns.character(at: location + count) == 0x2A {
+            count += 1
+        }
+        return count
+    }
+
+    private static func starRun(in ns: NSString, endingAt location: Int) -> Int {
+        var count = 0
+        while location - count > 0, ns.character(at: location - count - 1) == 0x2A {
+            count += 1
+        }
+        return count
     }
 
     private static func insertLink(in source: String, selection: NSRange) -> MarkdownEdit {
@@ -126,13 +159,19 @@ public enum MarkdownFormatter {
         let ns = source as NSString
         let lineRange = ns.lineRange(for: selection)
         var block = ns.substring(with: lineRange)
-        let hadTrailingNewline = block.hasSuffix("\n")
-        if hadTrailingNewline { block.removeLast() }
-        let replacement = "```\n\(block)\n```" + (hadTrailingNewline ? "\n" : "")
+        // `\r\n` is a single Character, so the terminator is matched as a Character rather than with `hasSuffix("\n")`.
+        var terminator = ""
+        if let last = block.last, isLineTerminator(last) {
+            terminator = String(last)
+            block.removeLast()
+        }
+        let usesCRLF = source.contains(where: { $0 == "\r\n" })
+        let newline = terminator.isEmpty ? (usesCRLF ? "\r\n" : "\n") : terminator
+        let replacement = "```\(newline)\(block)\(newline)```\(terminator)"
         return MarkdownEdit(
             range: lineRange,
             replacement: replacement,
-            caret: lineRange.location + 4 + block.utf16.count
+            caret: lineRange.location + 3 + newline.utf16.count + block.utf16.count
         )
     }
 
@@ -184,6 +223,41 @@ public enum MarkdownFormatter {
             replacement: updated,
             caret: lineRange.location + updated.utf16.count - (lines.last?.newline.utf16.count ?? 0)
         )
+    }
+
+    private static func toggleTaskList(in source: String, selection: NSRange) -> MarkdownEdit {
+        let ns = source as NSString
+        let lineRange = ns.lineRange(for: selection)
+        let raw = ns.substring(with: lineRange)
+        let lines = splitPreservingNewlines(raw)
+        let allTasks = lines.allSatisfy { taskPrefixLength($0.content) > 0 }
+
+        let updated = lines.map { item -> String in
+            let existing = taskPrefixLength(item.content)
+            if allTasks {
+                return String(item.content.dropFirst(existing)) + item.newline
+            }
+            if existing > 0 {
+                return item.content + item.newline
+            }
+            // A plain bullet becomes a task instead of gaining a second marker (`- [ ] - Item`).
+            let body = item.content.hasPrefix("- ") ? String(item.content.dropFirst(2)) : item.content
+            return "- [ ] " + body + item.newline
+        }.joined()
+
+        return MarkdownEdit(
+            range: lineRange,
+            replacement: updated,
+            caret: lineRange.location + updated.utf16.count - (lines.last?.newline.utf16.count ?? 0)
+        )
+    }
+
+    /// Length in Characters of an unchecked or checked task marker at the start of `line`, or 0.
+    private static func taskPrefixLength(_ line: String) -> Int {
+        for prefix in ["- [ ] ", "- [x] ", "- [X] "] where line.hasPrefix(prefix) {
+            return prefix.count
+        }
+        return 0
     }
 
     private static func toggleNumberedList(in source: String, selection: NSRange) -> MarkdownEdit {
@@ -242,13 +316,23 @@ public enum MarkdownFormatter {
     private static func splitPreservingNewlines(_ text: String) -> [(content: String, newline: String)] {
         var result: [(String, String)] = []
         var start = text.startIndex
-        for idx in text.indices where text[idx] == "\n" {
-            result.append((String(text[start..<idx]), "\n"))
+        for idx in text.indices where isLineTerminator(text[idx]) {
+            result.append((String(text[start..<idx]), String(text[idx])))
             start = text.index(after: idx)
         }
         if start < text.endIndex || result.isEmpty {
             result.append((String(text[start...]), ""))
         }
         return result
+    }
+
+    /// The terminators `NSString.lineRange(for:)` recognises; `\r\n` is one Character in Swift.
+    private static func isLineTerminator(_ character: Character) -> Bool {
+        switch character {
+        case "\n", "\r\n", "\r", "\u{85}", "\u{2028}", "\u{2029}":
+            return true
+        default:
+            return false
+        }
     }
 }

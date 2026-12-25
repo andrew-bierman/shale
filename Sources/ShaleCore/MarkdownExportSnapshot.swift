@@ -24,7 +24,7 @@ public struct MarkdownExportSnapshot: Sendable {
     }
 
     private static func sanitizedBasename(_ value: String) -> String {
-        let invalid = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:"))
+        let invalid = CharacterSet.controlCharacters.union(.newlines).union(CharacterSet(charactersIn: "/\\:"))
         let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))
         let sanitized = value
             .components(separatedBy: invalid)

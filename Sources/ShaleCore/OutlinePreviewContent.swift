@@ -267,16 +267,19 @@ public enum OutlinePreviewContent {
         private static func isPadding(_ char: Character) -> Bool { char == " " || char == "\t" }
     }
 
-    private static func plainSections(in markdown: String, headings: [OutlineHeading]) -> [Section] {
+    static func plainSections(in markdown: String, headings: [OutlineHeading]) -> [Section] {
         let lines = MarkdownSourceLine.split(markdown).map(\.content)
-        let introEnd = headings.first.map { $0.lineNumber - 1 } ?? lines.count
+        // Headings may be stale relative to `markdown`, so clamp every bound to the current lines.
+        func clamp(_ line: Int, atLeast lower: Int = 0) -> Int { max(lower, min(line, lines.count)) }
+        let introEnd = clamp(headings.first.map { $0.lineNumber - 1 } ?? lines.count)
         let intro = Section(heading: nil, body: AttributedString(lines[..<introEnd].joined(separator: "\n")))
         return [intro] + headings.enumerated().map { index, heading in
-            let end = index + 1 < headings.count ? headings[index + 1].lineNumber - 1 : lines.count
+            let start = clamp(heading.lineNumber)
+            let end = clamp(index + 1 < headings.count ? headings[index + 1].lineNumber - 1 : lines.count, atLeast: start)
             return Section(
                 heading: heading,
                 title: AttributedString(heading.title),
-                body: AttributedString(lines[heading.lineNumber..<end].joined(separator: "\n"))
+                body: AttributedString(lines[start..<end].joined(separator: "\n"))
             )
         }
     }

@@ -24,7 +24,9 @@ public struct MarkdownDocument: FileDocument, Sendable, Equatable {
     public private(set) var sourceRevision = UUID()
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.text == rhs.text
+        // Byte-exact, matching `sourceRevision`: `String ==` treats NFC and NFD text as equal even
+        // though the two save as different files.
+        lhs.text.utf8.elementsEqual(rhs.text.utf8)
     }
 
     public init(text: String = "") {

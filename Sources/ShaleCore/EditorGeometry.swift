@@ -4,7 +4,7 @@ public enum EditorGeometry {
     /// UTF-16 paragraph ranges for a caret or selection. Selection ends are exclusive.
     public static func paragraphs(in text: String, selection: NSRange) -> [NSRange] {
         let source = text as NSString
-        let start = min(selection.location, source.length)
+        let start = min(max(0, selection.location), source.length)
         let length = min(selection.length, source.length - start)
         if start == source.length {
             if text.last?.isNewline == true || source.length == 0 {

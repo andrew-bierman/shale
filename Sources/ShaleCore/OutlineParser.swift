@@ -40,10 +40,18 @@ public enum OutlineParser {
         var slugCounts: [String: Int] = [:]
         var activeFence: Character?
         var activeFenceLength = 0
+        var inHTMLComment = false
 
         for (index, sourceLine) in lines.enumerated() {
             let content = sourceLine.content
             let line = content.hasSuffix("\r") ? content.dropLast() : content
+            if inHTMLComment {
+                // An HTML comment block ends on the first line containing `-->`.
+                if line.range(of: "-->") != nil {
+                    inHTMLComment = false
+                }
+                continue
+            }
             if let fence = parseFence(line) {
                 if let current = activeFence {
                     if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
@@ -58,6 +66,11 @@ public enum OutlineParser {
             }
 
             if activeFence != nil {
+                continue
+            }
+
+            if opensHTMLComment(line) {
+                inHTMLComment = line.range(of: "-->") == nil
                 continue
             }
 
@@ -135,10 +148,15 @@ public enum OutlineParser {
 
         var content = String(line[idx...]).trimmingCharacters(in: .whitespaces)
         // Strip optional trailing closing `#` sequence preceded by whitespace.
-        if let range = content.range(of: #"\s+#+$"#, options: .regularExpression) {
-            content.removeSubrange(range)
-        } else if content.allSatisfy({ $0 == "#" }) {
+        // Scanned by hand: a backtracking regex is quadratic on long whitespace runs.
+        var hashStart = content.endIndex
+        while hashStart > content.startIndex, content[content.index(before: hashStart)] == "#" {
+            hashStart = content.index(before: hashStart)
+        }
+        if hashStart == content.startIndex {
             content = ""
+        } else if hashStart < content.endIndex, content[content.index(before: hashStart)].isWhitespace {
+            content = String(content[..<hashStart])
         }
 
         let title = content.trimmingCharacters(in: .whitespaces)
@@ -146,6 +164,12 @@ public enum OutlineParser {
             return nil
         }
         return (level, title)
+    }
+
+    /// An HTML comment block starts with `<!--` after at most 3 spaces of indentation.
+    private static func opensHTMLComment(_ line: Substring) -> Bool {
+        let indent = line.prefix { $0 == " " }
+        return indent.count < 4 && line.dropFirst(indent.count).hasPrefix("<!--")
     }
 
     private static func parseFence(_ line: Substring) -> (char: Character, length: Int, isClosing: Bool)? {

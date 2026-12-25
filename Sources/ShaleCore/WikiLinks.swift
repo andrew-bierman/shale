@@ -31,13 +31,24 @@ public struct WikiLink: Equatable, Sendable {
             guard text[start...].hasPrefix("[["), !text.isMarkdownEscaped(at: start),
                   !code.contains(where: { $0.contains(start) }) else { continue }
             let payloadStart = text.index(after: index)
-            let restOfLine = text[payloadStart...].prefix(while: { !$0.isNewline })
-            guard let close = restOfLine.range(of: "]]") else { continue }
-            let target = text[payloadStart..<close.lowerBound].trimmingCharacters(in: .whitespaces)
-            guard !target.isEmpty, !target.contains("["), !target.contains("]") else { continue }
-            let range = NSRange(start..<close.upperBound, in: text)
+            // A target holds no bracket or line break, so stop at the first one instead of
+            // scanning the rest of the line for every `[[` (quadratic on long lines).
+            var payloadEnd = payloadStart
+            while payloadEnd < text.endIndex {
+                let character = text[payloadEnd]
+                if character == "[" || character == "]" || character.isNewline { break }
+                payloadEnd = text.index(after: payloadEnd)
+            }
+            guard payloadEnd < text.endIndex, text[payloadEnd] == "]" else { continue }
+            let secondBracket = text.index(after: payloadEnd)
+            guard secondBracket < text.endIndex, text[secondBracket] == "]",
+                  !code.contains(where: { $0.contains(payloadEnd) }) else { continue }
+            let closeEnd = text.index(after: secondBracket)
+            let target = text[payloadStart..<payloadEnd].trimmingCharacters(in: .whitespaces)
+            guard !target.isEmpty else { continue }
+            let range = NSRange(start..<closeEnd, in: text)
             tokens.append(Self(target: target, range: NSRange(location: location + range.location, length: range.length)))
-            index = close.upperBound
+            index = closeEnd
         }
         return tokens
     }

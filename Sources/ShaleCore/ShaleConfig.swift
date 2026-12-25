@@ -20,7 +20,7 @@ public enum TitleBarStyle: String, CaseIterable, Identifiable, Sendable {
 
 /// Portable JSON configuration model for Shale (`~/.config/shale/config.json`).
 ///
-/// Missing keys in a hand-edited JSON file fall back to their default values.
+/// Missing, `null`, or wrongly typed keys in a hand-edited JSON file fall back to their default values.
 public struct ShaleConfig: Codable, Equatable, Sendable {
     public static let fontSizeRange: ClosedRange<Double> = 12.0...22.0
     public static let contentPaddingRange: ClosedRange<Double> = 12.0...64.0
@@ -152,31 +152,41 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = ShaleConfig()
-        defaultViewMode = try c.decodeIfPresent(String.self, forKey: .defaultViewMode) ?? d.defaultViewMode
-        toolbarModeStyle = try c.decodeIfPresent(String.self, forKey: .toolbarModeStyle) ?? d.toolbarModeStyle
-        showOutlineByDefault = try c.decodeIfPresent(Bool.self, forKey: .showOutlineByDefault) ?? d.showOutlineByDefault
-        showFormattingBarByDefault = try c.decodeIfPresent(Bool.self, forKey: .showFormattingBarByDefault) ?? d.showFormattingBarByDefault
-        showWordCountFooter = try c.decodeIfPresent(Bool.self, forKey: .showWordCountFooter) ?? d.showWordCountFooter
-        theme = try c.decodeIfPresent(String.self, forKey: .theme) ?? d.theme
-        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? d.fontSize
-        contentPadding = try c.decodeIfPresent(Double.self, forKey: .contentPadding) ?? d.contentPadding
-        readingWidth = try c.decodeIfPresent(String.self, forKey: .readingWidth) ?? d.readingWidth
-        lineSpacing = try c.decodeIfPresent(String.self, forKey: .lineSpacing) ?? d.lineSpacing
-        previewStyle = try c.decodeIfPresent(String.self, forKey: .previewStyle) ?? d.previewStyle
-        windowTransparency = try c.decodeIfPresent(Double.self, forKey: .windowTransparency) ?? d.windowTransparency
-        vibrancyMaterial = try c.decodeIfPresent(String.self, forKey: .vibrancyMaterial) ?? d.vibrancyMaterial
-        hideInactiveSyntaxMarkers = try c.decodeIfPresent(Bool.self, forKey: .hideInactiveSyntaxMarkers) ?? d.hideInactiveSyntaxMarkers
-        highlightCodeFencesInline = try c.decodeIfPresent(Bool.self, forKey: .highlightCodeFencesInline) ?? d.highlightCodeFencesInline
-        showDiagramsDrawerInInline = try c.decodeIfPresent(Bool.self, forKey: .showDiagramsDrawerInInline) ?? d.showDiagramsDrawerInInline
-        autoLinkPastedURLs = try c.decodeIfPresent(Bool.self, forKey: .autoLinkPastedURLs) ?? d.autoLinkPastedURLs
-        externalReloadBehavior = try c.decodeIfPresent(String.self, forKey: .externalReloadBehavior) ?? d.externalReloadBehavior
-        floatByDefault = try c.decodeIfPresent(Bool.self, forKey: .floatByDefault) ?? d.floatByDefault
-        translucentWhenFloating = try c.decodeIfPresent(Bool.self, forKey: .translucentWhenFloating) ?? d.translucentWhenFloating
-        hideTitleBar = try c.decodeIfPresent(Bool.self, forKey: .hideTitleBar) ?? d.hideTitleBar
-        titleBarStyle = try c.decodeIfPresent(String.self, forKey: .titleBarStyle) ?? d.titleBarStyle
-        showPinButtonInToolbar = try c.decodeIfPresent(Bool.self, forKey: .showPinButtonInToolbar) ?? d.showPinButtonInToolbar
-        showSectionCollapseChevrons = try c.decodeIfPresent(Bool.self, forKey: .showSectionCollapseChevrons) ?? d.showSectionCollapseChevrons
-        repairStreamingMarkdown = try c.decodeIfPresent(Bool.self, forKey: .repairStreamingMarkdown) ?? d.repairStreamingMarkdown
+        defaultViewMode = Self.decodeLenient(c, .defaultViewMode, fallback: d.defaultViewMode)
+        toolbarModeStyle = Self.decodeLenient(c, .toolbarModeStyle, fallback: d.toolbarModeStyle)
+        showOutlineByDefault = Self.decodeLenient(c, .showOutlineByDefault, fallback: d.showOutlineByDefault)
+        showFormattingBarByDefault = Self.decodeLenient(c, .showFormattingBarByDefault, fallback: d.showFormattingBarByDefault)
+        showWordCountFooter = Self.decodeLenient(c, .showWordCountFooter, fallback: d.showWordCountFooter)
+        theme = Self.decodeLenient(c, .theme, fallback: d.theme)
+        fontSize = Self.decodeLenient(c, .fontSize, fallback: d.fontSize)
+        contentPadding = Self.decodeLenient(c, .contentPadding, fallback: d.contentPadding)
+        readingWidth = Self.decodeLenient(c, .readingWidth, fallback: d.readingWidth)
+        lineSpacing = Self.decodeLenient(c, .lineSpacing, fallback: d.lineSpacing)
+        previewStyle = Self.decodeLenient(c, .previewStyle, fallback: d.previewStyle)
+        windowTransparency = Self.decodeLenient(c, .windowTransparency, fallback: d.windowTransparency)
+        vibrancyMaterial = Self.decodeLenient(c, .vibrancyMaterial, fallback: d.vibrancyMaterial)
+        hideInactiveSyntaxMarkers = Self.decodeLenient(c, .hideInactiveSyntaxMarkers, fallback: d.hideInactiveSyntaxMarkers)
+        highlightCodeFencesInline = Self.decodeLenient(c, .highlightCodeFencesInline, fallback: d.highlightCodeFencesInline)
+        showDiagramsDrawerInInline = Self.decodeLenient(c, .showDiagramsDrawerInInline, fallback: d.showDiagramsDrawerInInline)
+        autoLinkPastedURLs = Self.decodeLenient(c, .autoLinkPastedURLs, fallback: d.autoLinkPastedURLs)
+        externalReloadBehavior = Self.decodeLenient(c, .externalReloadBehavior, fallback: d.externalReloadBehavior)
+        floatByDefault = Self.decodeLenient(c, .floatByDefault, fallback: d.floatByDefault)
+        translucentWhenFloating = Self.decodeLenient(c, .translucentWhenFloating, fallback: d.translucentWhenFloating)
+        hideTitleBar = Self.decodeLenient(c, .hideTitleBar, fallback: d.hideTitleBar)
+        titleBarStyle = Self.decodeLenient(c, .titleBarStyle, fallback: d.titleBarStyle)
+        showPinButtonInToolbar = Self.decodeLenient(c, .showPinButtonInToolbar, fallback: d.showPinButtonInToolbar)
+        showSectionCollapseChevrons = Self.decodeLenient(c, .showSectionCollapseChevrons, fallback: d.showSectionCollapseChevrons)
+        repairStreamingMarkdown = Self.decodeLenient(c, .repairStreamingMarkdown, fallback: d.repairStreamingMarkdown)
+    }
+
+    /// Decodes one key, falling back to the default when it is missing, `null`, or holds the wrong
+    /// JSON type, so a single bad value in a hand-edited file does not discard every other setting.
+    private static func decodeLenient<T: Decodable>(
+        _ container: KeyedDecodingContainer<CodingKeys>,
+        _ key: CodingKeys,
+        fallback: T
+    ) -> T {
+        (try? container.decodeIfPresent(T.self, forKey: key)) ?? fallback
     }
 
     public static func decode(_ data: Data) throws -> ShaleConfig {

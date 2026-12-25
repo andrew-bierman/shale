@@ -92,7 +92,10 @@ public enum EditorFolding {
                 continue
             }
 
-            if let level = parseATXHeadingLevel(trimmedLeading) {
+            // Four columns of indentation make an indented code block, not a heading.
+            let indentation = lineText.count - trimmedLeading.count
+            let isIndentedCode = indentation > 3 || lineText.prefix(indentation).contains("\t")
+            if !isIndentedCode, let level = parseATXHeadingLevel(trimmedLeading) {
                 while let top = openHeadings.last, top.level >= level {
                     openHeadings.removeLast()
                     if let region = makeHeadingRegion(
@@ -225,6 +228,8 @@ public enum EditorFolding {
         let count = trimmedLeading.prefix(while: { $0 == first }).count
         guard count >= 3 else { return nil }
         let rest = trimmedLeading.dropFirst(count)
+        // A backtick fence cannot carry backticks in its info string; that line is inline code.
+        if first == "`" && rest.contains("`") { return nil }
         let isClosing = rest.allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
         return FenceInfo(char: first, length: count, info: String(rest), isClosing: isClosing)
     }

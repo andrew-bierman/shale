@@ -20,6 +20,12 @@ public struct MarkdownExportDocument: Sendable, Equatable {
         case thematicBreak
         /// Untrusted source text. Render it as text.
         case rawHTML(String)
+        /// A pipe table. Every row holds one inline run per cell.
+        case table(alignments: [ColumnAlignment?], header: [[Inline]], rows: [[[Inline]]])
+    }
+
+    public enum ColumnAlignment: Sendable, Equatable {
+        case left, center, right
     }
 
     public struct Item: Sendable, Equatable {
@@ -60,8 +66,25 @@ public struct MarkdownExportDocument: Sendable, Equatable {
             .thematicBreak
         case let html as HTMLBlock:
             .rawHTML(html.rawHTML)
+        case let table as Table:
+            .table(
+                alignments: table.columnAlignments.map(columnAlignment),
+                header: table.head.children.map { cell in cell.children.map(inline) },
+                rows: table.body.children.map { row in
+                    row.children.map { cell in cell.children.map(inline) }
+                }
+            )
         default:
             .paragraph([.text(node.format())])
+        }
+    }
+
+    private static func columnAlignment(_ alignment: Table.ColumnAlignment?) -> ColumnAlignment? {
+        switch alignment {
+        case .left: return .left
+        case .center: return .center
+        case .right: return .right
+        case nil: return nil
         }
     }
 

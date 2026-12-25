@@ -118,6 +118,8 @@ public enum TaskListEditor {
         guard lineNumber > 0 else { return nil }
         let lines = splitLines(markdown)
         guard lineNumber <= lines.count else { return nil }
+        // A checkbox-shaped line inside a fenced code block is code, not a task.
+        guard parse(markdown).contains(where: { $0.lineNumber == lineNumber }) else { return nil }
         return matchTaskLine(lines[lineNumber - 1])
     }
 

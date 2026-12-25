@@ -3,9 +3,25 @@ import Foundation
 /// Render-time preprocessor (inspired by Streamdown's Remend) that temporarily closes
 /// unterminated Markdown syntax in streaming or in-progress text without mutating source files.
 public enum MarkdownStreamRepair {
+    /// Upper bound on repair passes; real inputs settle after one or two.
+    private static let maxRepairPasses = 6
+
     public static func repair(_ markdown: String) -> String {
         guard !markdown.isEmpty else { return markdown }
 
+        // A closer appended by one pass can change how the text re-parses (closing a fence exposes
+        // an unclosed `$$`, a closer lands behind a trailing backslash escape). Run to a fixed
+        // point so `repair(repair(x)) == repair(x)`; if the passes never settle, leave the text alone.
+        var current = markdown
+        for _ in 0..<maxRepairPasses {
+            let next = repairOnce(current)
+            if next == current { return current }
+            current = next
+        }
+        return markdown
+    }
+
+    private static func repairOnce(_ markdown: String) -> String {
         if let closedFence = closeTrailingCodeFenceIfNeeded(markdown) {
             return closedFence
         }
@@ -38,7 +54,7 @@ public enum MarkdownStreamRepair {
 
         guard let fenceChar = activeFence else { return nil }
         let closing = String(repeating: fenceChar, count: activeFenceLength)
-        return markdown + (markdown.hasSuffix("\n") ? closing : "\n" + closing)
+        return markdown + (endsWithLineFeed(markdown) ? closing : "\n" + closing)
     }
 
     private static func closeTrailingDisplayMathIfNeeded(_ markdown: String) -> String? {
@@ -99,12 +115,15 @@ public enum MarkdownStreamRepair {
         }
 
         guard dollarPairCount % 2 == 1 else { return nil }
-        return markdown + (markdown.hasSuffix("\n") ? "$$" : "\n$$")
+        return markdown + (endsWithLineFeed(markdown) ? "$$" : "\n$$")
     }
 
     private static func repairTrailingLineInlineSyntax(_ markdown: String) -> String {
-        let lastNewline = markdown.lastIndex(of: "\n")
-        let lastLineStart = lastNewline.map { markdown.index(after: $0) } ?? markdown.startIndex
+        // Search scalars, not Characters: "\r\n" is a single Character that never equals "\n",
+        // so a Character search would treat a whole CRLF document as one line.
+        let scalars = markdown.unicodeScalars
+        let lastNewline = scalars.lastIndex(of: "\n")
+        let lastLineStart = lastNewline.map { scalars.index(after: $0) } ?? markdown.startIndex
         let rawLastLine = markdown[lastLineStart...]
         let hasTrailingCR = rawLastLine.hasSuffix("\r")
         let lastLine = hasTrailingCR ? String(rawLastLine.dropLast()) : String(rawLastLine)
@@ -173,7 +192,8 @@ public enum MarkdownStreamRepair {
                 openLinkParenDepth -= 1
             }
 
-            if let token = matchDelimiter(in: chars, at: idx) {
+            // Inside a link destination `*`, `_` and `~~` are URL text, not emphasis.
+            if openLinkParenDepth == 0, let token = matchDelimiter(in: chars, at: idx) {
                 let prevChar: Character? = idx > 0 ? chars[idx - 1] : nil
                 let nextIndex = idx + token.count
                 let nextChar: Character? = nextIndex < chars.count ? chars[nextIndex] : nil
@@ -205,6 +225,11 @@ public enum MarkdownStreamRepair {
 
         var suffix = ""
         if let openRun = openCodeBackticks {
+            // A closer glued onto trailing backticks (a bare opener, or a shorter/longer run inside
+            // the span) would merge into one longer run and close nothing; separate it with a space.
+            if chars.last == "`" {
+                suffix += " "
+            }
             suffix += String(repeating: "`", count: openRun)
         }
         if openLinkParenDepth > 0 {
@@ -219,6 +244,11 @@ public enum MarkdownStreamRepair {
             return String(markdown.dropLast()) + suffix + "\r"
         }
         return markdown + suffix
+    }
+
+    /// Byte-level check: `String.hasSuffix("\n")` compares Characters and misses a trailing "\r\n".
+    private static func endsWithLineFeed(_ markdown: String) -> Bool {
+        markdown.utf8.last == UInt8(ascii: "\n")
     }
 
     private static func backtickRunLength(in chars: [Character], at idx: Int) -> Int {

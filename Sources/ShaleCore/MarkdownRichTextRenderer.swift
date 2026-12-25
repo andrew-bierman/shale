@@ -88,6 +88,16 @@ public enum MarkdownRichTextRenderer {
                 paragraph.append(NSAttributedString(string: "—"))
             case let .rawHTML(html):
                 paragraph.append(NSAttributedString(string: html))
+            case let .table(_, header, rows):
+                // One line per row, one tab between cells.
+                for (rowIndex, row) in ([header] + rows).enumerated() {
+                    if rowIndex > 0 { paragraph.append(NSAttributedString(string: "\n")) }
+                    let font = rowIndex == 0 ? ExportFont.boldSystemFont(ofSize: 12) : ExportFont.systemFont(ofSize: 12)
+                    for (cellIndex, cell) in row.enumerated() {
+                        if cellIndex > 0 { paragraph.append(NSAttributedString(string: "\t")) }
+                        append(cell, to: paragraph, attributes: [.font: font])
+                    }
+                }
             }
 
             if let prefix {

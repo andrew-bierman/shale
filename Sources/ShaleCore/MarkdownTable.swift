@@ -15,7 +15,7 @@ extension MarkdownWritingTools {
         let activeRow = lineIndex - start
         let count = caretRow.cells.count
         guard rows.count >= 2, activeRow != 1, rows.allSatisfy({ $0.cells.count == count }),
-              rows[0].alignments == nil, let alignments = rows[1].alignments,
+              rows[0].alignments == nil, let alignments = rows[1].delimiterAlignments,
               rows.dropFirst(2).allSatisfy({ $0.alignments == nil }),
               let activeCell = caretRow.cells.firstIndex(where: {
                   $0.source.contains(selection.location) || $0.source.upperBound == selection.location
@@ -26,7 +26,9 @@ extension MarkdownWritingTools {
                 max(width, rows[row].cells[column].text.count)
             }
         }
-        let last = activeRow == rows.count - 1 && activeCell == count - 1
+        // A header-only table has no body row to advance into from its last header cell.
+        let lastRow = activeRow == rows.count - 1 || (activeRow == 0 && rows.count == 2)
+        let last = lastRow && activeCell == count - 1
         let nextColumn = last ? activeCell : (activeCell + 1) % count
         let nextRow = last || activeCell + 1 < count ? activeRow : (activeRow == 0 ? 2 : activeRow + 1)
         var formatted = ""
@@ -71,11 +73,11 @@ private struct TableRow {
         let right: Bool
         var count: Int { (left ? 1 : 0) + (right ? 1 : 0) }
 
-        init?(_ value: String) {
+        init?(_ value: String, minimumDashes: Int = 3) {
             left = value.first == ":"
             right = value.last == ":"
             let dashes = value.dropFirst(left ? 1 : 0).dropLast(right ? 1 : 0)
-            guard dashes.count >= 3, dashes.allSatisfy({ $0 == "-" }) else { return nil }
+            guard dashes.count >= minimumDashes, dashes.allSatisfy({ $0 == "-" }) else { return nil }
         }
 
         func delimiter(width: Int) -> String {
@@ -91,6 +93,12 @@ private struct TableRow {
 
     var alignments: [Alignment]? {
         let result = cells.compactMap { Alignment($0.text) }
+        return result.count == cells.count ? result : nil
+    }
+
+    /// GFM accepts a single hyphen in each delimiter cell, as in `|:-:|-|`.
+    var delimiterAlignments: [Alignment]? {
+        let result = cells.compactMap { Alignment($0.text, minimumDashes: 1) }
         return result.count == cells.count ? result : nil
     }
 

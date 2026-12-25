@@ -62,6 +62,10 @@ public enum MarkdownWritingTools {
 
         // Match unchanged marker locations across the edit. A genuine insertion or
         // removal changes the sibling count and leaves at least one shared marker.
+        var newBlockIndexByLocation: [Int: Int] = [:]
+        for (index, block) in newBlocks.enumerated() {
+            for marker in block { newBlockIndexByLocation[marker.range.location] = index }
+        }
         var oldBlocksByNewIndex: [Int: [[OrderedMarker]]] = [:]
         for old in oldBlocks {
             let survivors = old.compactMap { marker -> Int? in
@@ -70,16 +74,13 @@ public enum MarkdownWritingTools {
                 return nil
             }
             guard !survivors.isEmpty else { continue }
-            let matches = newBlocks.indices.filter { index in
-                let block = newBlocks[index]
-                return block.first?.style == old.first?.style
-                    && block.contains { survivors.contains($0.range.location) }
-            }
+            // Look survivors up by location; scanning every block per survivor is quadratic.
+            let located = survivors.compactMap { newBlockIndexByLocation[$0] }
+            let matches = Set(located.filter { newBlocks[$0].first?.style == old.first?.style })
             // An edit dividing one existing list into separate blocks is ambiguous.
             guard matches.count <= 1 else { return nil }
             guard let index = matches.first else { continue }
-            let block = newBlocks[index]
-            guard block.filter({ survivors.contains($0.range.location) }).count == survivors.count else { return nil }
+            guard located.filter({ $0 == index }).count == survivors.count else { return nil }
             oldBlocksByNewIndex[index, default: []].append(old)
         }
         let changedIndices = oldBlocksByNewIndex.keys.filter { index in
