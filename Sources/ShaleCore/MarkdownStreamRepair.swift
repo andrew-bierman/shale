@@ -105,9 +105,16 @@ public enum MarkdownStreamRepair {
                     idx += run
                     continue
                 }
-                if chars[idx] == "$", idx + 1 < chars.count, chars[idx + 1] == "$" {
-                    dollarPairCount += 1
-                    idx += 2
+                if chars[idx] == "$" {
+                    // Only a run of exactly two dollars delimits display math (`$$$` is prose).
+                    var run = 0
+                    while idx + run < chars.count, chars[idx + run] == "$" {
+                        run += 1
+                    }
+                    if run == 2 {
+                        dollarPairCount += 1
+                    }
+                    idx += run
                     continue
                 }
                 idx += 1

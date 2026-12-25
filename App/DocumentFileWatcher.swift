@@ -9,6 +9,9 @@ final class DocumentFileWatcher {
     private(set) var conflictDiskText: String?
     private(set) var lastDiskText: String = ""
     private var watchedURL: URL?
+    /// The file `lastDiskText` describes. Outlives `stop()` so pausing and resuming the watcher for
+    /// the same file keeps the real disk baseline instead of re-seeding it from unsaved editor text.
+    private var baselineURL: URL?
     private var fileSource: DispatchSourceFileSystemObject?
     private var directorySource: DispatchSourceFileSystemObject?
     private var debounceTask: Task<Void, Never>?
@@ -27,17 +30,26 @@ final class DocumentFileWatcher {
         self.currentTextProvider = currentText
         self.onReload = onReload
 
+        if url == nil { baselineURL = nil }
         if watchedURL == url {
             return
         }
 
         stop()
         watchedURL = url
-        lastDiskText = initialText
-        conflictDiskText = nil
+        let resumesSameFile = url != nil && baselineURL == url
+        if !resumesSameFile {
+            baselineURL = url
+            lastDiskText = initialText
+            conflictDiskText = nil
+        }
 
         guard let url else { return }
         startWatching(url: url)
+        if resumesSameFile {
+            // Writes made while the watcher was stopped went unseen; compare against disk now.
+            scheduleCheck()
+        }
     }
 
     func recordSavedOrLoaded(text: String) {

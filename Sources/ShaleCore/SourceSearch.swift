@@ -25,6 +25,8 @@ public enum SourceSearch: Sendable {
         case valid
         case invalidPattern(message: String)
         case unsafeMatchRange
+        /// The scan was abandoned at its deadline; no matches are reported.
+        case timedOut
     }
 
     public enum ReplacementMode: Sendable {
@@ -123,7 +125,14 @@ public enum SourceSearch: Sendable {
         }
     }
 
-    public static func search(_ source: String, for query: Query) -> Result {
+    /// The longest a single scan may run before it is abandoned with `.timedOut`.
+    public static let defaultTimeout: Duration = .seconds(2)
+
+    /// - Parameter timeout: Wall-clock budget for the scan. A pattern that backtracks
+    ///   catastrophically is abandoned with `.timedOut` instead of running forever.
+    public static func search(
+        _ source: String, for query: Query, timeout: Duration = SourceSearch.defaultTimeout
+    ) -> Result {
         guard !query.text.isEmpty else { return Result(status: .emptyQuery, source: source) }
 
         let pattern = query.regularExpression ? query.text : NSRegularExpression.escapedPattern(for: query.text)
@@ -135,7 +144,22 @@ public enum SourceSearch: Sendable {
         }
 
         let text = source as NSString
-        let matches = regex.matches(in: source, range: NSRange(location: 0, length: text.length))
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        var matches: [NSTextCheckingResult] = []
+        var timedOut = false
+        // `stop` is only honoured when the block runs, so `.reportProgress` asks for
+        // periodic calls (with a nil match) while a single long match is in flight.
+        regex.enumerateMatches(
+            in: source, options: [.reportProgress], range: NSRange(location: 0, length: text.length)
+        ) { match, _, stop in
+            if let match { matches.append(match) }
+            if clock.now >= deadline {
+                timedOut = true
+                stop.pointee = true
+            }
+        }
+        guard !timedOut else { return Result(status: .timedOut, source: source) }
         guard matches.allSatisfy({ isSafe($0.range, in: text) }) else {
             return Result(status: .unsafeMatchRange, source: source)
         }

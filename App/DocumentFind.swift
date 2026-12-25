@@ -76,6 +76,7 @@ final class DocumentFind {
         return switch result.status {
         case .emptyQuery: "Enter text to find"
         case .invalidPattern: "Invalid regular expression"
+        case .timedOut: "Search timed out"
         case .unsafeMatchRange: "Matches cannot be displayed at safe text boundaries"
         case .valid:
             if result.ranges.isEmpty { "No matches" }

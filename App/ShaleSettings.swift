@@ -155,6 +155,7 @@ struct ShaleSettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .accessibilityIdentifier("shale.settings.done")
                 }
             }
         }
@@ -227,6 +228,7 @@ struct ShaleSettingsView: View {
                 Text(style.rawValue).tag(style.rawValue)
             }
         }
+        .accessibilityIdentifier("shale.settings.toolbarModeStyle")
         #if os(macOS)
         Toggle("Show Pin (Always on Top) Button in Toolbar", isOn: $showPinButtonInToolbar)
         #endif

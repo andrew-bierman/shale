@@ -69,6 +69,7 @@ struct OutlinePreview: View {
                                         }
                                         .buttonStyle(.plain)
                                         .help(isCollapsed ? "Expand section" : "Collapse section")
+                                        .accessibilityIdentifier("shale.sectionToggle.\(section.heading?.slug ?? section.id)")
 
                                         styledMarkdown(headingMarkdown)
                                     }

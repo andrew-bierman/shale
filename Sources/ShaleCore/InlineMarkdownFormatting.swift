@@ -43,7 +43,7 @@ public enum MarkdownFormatter {
         case .blockquote:
             return toggleLinePrefix("> ", in: source, selection: clamped)
         case .bulletList:
-            return toggleLinePrefix("- ", in: source, selection: clamped)
+            return toggleLinePrefix("- ", in: source, selection: clamped, replacesListMarker: true)
         case .numberedList:
             return toggleNumberedList(in: source, selection: clamped)
         case .taskList:
@@ -81,20 +81,20 @@ public enum MarkdownFormatter {
         return NSRange(location: loc, length: len)
     }
 
-    private static func toggleInlineDelimiter(_ delimiter: String, in source: String, selection: NSRange) -> MarkdownEdit {
+    private static func toggleInlineDelimiter(_ delimiter: String, in source: String, selection rawSelection: NSRange) -> MarkdownEdit {
         let ns = source as NSString
         let dLen = delimiter.utf16.count
+        // Surrounding whitespace and line breaks stay outside the delimiters.
+        let selection = trimmingWhitespace(rawSelection, in: ns)
         let selectedText = ns.substring(with: selection)
+        // A lone `*` is italic only when its whole delimiter run is odd (`**bold**` is not italic).
+        let emphasisUnit: unichar? = delimiter == "*" ? 42 : nil
 
         // Case 1: Selection itself starts and ends with the delimiter.
-        let selectedNS = selectedText as NSString
         if selection.length >= dLen * 2,
            selectedText.hasPrefix(delimiter),
            selectedText.hasSuffix(delimiter),
-           delimiter != "*" || isItalicRun(
-               leading: starRun(in: selectedNS, startingAt: 0),
-               trailing: starRun(in: selectedNS, endingAt: selectedNS.length)
-           ) {
+           isToggleableRun(in: ns, opening: selection.location, closing: NSMaxRange(selection) - 1, unit: emphasisUnit, isCaret: false) {
             let innerStart = selectedText.index(selectedText.startIndex, offsetBy: delimiter.count)
             let innerEnd = selectedText.index(selectedText.endIndex, offsetBy: -delimiter.count)
             let inner = String(selectedText[innerStart..<innerEnd])
@@ -106,9 +106,12 @@ public enum MarkdownFormatter {
             let beforeRange = NSRange(location: selection.location - dLen, length: dLen)
             let afterRange = NSRange(location: NSMaxRange(selection), length: dLen)
             if ns.substring(with: beforeRange) == delimiter && ns.substring(with: afterRange) == delimiter,
-               delimiter != "*" || isItalicRun(
-                   leading: starRun(in: ns, endingAt: selection.location),
-                   trailing: starRun(in: ns, startingAt: NSMaxRange(selection))
+               isToggleableRun(
+                   in: ns,
+                   opening: beforeRange.location,
+                   closing: afterRange.location,
+                   unit: emphasisUnit,
+                   isCaret: selection.length == 0
                ) {
                 let outerRange = NSRange(location: beforeRange.location, length: selection.length + dLen * 2)
                 return MarkdownEdit(range: outerRange, replacement: selectedText, caret: beforeRange.location + selectedText.utf16.count)
@@ -124,26 +127,49 @@ public enum MarkdownFormatter {
         )
     }
 
-    /// A lone `*` beside another `*` is half of a bold `**` marker, so italic is only present
-    /// when the surrounding `*` runs are odd (`*x*`, `***x***`) and never for plain `**x**`.
-    private static func isItalicRun(leading: Int, trailing: Int) -> Bool {
-        min(leading, trailing) % 2 == 1
+    /// Shrinks a non-empty selection past its leading and trailing whitespace or line breaks.
+    /// Empty and whitespace-only selections are returned unchanged.
+    private static func trimmingWhitespace(_ selection: NSRange, in ns: NSString) -> NSRange {
+        guard selection.length > 0 else { return selection }
+        let text = ns.substring(with: selection)
+        let body = text.drop(while: { $0.isWhitespace })
+        guard !body.isEmpty else { return selection }
+        let leadingLength = text.utf16.count - body.utf16.count
+        let trailingCount = body.reversed().prefix(while: { $0.isWhitespace }).count
+        let core = body.dropLast(trailingCount)
+        return NSRange(location: selection.location + leadingLength, length: core.utf16.count)
     }
 
-    private static func starRun(in ns: NSString, startingAt location: Int) -> Int {
-        var count = 0
-        while location + count < ns.length, ns.character(at: location + count) == 0x2A {
-            count += 1
+    /// For single-character emphasis, the delimiters at UTF-16 offsets `opening` and `closing`
+    /// only toggle off when each sits in an odd-length run (`*a*`, `***a***`), so the `**`
+    /// of bold text is never mistaken for italic. Other delimiters always toggle.
+    private static func isToggleableRun(
+        in ns: NSString,
+        opening: Int,
+        closing: Int,
+        unit: unichar?,
+        isCaret: Bool
+    ) -> Bool {
+        guard let unit else { return true }
+        // A collapsed caret between delimiters (`*|*`) splits one run; count each side on its own.
+        if isCaret {
+            var before = 0
+            while opening - before >= 0, ns.character(at: opening - before) == unit { before += 1 }
+            var after = 0
+            while closing + after < ns.length, ns.character(at: closing + after) == unit { after += 1 }
+            return before % 2 == 1 && after % 2 == 1
         }
-        return count
+        return runLength(in: ns, containing: opening, unit: unit) % 2 == 1
+            && runLength(in: ns, containing: closing, unit: unit) % 2 == 1
     }
 
-    private static func starRun(in ns: NSString, endingAt location: Int) -> Int {
-        var count = 0
-        while location - count > 0, ns.character(at: location - count - 1) == 0x2A {
-            count += 1
-        }
-        return count
+    private static func runLength(in ns: NSString, containing index: Int, unit: unichar) -> Int {
+        guard index >= 0, index < ns.length, ns.character(at: index) == unit else { return 0 }
+        var lower = index
+        while lower > 0, ns.character(at: lower - 1) == unit { lower -= 1 }
+        var upper = index + 1
+        while upper < ns.length, ns.character(at: upper) == unit { upper += 1 }
+        return upper - lower
     }
 
     private static func insertLink(in source: String, selection: NSRange) -> MarkdownEdit {
@@ -183,7 +209,11 @@ public enum MarkdownFormatter {
         let lines = splitPreservingNewlines(raw)
 
         let targetPrefix = clampedLevel > 0 ? String(repeating: "#", count: clampedLevel) + " " : ""
+        let skipsBlankLines = lines.contains { !isBlank($0.content) }
         let updated = lines.map { item -> String in
+            if skipsBlankLines && isBlank(item.content) {
+                return item.content + item.newline
+            }
             let body = stripHeadingPrefix(item.content)
             if clampedLevel == 0 {
                 return body + item.newline
@@ -201,21 +231,37 @@ public enum MarkdownFormatter {
         )
     }
 
-    private static func toggleLinePrefix(_ prefix: String, in source: String, selection: NSRange) -> MarkdownEdit {
+    private static func toggleLinePrefix(
+        _ prefix: String,
+        in source: String,
+        selection: NSRange,
+        replacesListMarker: Bool = false
+    ) -> MarkdownEdit {
         let ns = source as NSString
         let lineRange = ns.lineRange(for: selection)
         let raw = ns.substring(with: lineRange)
         let lines = splitPreservingNewlines(raw)
-        let allPrefixed = lines.allSatisfy { $0.content.hasPrefix(prefix) }
+        // Blank lines inside a multi-line list selection are left alone; a lone blank line still gets
+        // the marker, and blockquotes keep prefixing blank lines so the quote stays one block.
+        let skipsBlankLines = replacesListMarker && lines.contains { !isBlank($0.content) }
+        let allPrefixed = lines.allSatisfy {
+            (skipsBlankLines && isBlank($0.content))
+                || hasMarker(prefix, on: $0.content, asListMarker: replacesListMarker)
+        }
 
         let updated = lines.map { item -> String in
+            if skipsBlankLines && isBlank(item.content) {
+                return item.content + item.newline
+            }
             if allPrefixed {
                 return String(item.content.dropFirst(prefix.count)) + item.newline
             }
-            if item.content.hasPrefix(prefix) {
+            if hasMarker(prefix, on: item.content, asListMarker: replacesListMarker) {
                 return item.content + item.newline
             }
-            return prefix + item.content + item.newline
+            // Swap an existing list marker instead of stacking a second one (`- Item` -> `- [ ] Item`).
+            let existing = replacesListMarker ? listMarkerLength(item.content) : 0
+            return prefix + String(item.content.dropFirst(existing)) + item.newline
         }.joined()
 
         return MarkdownEdit(
@@ -265,22 +311,54 @@ public enum MarkdownFormatter {
         let lineRange = ns.lineRange(for: selection)
         let raw = ns.substring(with: lineRange)
         let lines = splitPreservingNewlines(raw)
-        let allNumbered = lines.allSatisfy { numberedPrefixLength($0.content) > 0 }
+        let skipsBlankLines = lines.contains { !isBlank($0.content) }
+        let allNumbered = lines.allSatisfy {
+            (skipsBlankLines && isBlank($0.content)) || numberedPrefixLength($0.content) > 0
+        }
 
-        let updated = lines.enumerated().map { index, item -> String in
-            let existing = numberedPrefixLength(item.content)
-            if allNumbered {
-                return String(item.content.dropFirst(existing)) + item.newline
+        var ordinal = 0
+        var updated = ""
+        for item in lines {
+            if skipsBlankLines && isBlank(item.content) {
+                updated += item.content + item.newline
+                continue
             }
-            let body = existing > 0 ? String(item.content.dropFirst(existing)) : item.content
-            return "\(index + 1). \(body)\(item.newline)"
-        }.joined()
+            if allNumbered {
+                updated += String(item.content.dropFirst(numberedPrefixLength(item.content))) + item.newline
+                continue
+            }
+            ordinal += 1
+            let body = String(item.content.dropFirst(listMarkerLength(item.content)))
+            updated += "\(ordinal). \(body)\(item.newline)"
+        }
 
         return MarkdownEdit(
             range: lineRange,
             replacement: updated,
             caret: lineRange.location + updated.utf16.count - (lines.last?.newline.utf16.count ?? 0)
         )
+    }
+
+    private static func hasMarker(_ prefix: String, on line: String, asListMarker: Bool) -> Bool {
+        guard line.hasPrefix(prefix) else { return false }
+        // `- ` also begins `- [ ] task`; that line carries a task marker, not a bullet.
+        return !asListMarker || listMarkerLength(line) == prefix.count
+    }
+
+    private static func isBlank(_ line: String) -> Bool {
+        line.allSatisfy { $0 == " " || $0 == "\t" }
+    }
+
+    /// Character count of a task, bullet, or ordered list marker at the start of `line` (0 when absent).
+    private static func listMarkerLength(_ line: String) -> Int {
+        for bullet in ["- ", "* ", "+ "] where line.hasPrefix(bullet) {
+            let rest = line.dropFirst(bullet.count)
+            for box in ["[ ] ", "[x] ", "[X] "] where rest.hasPrefix(box) {
+                return bullet.count + box.count
+            }
+            return bullet.count
+        }
+        return numberedPrefixLength(line)
     }
 
     private static func stripHeadingPrefix(_ line: String) -> String {

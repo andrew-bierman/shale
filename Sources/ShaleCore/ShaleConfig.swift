@@ -149,6 +149,34 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         self.repairStreamingMarkdown = repairStreamingMarkdown
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case defaultViewMode
+        case toolbarModeStyle
+        case showOutlineByDefault
+        case showFormattingBarByDefault
+        case showWordCountFooter
+        case theme
+        case fontSize
+        case contentPadding
+        case readingWidth
+        case lineSpacing
+        case previewStyle
+        case windowTransparency
+        case vibrancyMaterial
+        case hideInactiveSyntaxMarkers
+        case highlightCodeFencesInline
+        case showDiagramsDrawerInInline
+        case autoLinkPastedURLs
+        case externalReloadBehavior
+        case floatByDefault
+        case translucentWhenFloating
+        case hideTitleBar
+        case titleBarStyle
+        case showPinButtonInToolbar
+        case showSectionCollapseChevrons
+        case repairStreamingMarkdown
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = ShaleConfig()

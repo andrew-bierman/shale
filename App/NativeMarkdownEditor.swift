@@ -162,6 +162,12 @@ struct NativeMarkdownEditor: NSViewRepresentable {
         changes.synchronize(native: editor.string, marked: editor.hasMarkedText()) { value in
             let ranges = editor.selectedRanges.map { EditorChanges.clamp($0.rangeValue, in: value) }
             editor.textStorage?.replaceCharacters(in: NSRange(location: 0, length: editor.string.utf16.count), with: value)
+            // The editor's recorded undo ranges describe the replaced text. The undo
+            // manager is shared with the window, so only drop the editor's own actions.
+            if let storage = editor.textStorage {
+                editor.undoManager?.removeAllActions(withTarget: storage)
+            }
+            editor.undoManager?.removeAllActions(withTarget: editor)
             editor.selectedRanges = ranges.map { NSValue(range: $0) }
             editor.schedulePresentation(caretMoved: true)
         }
@@ -260,6 +266,8 @@ struct NativeMarkdownEditor: UIViewRepresentable {
         changes.synchronize(native: editor.text, marked: editor.markedTextRange != nil) { value in
             let range = EditorChanges.clamp(editor.selectedRange, in: value)
             editor.textStorage.replaceCharacters(in: NSRange(location: 0, length: editor.text.utf16.count), with: value)
+            // The recorded undo ranges describe the replaced text.
+            editor.undoManager?.removeAllActions()
             editor.selectedRange = range
             editor.schedulePresentation(caretMoved: true)
         }
