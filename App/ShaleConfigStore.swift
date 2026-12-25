@@ -6,6 +6,10 @@ import AppKit
 #endif
 
 /// Synchronizes `UserDefaults` settings (`@AppStorage`) with `~/.config/shale/config.json`.
+///
+/// The file belongs to the user: `ShaleConfigSyncPolicy` decides when it is loaded, written, or left
+/// alone. A file that exists but cannot be read or parsed is never overwritten (except by an explicit
+/// reset); the problem is shown in `lastStatusMessage` and the app keeps running on `UserDefaults`.
 @MainActor
 @Observable
 final class ShaleConfigStore {
@@ -14,8 +18,16 @@ final class ShaleConfigStore {
     private(set) var configURL: URL
     private(set) var lastStatusMessage: String?
     private var started = false
-    private var isWriting = false
     private var isApplyingFromFile = false
+    /// The file's bytes as of the last load or write. Tells our own writes and already-loaded
+    /// content apart from edits made outside the app.
+    private var lastSyncedData: Data?
+    /// The in-app settings as of the last load or write.
+    private var lastSyncedConfig: ShaleConfig?
+    /// Set while the file is being left alone because it is missing, unreadable, or malformed.
+    private var holdReason: ShaleConfigHoldReason?
+    /// Whether `lastStatusMessage` reports a problem that a later successful sync should clear.
+    private var statusIsProblem = false
     private var fileSource: DispatchSourceFileSystemObject?
     private var dirSource: DispatchSourceFileSystemObject?
     private var debounceTask: Task<Void, Never>?
@@ -32,47 +44,71 @@ final class ShaleConfigStore {
             startWatching()
             return
         }
-        if let data = try? Data(contentsOf: configURL),
-           let loaded = try? ShaleConfig.decode(data) {
-            applyToDefaults(loaded.sanitized())
-        } else {
-            syncFromDefaults()
+        let file = readFile()
+        switch ShaleConfigSyncPolicy.onLaunch(file: file.state) {
+        case .load(let loaded):
+            adopt(loaded, data: file.data)
+        case .write:
+            write(currentSettings())
+        case .hold(let reason):
+            hold(reason)
+        case .unchanged:
+            break
         }
         startWatching()
     }
 
+    /// Call when an in-app setting may have changed. Writes the file only when that is safe.
     func syncFromDefaults() {
         guard !isApplyingFromFile else { return }
-        let config = readFromDefaults()
-        guard let data = try? config.encodedJSON() else { return }
-        if let existing = try? Data(contentsOf: configURL), existing == data {
-            return
+        let current = currentSettings()
+        let file = readFile()
+        let decision = ShaleConfigSyncPolicy.onSettingsChanged(
+            file: file.state,
+            fileMatchesLastSync: matchesLastSync(file.data),
+            current: current,
+            lastSynced: lastSyncedConfig
+        )
+        switch decision {
+        case .write:
+            write(current)
+        case .load(let loaded):
+            // The file was edited outside the app (or parses again after a hold): it wins.
+            adopt(loaded, data: file.data)
+            reportReloaded(issueCount: loaded.validate().count)
+        case .hold(let reason):
+            hold(reason)
+        case .unchanged:
+            break
         }
-        isWriting = true
-        defer { isWriting = false }
-        let dir = configURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? data.write(to: configURL, options: .atomic)
-        attachFileSource()
     }
 
     @discardableResult
     func reloadFromDisk() -> Bool {
+        reload(userInitiated: true)
+    }
+
+    @discardableResult
+    private func reload(userInitiated: Bool) -> Bool {
         attachFileSource()
-        do {
-            let data = try Data(contentsOf: configURL)
-            let config = try ShaleConfig.decode(data)
-            let issues = config.validate()
-            applyToDefaults(config.sanitized())
-            let timestamp = Date().formatted(date: .omitted, time: .standard)
-            if issues.isEmpty {
-                lastStatusMessage = "Reloaded \(timestamp)"
-            } else {
-                lastStatusMessage = "Reloaded (\(issues.count) sanitized) \(timestamp)"
-            }
+        let file = readFile()
+        let decision = ShaleConfigSyncPolicy.onFileChanged(
+            file: file.state,
+            fileMatchesLastSync: matchesLastSync(file.data),
+            userInitiated: userInitiated
+        )
+        switch decision {
+        case .load(let loaded):
+            adopt(loaded, data: file.data)
+            reportReloaded(issueCount: loaded.validate().count)
             return true
-        } catch {
-            lastStatusMessage = "Failed: \(error.localizedDescription)"
+        case .unchanged:
+            // Our own write, or content that is already loaded.
+            return true
+        case .hold(let reason):
+            hold(reason)
+            return false
+        case .write:
             return false
         }
     }
@@ -84,10 +120,96 @@ final class ShaleConfigStore {
     }
     #endif
 
+    /// Explicit, user-confirmed reset: the one path that overwrites the file whatever it holds.
     func resetToDefaults() {
         applyToDefaults(ShaleConfig())
-        syncFromDefaults()
-        lastStatusMessage = "Reset to defaults \(Date().formatted(date: .omitted, time: .standard))"
+        if write(currentSettings()) {
+            setStatus("Reset to defaults \(Date().formatted(date: .omitted, time: .standard))", isProblem: false)
+        }
+    }
+
+    // MARK: - File access
+
+    private func readFile() -> (state: ShaleConfigFileState, data: Data?) {
+        let data = try? Data(contentsOf: configURL)
+        let exists = data != nil || FileManager.default.fileExists(atPath: configURL.path)
+        return (ShaleConfigFileState.classify(data: data, fileExists: exists), data)
+    }
+
+    /// Whether `data` is exactly what was last loaded or written. Always `false` while holding, so
+    /// that the file is loaded again (and the status cleared) as soon as it parses.
+    private func matchesLastSync(_ data: Data?) -> Bool {
+        guard holdReason == nil, let data else { return false }
+        return data == lastSyncedData
+    }
+
+    /// The in-app settings, with numbers made safe to encode (`encodedJSON()` throws on NaN/infinity).
+    private func currentSettings() -> ShaleConfig {
+        readFromDefaults().sanitizingNumbers()
+    }
+
+    private func adopt(_ loaded: ShaleConfig, data: Data?) {
+        applyToDefaults(loaded.sanitized())
+        lastSyncedData = data
+        lastSyncedConfig = currentSettings()
+        holdReason = nil
+        clearProblemStatus()
+    }
+
+    @discardableResult
+    private func write(_ config: ShaleConfig) -> Bool {
+        // Write through a symlinked config file instead of replacing the link with a regular file.
+        let target = configURL.resolvingSymlinksInPath()
+        let data: Data
+        do {
+            data = try config.encodedJSON()
+            try FileManager.default.createDirectory(
+                at: target.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try data.write(to: target, options: .atomic)
+        } catch {
+            setStatus("Could not write config.json: \(error.localizedDescription)", isProblem: true)
+            return false
+        }
+        lastSyncedData = data
+        lastSyncedConfig = config
+        holdReason = nil
+        clearProblemStatus()
+        if dirSource == nil {
+            attachDirSource()
+        }
+        attachFileSource()
+        return true
+    }
+
+    // MARK: - Status
+
+    private func hold(_ reason: ShaleConfigHoldReason) {
+        holdReason = reason
+        setStatus(reason.statusMessage, isProblem: true)
+    }
+
+    private func reportReloaded(issueCount: Int) {
+        let timestamp = Date().formatted(date: .omitted, time: .standard)
+        if issueCount == 0 {
+            setStatus("Reloaded \(timestamp)", isProblem: false)
+        } else {
+            setStatus("Reloaded (\(issueCount) sanitized) \(timestamp)", isProblem: false)
+        }
+    }
+
+    private func setStatus(_ message: String, isProblem: Bool) {
+        statusIsProblem = isProblem
+        if lastStatusMessage != message {
+            lastStatusMessage = message
+        }
+    }
+
+    private func clearProblemStatus() {
+        guard statusIsProblem else { return }
+        statusIsProblem = false
+        lastStatusMessage = nil
     }
 
     private static func resolveConfigURL() -> URL {
@@ -187,11 +309,16 @@ final class ShaleConfigStore {
     }
 
     private func startWatching() {
+        attachDirSource()
+        attachFileSource()
+    }
+
+    private func attachDirSource() {
+        dirSource?.cancel()
         let dir = configURL.deletingLastPathComponent()
         dirSource = makeSource(path: dir.path, mask: [.write, .rename]) { [weak self] in
             self?.scheduleReload()
         }
-        attachFileSource()
     }
 
     private func attachFileSource() {
@@ -216,12 +343,11 @@ final class ShaleConfigStore {
     }
 
     private func scheduleReload() {
-        guard !isWriting else { return }
         debounceTask?.cancel()
         debounceTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled, let self else { return }
-            self.reloadFromDisk()
+            self.reload(userInitiated: false)
         }
     }
 }

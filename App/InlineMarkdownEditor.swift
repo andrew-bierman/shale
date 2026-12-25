@@ -6,6 +6,21 @@ import AppKit
 import UIKit
 #endif
 
+/// True when a collapsed caret moved between two offsets of the same text without
+/// crossing a line break. `InlineMarkdownStyler` only uses the selection to decide
+/// which lines are active, and its lines break on exactly these characters, so the
+/// style runs are identical and a restyle can be skipped.
+private func inlineCaretStaysOnLine(in source: String, from old: NSRange, to new: NSRange) -> Bool {
+    guard old.length == 0, new.length == 0,
+          old.location != NSNotFound, new.location != NSNotFound else { return false }
+    let ns = source as NSString
+    let lower = min(old.location, new.location)
+    let upper = max(old.location, new.location)
+    guard lower >= 0, upper <= ns.length else { return false }
+    let between = NSRange(location: lower, length: upper - lower)
+    return ns.rangeOfCharacter(from: CharacterSet.newlines, options: [], range: between).location == NSNotFound
+}
+
 @MainActor
 final class InlineEditorAccess {
     #if os(macOS)
@@ -356,7 +371,13 @@ final class InlineMacTextView: NSTextView {
                 in: container,
                 fractionOfDistanceBetweenInsertionPoints: &fraction
             )
-            if index < string.utf16.count {
+            // A toggleable checkbox is `[`, state, `]` containing the click, so its `[`
+            // is at most two characters back; skip the full styling pass otherwise.
+            let probeStart = max(0, index - 2)
+            if index < string.utf16.count,
+               (string as NSString)
+                .substring(with: NSRange(location: probeStart, length: index - probeStart + 1))
+                .contains("[") {
                 let runs = InlineMarkdownStyler.styleRuns(in: string, activeSelection: selectedRange())
                 if let boxRun = runs.first(where: {
                     if case .taskCheckbox = $0.kind {
@@ -428,8 +449,12 @@ final class InlineMacTextView: NSTextView {
         guard !isApplyingStyling, !hasMarkedText(), let storage = textStorage, let palette else { return }
         let source = string
         let selection = selectedRange()
-        if !force && source == lastStyledSource && selection == lastStyledSelection && palette == lastStyledPalette && options == lastStyledOptions {
-            return
+        if !force && source == lastStyledSource && palette == lastStyledPalette && options == lastStyledOptions {
+            if selection == lastStyledSelection { return }
+            if inlineCaretStaysOnLine(in: source, from: lastStyledSelection, to: selection) {
+                lastStyledSelection = selection
+                return
+            }
         }
         isApplyingStyling = true
         defer { isApplyingStyling = false }
@@ -674,6 +699,8 @@ struct InlineMarkdownEditor: UIViewRepresentable {
                 in: NSRange(location: 0, length: editor.text.utf16.count),
                 with: text
             )
+            // The text view's own undo stack now describes a buffer that is gone.
+            editor.undoManager?.removeAllActions()
             let maxLen = text.utf16.count
             let loc = min(prev.location, maxLen)
             editor.selectedRange = NSRange(location: loc, length: min(prev.length, maxLen - loc))
@@ -753,8 +780,19 @@ final class InlineMobileTextView: UITextView {
         let edit = MarkdownFormatter.apply(action, to: text, selection: selectedRange)
         let ns = text as NSString
         guard edit.range.location >= 0, NSMaxRange(edit.range) <= ns.length else { return }
-        textStorage.replaceCharacters(in: edit.range, with: edit.replacement)
+        // Edit through UITextInput so UIKit registers undo; writing to the text storage
+        // directly leaves the undo stack out of step with the buffer. Styling is held
+        // back until the caret is placed, then the delegate is told once.
+        isApplyingStyling = true
+        if let start = position(from: beginningOfDocument, offset: edit.range.location),
+           let end = position(from: start, offset: edit.range.length),
+           let target = textRange(from: start, to: end) {
+            replace(target, withText: edit.replacement)
+        } else {
+            textStorage.replaceCharacters(in: edit.range, with: edit.replacement)
+        }
         selectedRange = edit.selection
+        isApplyingStyling = false
         delegate?.textViewDidChange?(self)
     }
 
@@ -762,8 +800,12 @@ final class InlineMobileTextView: UITextView {
         guard !isApplyingStyling, markedTextRange == nil, let palette else { return }
         let source = text ?? ""
         let selection = selectedRange
-        if source == lastStyledSource && selection == lastStyledSelection && palette == lastStyledPalette && options == lastStyledOptions {
-            return
+        if source == lastStyledSource && palette == lastStyledPalette && options == lastStyledOptions {
+            if selection == lastStyledSelection { return }
+            if inlineCaretStaysOnLine(in: source, from: lastStyledSelection, to: selection) {
+                lastStyledSelection = selection
+                return
+            }
         }
         isApplyingStyling = true
         defer { isApplyingStyling = false }
