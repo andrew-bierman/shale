@@ -600,7 +600,10 @@ final class ShaleUITests: XCTestCase {
 
         // Cmd-1: Preview
         app.typeKey("1", modifierFlags: .command)
-        XCTAssertTrue(waitForCondition(timeout: 5.0) { !sourceEditor.exists }, "Cmd-1 should hide the source editor.")
+        XCTAssertTrue(
+            waitForCondition(timeout: 5.0) { !sourceEditor.exists },
+            "Cmd-1 should hide the source editor. Hierarchy: \(app.debugDescription.prefix(9000))"
+        )
         XCTAssertTrue(waitForCondition(timeout: 5.0) { previewIsVisible(in: app) }, "Cmd-1 should show the preview.")
 
         // Cmd-4: Inline editor

@@ -118,8 +118,28 @@ jobs:
             'PROVISIONING_PROFILE_SPECIFIER =' \
             'CODE_SIGN_ENTITLEMENTS =' \
             'CODE_SIGN_ENTITLEMENTS[sdk=macosx*] =' > "$XCCONFIG"
+          # Sample the app while the tests run: if it stops responding, the last samples show where.
+          SAMPLES="$RUNNER_TEMP/shale-samples"
+          mkdir -p "$SAMPLES"
+          (
+            for I in $(seq 1 40); do
+              sleep 20
+              PID=$(pgrep -x Shale | head -1)
+              [ -n "$PID" ] && sample "$PID" 2 -file "$SAMPLES/sample-$(printf '%02d' "$I").txt" >/dev/null 2>&1
+            done
+          ) &
+          SAMPLER=$!
+          STATUS=0
           xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS,arch=arm64' -jobs 3 \
             -xcconfig "$XCCONFIG" \
             -only-testing:ShaleUITests/MacInlineUndoUITests \
             -only-testing:ShaleUITests/MacConfigHoldUITests \
-            test
+            test || STATUS=$?
+          kill "$SAMPLER" 2>/dev/null || true
+          if [ "$STATUS" -ne 0 ]; then
+            for FILE in $(ls "$SAMPLES" | tail -4); do
+              echo "=== $FILE"
+              head -n 150 "$SAMPLES/$FILE"
+            done
+          fi
+          exit "$STATUS"
