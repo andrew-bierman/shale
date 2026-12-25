@@ -141,6 +141,10 @@ jobs:
             if [ -n "$LAST" ]; then
               echo "=== $LAST (main thread, indentation stripped)"
               grep -E '^ +[+!:| ]*[0-9]+ ' "$SAMPLES/$LAST" | sed -E 's/^[ +!:|]*//' | cut -c1-170 | head -n 700
+              echo "=== app frames in the last samples, by count"
+              for FILE in $(ls "$SAMPLES" | tail -3); do
+                grep -E 'Shale\.debug|ShaleCore' "$SAMPLES/$FILE" | sed -E 's/^[ +!:|]*[0-9]+ //; s/ \[0x[0-9a-f,x.]+\]//' | cut -c1-200
+              done | sort | uniq -c | sort -rn | head -n 120
               echo "=== $LAST (top of stack)"
               sed -n '/Sort by top of stack/,/Binary Images/p' "$SAMPLES/$LAST" | head -n 60
             fi
