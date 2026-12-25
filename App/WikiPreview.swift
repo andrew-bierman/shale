@@ -226,24 +226,7 @@ private struct SiblingWorkspace: View {
     @State private var saveFailed = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Button("Done") {
-                    closing = true
-                    Task { @MainActor in
-                        defer { closing = false }
-                        if await sibling.file.saveAndClose() {
-                            DocumentEditors.shared.unregister(sibling.id)
-                            didClose()
-                        } else {
-                            saveFailed = true
-                        }
-                    }
-                }
-                .disabled(closing)
-            }
-            .padding(12)
+        NavigationStack {
             ContentView(
                 document: Binding(get: { sibling.document }, set: { sibling.document = $0 }),
                 fileURL: sibling.file.fileURL,
@@ -251,11 +234,32 @@ private struct SiblingWorkspace: View {
                 showsOutline: false
             )
             .disabled(closing)
+            .navigationTitle(sibling.file.fileURL.lastPathComponent)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: saveAndClose)
+                        .disabled(closing)
+                }
+            }
         }
         .alert("Couldn’t Save", isPresented: $saveFailed) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Your changes are still in the editor. Select Done to try saving again.")
+        }
+    }
+
+    private func saveAndClose() {
+        closing = true
+        Task { @MainActor in
+            defer { closing = false }
+            if await sibling.file.saveAndClose() {
+                DocumentEditors.shared.unregister(sibling.id)
+                didClose()
+            } else {
+                saveFailed = true
+            }
         }
     }
 }

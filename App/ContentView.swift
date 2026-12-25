@@ -214,6 +214,8 @@ struct ContentView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     #if os(macOS)
     @Environment(\.openSettings) private var openSettings
+    #else
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
     @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewModeRaw = ShaleViewMode.split.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
@@ -256,13 +258,23 @@ struct ContentView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var showCompactOutline = false
     @State private var waitForOutlineDismissal = false
-    @State private var outlineWidth = 240.0
+    #if os(iOS)
+    @State private var compactColumn: NavigationSplitViewColumn = .detail
+    #endif
+    @State private var detailWidth: CGFloat = 0
     @State private var navigation = OutlineNavigation()
     @State private var outlineSourceRevision: UInt64 = 0
 
     @State private var find = DocumentFind()
     @State private var showFind = false
     @State private var findFocusRequest = UUID()
+    #if os(iOS)
+    /// Whether the find form is on screen, so other presentations can wait for its compact sheet to close.
+    @State private var isFindVisible = false
+    @State private var afterFindDismissal: (() -> Void)?
+    #endif
+    @State private var showConflictAlert = false
+    @State private var needsConflictPrompt = false
     @State private var editorAccess = SourceEditorAccess()
     @State private var editorFocusRequest: UUID?
     @State private var reveal: SourceReveal?
@@ -365,6 +377,41 @@ struct ContentView: View {
 
     private var isChromeHidden: Bool {
         writingMode == .zen || hideTitleBar
+    }
+
+    /// Zen keeps a minimal toolbar; only the macOS "Hide Title Bar" setting removes it.
+    private var isToolbarHidden: Bool {
+        #if os(macOS)
+        return hideTitleBar
+        #else
+        return false
+        #endif
+    }
+
+    private var canShowBothPanes: Bool {
+        detailWidth >= 500
+    }
+
+    private var hasConflict: Bool {
+        fileWatcher.conflictDiskText != nil
+    }
+
+    private var isPresentingExportOrError: Bool {
+        isExporting || shareExport != nil || actionError != nil
+    }
+
+    private var isPresentingModal: Bool {
+        showCommandPalette || showSettingsSheet || showCompactOutline || isPresentingExportOrError
+    }
+
+    private var defaultColumnVisibility: NavigationSplitViewVisibility {
+        guard showOutlineByDefault else { return .detailOnly }
+        #if os(macOS)
+        return .automatic
+        #else
+        // `.automatic` hides the outline in iPad portrait.
+        return .all
+        #endif
     }
 
     private var toggleFoldAction: (() -> Void)? {
@@ -485,8 +532,16 @@ struct ContentView: View {
         writingMode = mode
     }
 
+    private func applyDefaultColumnVisibility() {
+        if writingMode == .zen {
+            preZenColumns = defaultColumnVisibility
+        } else {
+            columnVisibility = defaultColumnVisibility
+        }
+    }
+
     var body: some View {
-        workspaceFocusedValues(workspaceLifecycle(workspaceCore))
+        workspaceFocusedValues(workspaceConflict(workspaceLifecycle(workspaceCore)))
             .floatingWindowBehavior(
                 isFloating: isFloating,
                 isTransparent: isWindowTransparent,
@@ -528,7 +583,7 @@ struct ContentView: View {
             .focusedSceneValue(\.shaleUnfoldAllAction, unfoldAllAction)
             .focusedSceneValue(\.shaleToggleTitleBarAction, { hideTitleBar.toggle() })
             .focusedSceneValue(\.shaleToggleSidebarAction, toggleSidebarAction)
-            .focusedSceneValue(\.shaleSaveAction, onSaveDocument)
+            .focusedSceneValue(\.shaleSaveAction, onSaveDocument == nil ? nil : { saveDocument() })
             .onChange(of: savedText) {
                 // Our own write is not an external change; keep it from raising a conflict.
                 if let savedText { fileWatcher.recordSavedOrLoaded(text: savedText) }
@@ -538,8 +593,14 @@ struct ContentView: View {
                     fileWatcher.reportConflict(diskText: externalConflictDiskText)
                 }
             }
-            .onChange(of: fileWatcher.conflictDiskText != nil) { _, hasConflict in
+            .onChange(of: hasConflict) { _, hasConflict in
                 onExternalConflictChange?(hasConflict)
+                needsConflictPrompt = hasConflict
+                if hasConflict {
+                    promptForConflictIfNeeded()
+                } else {
+                    showConflictAlert = false
+                }
             }
     }
 
@@ -551,7 +612,7 @@ struct ContentView: View {
     private func toggleSidebarAction() {
         withAnimation {
             showOutlineByDefault.toggle()
-            columnVisibility = showOutlineByDefault ? .automatic : .detailOnly
+            applyDefaultColumnVisibility()
         }
     }
 
@@ -561,11 +622,12 @@ struct ContentView: View {
             if showsOutline {
                 adaptiveWorkspace
             } else {
-                VStack(spacing: 0) {
-                    modePicker
-                        .padding(.horizontal, 12)
-                    detail
-                }
+                // The presenter supplies the navigation container and its Done item.
+                #if os(iOS)
+                iosDetailContent
+                #else
+                macDetailContent
+                #endif
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -625,7 +687,7 @@ struct ContentView: View {
                 if !didApplyInitialDefaults {
                     didApplyInitialDefaults = true
                     viewMode = ShaleViewMode(rawValue: defaultViewModeRaw) ?? .split
-                    columnVisibility = showOutlineByDefault ? .automatic : .detailOnly
+                    applyDefaultColumnVisibility()
                     showFormattingBar = showFormattingBarByDefault
                     #if os(macOS)
                     isFloating = floatByDefault
@@ -640,7 +702,7 @@ struct ContentView: View {
                 configureFileWatcher()
             }
             .onChange(of: showOutlineByDefault) {
-                columnVisibility = showOutlineByDefault ? .automatic : .detailOnly
+                applyDefaultColumnVisibility()
             }
             .onChange(of: defaultViewModeRaw) {
                 if let mode = ShaleViewMode(rawValue: defaultViewModeRaw) {
@@ -655,7 +717,7 @@ struct ContentView: View {
                 isFloating = floatByDefault
             }
             #endif
-            .sheet(isPresented: $showSettingsSheet) {
+            .sheet(isPresented: $showSettingsSheet, onDismiss: promptForConflictIfNeeded) {
                 ShaleSettingsView()
             }
             .onChange(of: find.options) {
@@ -701,6 +763,68 @@ struct ContentView: View {
             }
     }
 
+    private func workspaceConflict<Content: View>(_ content: Content) -> some View {
+        content
+            .alert("File Changed on Disk", isPresented: $showConflictAlert) {
+                Button("Keep Local Edits", action: keepLocalEdits)
+                    .accessibilityIdentifier("shale.conflictBanner.keepLocal")
+                Button("Reload from Disk", role: .destructive, action: reloadFromDisk)
+                    .accessibilityIdentifier("shale.conflictBanner.reloadFromDisk")
+                // Deciding later relies on the toolbar's conflict menu.
+                if !isToolbarHidden {
+                    Button("Decide Later", role: .cancel) {}
+                }
+            } message: {
+                Text("This file was changed outside Shale. Keep the version in the editor, or discard it and reload the version on disk.")
+            }
+            .onChange(of: isPresentingExportOrError) { _, isPresenting in
+                if !isPresenting { promptForConflictIfNeeded() }
+            }
+            .onChange(of: isToolbarHidden) { _, isHidden in
+                guard isHidden, hasConflict else { return }
+                needsConflictPrompt = true
+                promptForConflictIfNeeded()
+            }
+    }
+
+    private func promptForConflictIfNeeded() {
+        guard needsConflictPrompt, hasConflict, !isPresentingModal else { return }
+        needsConflictPrompt = false
+        runAfterFind { showConflictAlert = hasConflict }
+    }
+
+    private func keepLocalEdits() {
+        let diskText = fileWatcher.conflictDiskText
+        fileWatcher.keepLocalEdits()
+        if let diskText { onKeepLocalEdits?(diskText) }
+    }
+
+    private func reloadFromDisk() {
+        fileWatcher.acceptDiskReload()
+    }
+
+    private func saveDocument() {
+        guard let onSaveDocument else { return }
+        // Saving an untitled document presents a file picker.
+        if fileURL == nil {
+            runAfterFind(onSaveDocument)
+        } else {
+            onSaveDocument()
+        }
+    }
+
+    /// In compact width Find is a sheet, and UIKit can't present anything else until it has closed.
+    private func runAfterFind(_ action: @escaping () -> Void) {
+        #if os(iOS)
+        if showFind, findUsesSheet {
+            if isFindVisible { afterFindDismissal = action }
+            closeFind()
+            if isFindVisible { return }
+        }
+        #endif
+        action()
+    }
+
     @ViewBuilder
     private var adaptiveWorkspace: some View {
         #if os(macOS)
@@ -720,143 +844,159 @@ struct ContentView: View {
         }
         .windowContainerTransparency(isWindowTransparent)
         #else
-        GeometryReader { geometry in
-            let maxWidth = min(360, floor(geometry.size.width - 321))
-            let showsInlineSidebar = horizontalSizeClass != .compact && maxWidth > 180 && writingMode != .zen && showOutlineByDefault
-            let sidebarWidth = showsInlineSidebar ? min(outlineWidth, maxWidth) : 0
-            let detailWidth = max(0, geometry.size.width - sidebarWidth - (showsInlineSidebar ? 1 : 0))
-            let canSplit = detailWidth >= 500
-            let modes: [ShaleViewMode] = canSplit ? ShaleViewMode.allCases : [.preview, .inline, .edit]
-            let usesPrincipalModePicker = horizontalSizeClass != .compact && UIDevice.current.userInterfaceIdiom != .phone
-
-            HStack(spacing: 0) {
-                if showsInlineSidebar {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Outline")
-                            .font(.headline)
-                            .accessibilityAddTraits(.isHeader)
-                            .padding([.horizontal, .top], 16)
-                        outline()
-                            .accessibilityIdentifier("shale.outlineSidebar")
-                        Slider(
-                            value: Binding(
-                                get: { min(outlineWidth, maxWidth) },
-                                set: { outlineWidth = $0 }
-                            ),
-                            in: 180...maxWidth
-                        )
-                        .accessibilityLabel("Outline width")
-                        .accessibilityValue("\(Int(min(outlineWidth, maxWidth))) points")
-                        .padding(.horizontal)
-                        .padding(.vertical, 8)
-                    }
-                    .frame(width: sidebarWidth)
-                    Divider()
-                }
-
-                detail
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        if writingMode != .zen, !usesPrincipalModePicker, toolbarModeStyle != .hidden {
-                            iosModePicker(canSplit: canSplit, modes: modes)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .frame(maxWidth: .infinity)
-                                .background(.bar)
-                        }
-                    }
-                    .toolbar {
-                        if writingMode != .zen {
-                            if !showsInlineSidebar {
-                                ToolbarItem(placement: .topBarLeading) {
-                                    Button {
-                                        waitForOutlineDismissal = true
-                                        showCompactOutline = true
-                                    } label: {
-                                        Label("Outline", systemImage: "list.bullet.indent")
-                                    }
-                                    .accessibilityIdentifier("shale.outlineButton")
-                                }
-                            }
-                            if usesPrincipalModePicker {
-                                ToolbarItem(placement: .principal) {
-                                    iosModePicker(canSplit: canSplit, modes: modes)
-                                }
-                            }
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Menu {
-                                    Button("Find & Replace…", systemImage: "magnifyingglass", action: openFind)
-                                    Button("Command Palette…", systemImage: "command", action: openPalette)
-                                    Divider()
-                                    if viewMode != .preview {
-                                        Picker("Writing Mode", selection: writingModeSelection) {
-                                            ForEach(ShaleWritingMode.allCases) { mode in
-                                                Text(mode.rawValue).tag(mode)
-                                            }
-                                        }
-                                        .disabled(isWritingModePickerDisabled)
-                                    }
-                                    Picker("Theme", selection: themeSelection) {
-                                        ForEach(ShaleTheme.allCases) { theme in
-                                            Text(theme.rawValue).tag(theme)
-                                        }
-                                    }
-                                    if onNewDocument != nil || onOpenDocument != nil || onSaveDocument != nil {
-                                        Divider()
-                                        if let onSaveDocument {
-                                            Button(fileURL == nil ? "Save…" : "Save", systemImage: "square.and.arrow.down", action: onSaveDocument)
-                                        }
-                                        if let onNewDocument {
-                                            Button("New Document", systemImage: "doc.badge.plus", action: onNewDocument)
-                                        }
-                                        if let onOpenDocument {
-                                            Button("Open File…", systemImage: "folder", action: onOpenDocument)
-                                        }
-                                    }
-                                    Divider()
-                                    Menu("Share & Export") {
-                                        documentActionButtons
-                                    }
-                                    .disabled(!canRunDocumentAction)
-                                    Divider()
-                                    Button("Settings…", systemImage: "gearshape") {
-                                        showSettingsSheet = true
-                                    }
-                                } label: {
-                                    Label("More", systemImage: "ellipsis.circle")
-                                }
-                            }
-                        }
-                    }
-            }
+        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
+            outline { compactColumn = .detail }
+                .accessibilityIdentifier("shale.outlineSidebar")
+                .navigationTitle("Outline")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 360)
+                .toolbar(removing: writingMode == .zen ? .sidebarToggle : nil)
+        } detail: {
+            iosDetailContent
+                .navigationBarBackButtonHidden(horizontalSizeClass == .compact)
         }
-        .navigationTitle(documentTitle)
-        .toolbarVisibility(writingMode == .zen ? .hidden : .automatic, for: .navigationBar)
+        .navigationSplitViewStyle(.balanced)
         .sheet(isPresented: $showCompactOutline, onDismiss: {
             waitForOutlineDismissal = false
             revealOutlineInEditorIfNeeded()
+            promptForConflictIfNeeded()
         }) {
-            VStack(spacing: 0) {
-                HStack {
-                    Text("Outline")
-                        .font(.headline)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Button("Done") { showCompactOutline = false }
-                }
-                .padding(16)
+            NavigationStack {
                 outline { showCompactOutline = false }
+                    .navigationTitle("Outline")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showCompactOutline = false }
+                        }
+                    }
             }
             .presentationDragIndicator(.visible)
         }
         #endif
     }
 
+    /// Toolbar items shared by both platforms: leaving Zen, resolving a conflict, and formatting.
+    @ToolbarContentBuilder
+    private var contextToolbarItems: some ToolbarContent {
+        if hasConflict {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button("Keep Local Edits", action: keepLocalEdits)
+                    Button("Reload from Disk", role: .destructive, action: reloadFromDisk)
+                } label: {
+                    Label("File Changed on Disk", systemImage: "exclamationmark.triangle.fill")
+                }
+                .accessibilityIdentifier("shale.conflictMenu")
+                .help("This file changed on disk while it was open")
+            }
+        }
+        if writingMode == .zen {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Exit Zen", systemImage: "arrow.down.right.and.arrow.up.left") {
+                    setWritingMode(.normal)
+                }
+                .help("Exit Zen (Esc)")
+            }
+        } else if viewMode == .inline, showFormattingBar, isEditable {
+            ToolbarItem(placement: .primaryAction) {
+                InlineFormatMenu(access: inlineEditorAccess)
+                    .disabled(showFind)
+            }
+        }
+    }
+
+    #if os(iOS)
+    private var iosDetailContent: some View {
+        detailWithFind
+            .navigationTitle(writingMode == .zen ? "" : documentTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackgroundVisibility(writingMode == .zen ? .hidden : .automatic, for: .navigationBar)
+            .toolbar {
+                if writingMode != .zen {
+                    if showsOutline, horizontalSizeClass == .compact {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Outline", systemImage: "list.bullet.indent") {
+                                runAfterFind {
+                                    waitForOutlineDismissal = true
+                                    showCompactOutline = true
+                                }
+                            }
+                            .accessibilityIdentifier("shale.outlineButton")
+                        }
+                    }
+                    if toolbarModeStyle != .hidden {
+                        ToolbarItem(placement: .principal) {
+                            iosModePicker(
+                                canSplit: canShowBothPanes,
+                                modes: canShowBothPanes ? ShaleViewMode.allCases : [.preview, .inline, .edit]
+                            )
+                        }
+                    }
+                }
+                contextToolbarItems
+                if writingMode != .zen {
+                    ToolbarItem(placement: .primaryAction) {
+                        moreActionsMenu
+                    }
+                }
+            }
+    }
+
+    private var moreActionsMenu: some View {
+        Menu {
+            Button("Find & Replace…", systemImage: "magnifyingglass", action: openFind)
+            Button("Command Palette…", systemImage: "command", action: openPalette)
+            Divider()
+            if viewMode != .preview {
+                Picker("Writing Mode", selection: writingModeSelection) {
+                    ForEach(ShaleWritingMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .disabled(isWritingModePickerDisabled)
+            }
+            Picker("Theme", selection: themeSelection) {
+                ForEach(ShaleTheme.allCases) { theme in
+                    Text(theme.rawValue).tag(theme)
+                }
+            }
+            if onNewDocument != nil || onOpenDocument != nil || onSaveDocument != nil {
+                Divider()
+                if onSaveDocument != nil {
+                    Button(fileURL == nil ? "Save…" : "Save", systemImage: "square.and.arrow.down", action: saveDocument)
+                }
+                if let onNewDocument {
+                    Button("New Document", systemImage: "doc.badge.plus") { runAfterFind(onNewDocument) }
+                }
+                if let onOpenDocument {
+                    Button("Open File…", systemImage: "folder") { runAfterFind(onOpenDocument) }
+                }
+            }
+            Divider()
+            Menu("Share & Export") {
+                documentActionButtons
+            }
+            .disabled(!canRunDocumentAction)
+            Divider()
+            Button("Settings…", systemImage: "gearshape") {
+                runAfterFind { showSettingsSheet = true }
+            }
+        } label: {
+            Label("More", systemImage: "ellipsis.circle")
+        }
+    }
+    #endif
+
     #if os(macOS)
     private var macDetailContent: some View {
-        detail
+        detailWithFind
             .frame(minWidth: 320)
             .navigationTitle(documentTitle)
             .toolbar {
+                if !isToolbarHidden {
+                    contextToolbarItems
+                }
                 if !isChromeHidden {
                     if toolbarModeStyle == .compactIcons || toolbarModeStyle == .segmented || toolbarModeStyle == .menu {
                         ToolbarItem(placement: .principal) {
@@ -883,7 +1023,7 @@ struct ContentView: View {
                     }
                 }
             }
-            .toolbarVisibility(isChromeHidden ? .hidden : .automatic, for: .windowToolbar)
+            .toolbarVisibility(isToolbarHidden ? .hidden : .automatic, for: .windowToolbar)
             .shaleTitleBarStyle(
                 titleBarStyle,
                 isChromeHidden: isChromeHidden,
@@ -914,73 +1054,96 @@ struct ContentView: View {
         .scrollContentBackground(.hidden)
     }
 
-    private var detail: some View {
-        VStack(spacing: 0) {
-            if fileWatcher.conflictDiskText != nil {
-                HStack(spacing: 12) {
-                    Label("This file changed on disk while you have unsaved edits.", systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("shale.conflictBanner")
-                    Spacer()
-                    Button("Keep Local Edits") {
-                        let diskText = fileWatcher.conflictDiskText
-                        fileWatcher.keepLocalEdits()
-                        if let diskText { onKeepLocalEdits?(diskText) }
+    private var findUsesSheet: Bool {
+        #if os(iOS)
+        return horizontalSizeClass == .compact
+        #else
+        return false
+        #endif
+    }
+
+    /// Find is presented once, by the container that suits the current width. A size-class change
+    /// swaps containers, so only a dismissal of the active one closes Find.
+    private func findPresented(inSheet: Bool) -> Binding<Bool> {
+        Binding(
+            get: { showFind && findUsesSheet == inSheet },
+            set: { if !$0, findUsesSheet == inSheet { closeFind() } }
+        )
+    }
+
+    #if os(iOS)
+    /// Short enough in iPhone landscape to leave part of the document visible.
+    private var compactFindHeight: CGFloat {
+        verticalSizeClass == .compact ? 180 : 200
+    }
+    #endif
+
+    /// Space kept clear under the document so matches aren't hidden behind the compact find sheet.
+    private var findSheetInset: CGFloat {
+        #if os(iOS)
+        // The sheet floats a little above the bottom edge, or above the keyboard.
+        return showFind && findUsesSheet ? compactFindHeight + 48 : 0
+        #else
+        return 0
+        #endif
+    }
+
+    private var findForm: some View {
+        DocumentFindForm(
+            find: find, version: sourceVersion, focusRequest: findFocusRequest,
+            message: replacementMessage, move: moveFind, replace: replace, close: closeFind
+        )
+    }
+
+    private var detailWithFind: some View {
+        detail
+            .inspector(isPresented: findPresented(inSheet: false)) {
+                findForm
+                    .inspectorColumnWidth(min: 240, ideal: 280, max: 400)
+            }
+            #if os(iOS)
+            // A compact inspector is also a sheet, but its fields can't take focus programmatically.
+            .sheet(isPresented: findPresented(inSheet: true)) {
+                findForm
+                    // A taller detent would let the keyboard expand the sheet over the matches.
+                    .presentationDetents([.height(compactFindHeight)])
+                    .presentationBackgroundInteraction(.enabled)
+                    .onAppear { isFindVisible = true }
+                    .onDisappear {
+                        isFindVisible = false
+                        let action = afterFindDismissal
+                        afterFindDismissal = nil
+                        action?()
                     }
-                    .accessibilityIdentifier("shale.conflictBanner.keepLocal")
-                    Button("Reload from Disk") {
-                        fileWatcher.acceptDiskReload()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("shale.conflictBanner.reloadFromDisk")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.bar)
-                Divider()
             }
-            if viewMode == .inline && showFormattingBar && isEditable {
-                InlineFormattingBar(access: inlineEditorAccess)
-                Divider()
-            }
-            if showFind {
-                DocumentFindBar(
-                    find: find, version: sourceVersion, focusRequest: findFocusRequest, move: moveFind,
-                    replace: replace, close: closeFind
-                )
-                if let replacementMessage {
-                    Text(replacementMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 6)
-                }
-                Divider()
-            }
-            GeometryReader { geometry in
-                workspaceView(showBothPanes: geometry.size.width >= 500)
-            }
-        }
-        .foregroundStyle(palette.foreground)
-        .background {
-            #if os(macOS)
-            if isWindowTransparent {
-                ZStack {
-                    VisualEffectBackdrop(style: vibrancyStyle)
-                    if !activeTheme.usesNativeBackground {
-                        palette.surface.opacity(1.0 - effectiveTransparency)
-                    }
-                }
-                .ignoresSafeArea()
-            } else if activeTheme.usesNativeBackground {
-                Color.clear
-            } else {
-                palette.surface
-            }
-            #else
-            activeTheme.usesNativeBackground ? Color.clear : palette.surface
             #endif
-        }
+    }
+
+    private var detail: some View {
+        workspaceView(showBothPanes: canShowBothPanes)
+            .padding(.bottom, findSheetInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
+            .foregroundStyle(palette.foreground)
+            .background {
+                #if os(macOS)
+                if isWindowTransparent {
+                    ZStack {
+                        VisualEffectBackdrop(style: vibrancyStyle)
+                        if !activeTheme.usesNativeBackground {
+                            palette.surface.opacity(1.0 - effectiveTransparency)
+                        }
+                    }
+                    .ignoresSafeArea()
+                } else if activeTheme.usesNativeBackground {
+                    Color.clear
+                } else {
+                    palette.surface
+                }
+                #else
+                activeTheme.usesNativeBackground ? Color.clear : palette.surface
+                #endif
+            }
     }
 
     @ViewBuilder
@@ -1002,6 +1165,7 @@ struct ContentView: View {
         }
     }
 
+    #if os(macOS)
     @ViewBuilder
     private var modePicker: some View {
         let effectiveStyle: ToolbarModeStyle = windowWidth < 560 && toolbarModeStyle != .toggle && toolbarModeStyle != .hidden
@@ -1054,7 +1218,6 @@ struct ContentView: View {
         }
     }
 
-    #if os(macOS)
     private var moreActionsMenu: some View {
         Menu {
             Picker("View Mode", selection: layoutSelection) {
@@ -1121,56 +1284,6 @@ struct ContentView: View {
         .help("Document actions, themes, and settings")
     }
     #endif
-
-    private var writingModePicker: some View {
-        Picker("Writing Mode", selection: writingModeSelection) {
-            ForEach(ShaleWritingMode.allCases) { mode in
-                Text(mode.rawValue).tag(mode)
-            }
-        }
-        .pickerStyle(.menu)
-        .disabled(isWritingModePickerDisabled)
-    }
-
-    private var themePicker: some View {
-        Picker("Theme", selection: themeSelection) {
-            ForEach(ShaleTheme.allCases) { theme in
-                Text(theme.rawValue).tag(theme)
-            }
-        }
-        .pickerStyle(.menu)
-    }
-
-    @ViewBuilder
-    private var documentActions: some View {
-        documentAction("Find & Replace", icon: "magnifyingglass", action: openFind)
-        documentAction("Command Palette", icon: "command", action: openPalette)
-        #if !os(macOS)
-        documentAction("Settings", icon: "gearshape", action: { showSettingsSheet = true })
-        #endif
-        Menu {
-            documentActionButtons
-        } label: {
-            Label("Share and Copy", systemImage: "square.and.arrow.up")
-                #if !os(macOS)
-                .labelStyle(.iconOnly)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                #endif
-        }
-        .disabled(!canRunDocumentAction)
-    }
-
-    private func documentAction(_ title: LocalizedStringKey, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                #if !os(macOS)
-                .labelStyle(.iconOnly)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                #endif
-        }
-    }
 
     private func openFind() {
         editorAccess.resignFocus()
@@ -1249,9 +1362,11 @@ struct ContentView: View {
 
     private func openPalette() {
         restoreEditorFocus = editorAccess.isFocused || inlineEditorAccess.isFocused
-        editorAccess.setInputEnabled(false)
-        pendingCommand = nil
-        showCommandPalette = true
+        runAfterFind {
+            editorAccess.setInputEnabled(false)
+            pendingCommand = nil
+            showCommandPalette = true
+        }
     }
 
     private func finishPalette() {
@@ -1259,6 +1374,7 @@ struct ContentView: View {
         defer {
             pendingCommand = nil
             restoreEditorFocus = false
+            promptForConflictIfNeeded()
         }
         guard let pendingCommand, pendingCommand.version.documentID == sourceVersion.documentID else {
             restorePaletteFocus()
@@ -1314,9 +1430,9 @@ struct ContentView: View {
                 report(error)
             }
         case .savePDF, .sharePDF:
-            render(snapshot, as: .pdf, share: action == .sharePDF)
+            runAfterFind { render(snapshot, as: .pdf, share: action == .sharePDF) }
         case .saveHTML, .shareHTML:
-            render(snapshot, as: .html, share: action == .shareHTML)
+            runAfterFind { render(snapshot, as: .html, share: action == .shareHTML) }
         }
     }
 
@@ -1365,13 +1481,14 @@ struct ContentView: View {
                     .accessibilityIdentifier("shale.previewPane")
             }
         }
-        .safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
-            if writingMode == .zen {
-                Button("Exit Zen", systemImage: "arrow.down.right.and.arrow.up.left") {
-                    setWritingMode(.normal)
-                }
-                .keyboardShortcut(.escape, modifiers: [])
-                .padding(8)
+        .background {
+            // Escape has to work even when the toolbar holding Exit Zen is hidden.
+            if writingMode == .zen, !showFind {
+                Button("Exit Zen") { setWritingMode(.normal) }
+                    .keyboardShortcut(.escape, modifiers: [])
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -1509,52 +1626,36 @@ private struct InlineRichDrawer: View {
         Group {
             if !richBlocks.isEmpty {
                 Divider()
-                VStack(spacing: 0) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            isExpanded.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                            Text("Diagrams & Math (\(richBlocks.count))")
-                                .font(.caption.weight(.medium))
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-
-                    if isExpanded {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 12) {
-                                ForEach(Array(richBlocks.enumerated()), id: \.offset) { _, block in
-                                    switch block {
-                                    case .mermaid(let body, _):
-                                        MermaidView(body)
-                                            .padding(10)
-                                            .frame(maxWidth: .infinity)
-                                            .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
-                                    case .displayMath(let body, _):
-                                        StructuredText(markdown: "$$\(body)$$", syntaxExtensions: [.math])
-                                            .textual.structuredTextStyle(.gitHub)
-                                            .textual.textSelection(.enabled)
-                                    default:
-                                        EmptyView()
-                                    }
+                DisclosureGroup(isExpanded: $isExpanded) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(Array(richBlocks.enumerated()), id: \.offset) { _, block in
+                                switch block {
+                                case .mermaid(let body, _):
+                                    MermaidView(body)
+                                        .padding(10)
+                                        .frame(maxWidth: .infinity)
+                                        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                                case .displayMath(let body, _):
+                                    StructuredText(markdown: "$$\(body)$$", syntaxExtensions: [.math])
+                                        .textual.structuredTextStyle(.gitHub)
+                                        .textual.textSelection(.enabled)
+                                default:
+                                    EmptyView()
                                 }
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 8)
                         }
-                        .scrollContentBackground(.hidden)
-                        .frame(maxHeight: drawerMaxHeight)
+                        .padding(.vertical, 8)
                     }
+                    .scrollContentBackground(.hidden)
+                    .frame(maxHeight: drawerMaxHeight)
+                } label: {
+                    Text("Diagrams & Math (\(richBlocks.count))")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
                 .background(.bar)
             }
         }

@@ -152,9 +152,6 @@ final class ShaleUITests: XCTestCase {
     func testS2ViewModeShortcuts() throws {
         let (app, _, _) = try launchMacApp()
 
-        // Establish scene focus before sending hardware keyboard shortcuts.
-        sourceEditor.tap()
-
         // Cmd-1: Preview
         app.typeKey("1", modifierFlags: .command)
         XCTAssertTrue(app.descendants(matching: .any)["shale.previewPane"].waitForExistence(timeout: 3))
@@ -550,7 +547,7 @@ final class ShaleUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(2.0))
         XCTAssertEqual(diskText(fixtureURL), external, "Reloading from disk must not rewrite the file.")
 
-        // Local edits + an external disk change must raise the conflict banner and block autosave.
+        // Local edits + an external disk change must raise the conflict alert and block autosave.
         focusAndType("Z ", in: sourceEditor, app: app)
         let conflictHandle = try FileHandle(forWritingTo: fixtureURL)
         try conflictHandle.seekToEnd()
@@ -559,17 +556,20 @@ final class ShaleUITests: XCTestCase {
         let externalConflict = diskText(fixtureURL)
         XCTAssertTrue(externalConflict.contains("External Conflict Heading"), "FileHandle write should be on disk.")
 
-        let keepLocalButton = app.buttons["shale.conflictBanner.keepLocal"]
+        // UIKit may expose an alert button by its title rather than its SwiftUI identifier.
+        let keepLocalButton = app.alerts.buttons.matching(
+            NSPredicate(format: "identifier == %@ OR label == %@", "shale.conflictBanner.keepLocal", "Keep Local Edits")
+        ).firstMatch
         XCTAssertTrue(
             keepLocalButton.waitForExistence(timeout: 5.0),
-            "External disk edit while local edits are unsaved should show the conflict banner."
+            "External disk edit while local edits are unsaved should show the conflict alert."
         )
         // Wait longer than the 800ms autosave delay to prove autosave does not clobber disk.
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         XCTAssertEqual(
             diskText(fixtureURL),
             externalConflict,
-            "Autosave must not overwrite an external change while the conflict banner is showing."
+            "Autosave must not overwrite an external change while the conflict alert is showing."
         )
 
         // Choosing Keep Local Edits resolves the conflict and persists the local edits.
@@ -581,7 +581,7 @@ final class ShaleUITests: XCTestCase {
             },
             "Keep Local Edits should persist local edits to disk."
         )
-        XCTAssertFalse(keepLocalButton.exists, "Keep Local Edits should dismiss the conflict banner.")
+        XCTAssertFalse(keepLocalButton.exists, "Keep Local Edits should dismiss the conflict alert.")
         XCTAssertEqual(app.webViews.count, 0, "Shale must remain pure native without WKWebView.")
     }
 

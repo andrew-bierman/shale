@@ -26,13 +26,19 @@ struct ShaleGitHubCodeBlockStyle: StructuredText.CodeBlockStyle {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.caption)
                         .foregroundStyle(copied ? Color.accentColor : Color.secondary)
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                        #endif
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("shale.codeBlock.copyButton")
                 .help("Copy code block")
             }
             .padding(.horizontal, 12)
+            #if !os(iOS)
             .padding(.vertical, 7)
+            #endif
 
             Divider()
                 .opacity(0.35)
