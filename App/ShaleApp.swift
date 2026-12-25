@@ -92,6 +92,7 @@ struct ShaleApp: App {
             }
             #endif
 
+            #if os(macOS)
             CommandGroup(after: .textEditing) {
                 Button("Find & Replace…") {
                     findAction?()
@@ -99,6 +100,7 @@ struct ShaleApp: App {
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(findAction == nil)
             }
+            #endif
 
             CommandMenu("View") {
                 Button("Preview Only") {
@@ -162,6 +164,14 @@ struct ShaleApp: App {
                 .disabled(toggleSidebarAction == nil)
 
                 Divider()
+                #endif
+
+                #if !os(macOS)
+                Button("Find & Replace…") {
+                    findAction?()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(findAction == nil)
                 #endif
 
                 Button("Command Palette…") {
