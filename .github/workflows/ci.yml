@@ -43,6 +43,8 @@ jobs:
     # Skip only on an explicit "false": pushes and a failed changes job still run.
     if: ${{ !cancelled() && needs.changes.outputs.apple != 'false' }}
     runs-on: macos-26
+    # A hung simulator once held this job for the six-hour default; a full run takes about 35 minutes.
+    timeout-minutes: 75
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     steps:
@@ -52,9 +54,22 @@ jobs:
         run: ./Scripts/check-version.sh
 
       - name: Run ShaleCore tests
+        id: core_tests
         run: swift test
 
+      - name: Print crash reports when ShaleCore tests crash
+        if: ${{ failure() && steps.core_tests.conclusion == 'failure' }}
+        run: |
+          # The test helper has crashed intermittently with signal 11; the report names the frame.
+          sleep 20
+          for REPORT in ~/Library/Logs/DiagnosticReports/*.ips; do
+            [ -e "$REPORT" ] || continue
+            echo "=== $REPORT"
+            head -c 60000 "$REPORT"
+          done
+
       - name: Generate Xcode project and build macOS + iOS Simulator
+        id: generate
         run: |
           brew install xcodegen
           xcodegen generate
@@ -86,3 +101,26 @@ jobs:
             xcodebuild -project Shale.xcodeproj -scheme Shale -destination "platform=iOS Simulator,id=$SIM_ID" -jobs 3 CODE_SIGNING_ALLOWED=NO test
             xcrun simctl shutdown "$SIM_ID" || true
           done
+
+      - name: Run macOS XCUITests for config hold
+        # Runs even when the iOS tests fail, so each platform reports its own result.
+        if: ${{ !cancelled() && steps.generate.conclusion == 'success' }}
+        run: |
+          # Ad-hoc signed: the UI test runner cannot launch an unsigned macOS app. Entitlements are
+          # dropped so the unsandboxed test build can read the fixture and config paths it is given.
+          # The settings go in an xcconfig because the conditional entitlements setting cannot be
+          # overridden on the command line.
+          # MacInlineUndoUITests is left out: in Inline mode the app stops responding on this runner
+          # as soon as the editor takes input, before the test reaches undo.
+          XCCONFIG="$RUNNER_TEMP/mac-ui-tests.xcconfig"
+          printf '%s\n' \
+            'CODE_SIGN_IDENTITY = -' \
+            'CODE_SIGN_STYLE = Manual' \
+            'DEVELOPMENT_TEAM =' \
+            'PROVISIONING_PROFILE_SPECIFIER =' \
+            'CODE_SIGN_ENTITLEMENTS =' \
+            'CODE_SIGN_ENTITLEMENTS[sdk=macosx*] =' > "$XCCONFIG"
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS,arch=arm64' -jobs 3 \
+            -xcconfig "$XCCONFIG" \
+            -only-testing:ShaleUITests/MacConfigHoldUITests \
+            test
