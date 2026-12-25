@@ -21,14 +21,16 @@ public struct TaskListItem: Identifiable, Hashable, Sendable {
 
 /// Non-destructively inspects and toggles `- [ ]` / `- [x]` task list checkboxes in raw Markdown.
 public enum TaskListEditor {
-    /// Lists all task list items outside fenced code blocks.
+    /// Lists all task list items outside fenced code and HTML comment blocks.
     public static func parse(_ markdown: String) -> [TaskListItem] {
         var items: [TaskListItem] = []
         var activeFence: Character?
         var activeFenceLength = 0
+        var comment = HTMLCommentBlock()
 
         let lines = splitLines(markdown)
         for (lineIndex, line) in lines.enumerated() {
+            if activeFence == nil, comment.consume(line) { continue }
             let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
             if let fence = parseFence(trimmed) {
                 if let current = activeFence {
@@ -118,7 +120,7 @@ public enum TaskListEditor {
         guard lineNumber > 0 else { return nil }
         let lines = splitLines(markdown)
         guard lineNumber <= lines.count else { return nil }
-        // A checkbox-shaped line inside a fenced code block is code, not a task.
+        // A checkbox-shaped line inside fenced code or an HTML comment is not a task.
         guard parse(markdown).contains(where: { $0.lineNumber == lineNumber }) else { return nil }
         return matchTaskLine(lines[lineNumber - 1])
     }

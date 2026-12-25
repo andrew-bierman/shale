@@ -56,58 +56,45 @@ struct DocumentCommandPalette: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Command Palette").font(.headline)
-                Spacer()
-                Button("Done", action: dismiss)
-                    .keyboardShortcut(.cancelAction)
-            }
-            TextField("Search commands", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .focused($queryFocused)
-                .accessibilityIdentifier("command-palette-query")
-                .onSubmit {
-                    if let command = selected, commands.contains(command) { choose(command) }
-                }
-                .onKeyPress(.upArrow) { move(-1); return .handled }
-                .onKeyPress(.downArrow) { move(1); return .handled }
-            if commands.isEmpty {
-                ContentUnavailableView("No commands", systemImage: "magnifyingglass")
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
-                            ForEach(commands) { command in
-                                Button { choose(command) } label: {
-                                    VStack(alignment: .leading) {
-                                        Text(command.title)
-                                        if let subtitle = command.subtitle {
-                                            Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .padding(9)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
-                                    .background(
-                                        selected == command ? Color.accentColor.opacity(0.16) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 6)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(selected == command ? .isSelected : [])
-                                .id(command)
-                            }
+        NavigationStack {
+            ScrollViewReader { proxy in
+                List {
+                    #if os(macOS)
+                    // macOS sheets only show confirm/cancel toolbar items, so the field is a list row.
+                    Section { queryField }
+                    #endif
+                    Section {
+                        if commands.isEmpty {
+                            ContentUnavailableView("No commands", systemImage: "magnifyingglass")
+                        } else {
+                            ForEach(commands) { command in row(command) }
                         }
                     }
-                    .onChange(of: selected) {
-                        if let selected { proxy.scrollTo(selected) }
-                    }
+                }
+                .onChange(of: selected) {
+                    if let selected { proxy.scrollTo(selected) }
+                }
+            }
+            .navigationTitle("Command Palette")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                #if os(iOS)
+                // In the navigation bar the field cannot be recycled, so it keeps focus as results scroll.
+                ToolbarItem(placement: .principal) {
+                    queryField.frame(minWidth: 160, idealWidth: 260, maxWidth: 400)
+                }
+                #endif
+                ToolbarItem(placement: Self.donePlacement) {
+                    Button("Done", action: dismiss)
+                        .keyboardShortcut(.cancelAction)
                 }
             }
         }
-        .padding(16)
-        .frame(idealWidth: 450, idealHeight: 380)
+        #if os(macOS)
+        .frame(minWidth: 450, idealWidth: 450, minHeight: 380, idealHeight: 380)
+        #endif
         .onChange(of: commands, initial: true) { _, matches in
             if case .heading(_, let version)? = selected, version != sourceVersion {
                 selected = nil
@@ -119,6 +106,45 @@ struct DocumentCommandPalette: View {
             await Task.yield()
             if !Task.isCancelled { queryFocused = true }
         }
+    }
+
+    /// A macOS confirmation action would claim Return, which has to run the selected command.
+    private static var donePlacement: ToolbarItemPlacement {
+        #if os(macOS)
+        .cancellationAction
+        #else
+        .confirmationAction
+        #endif
+    }
+
+    private var queryField: some View {
+        TextField("Search commands", text: $query, prompt: Text("Search commands"))
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .focused($queryFocused)
+            .accessibilityIdentifier("command-palette-query")
+            .onSubmit {
+                if let command = selected, commands.contains(command) { choose(command) }
+            }
+            .onKeyPress(.upArrow) { move(-1); return .handled }
+            .onKeyPress(.downArrow) { move(1); return .handled }
+    }
+
+    private func row(_ command: DocumentCommand) -> some View {
+        Button { choose(command) } label: {
+            VStack(alignment: .leading) {
+                Text(command.title)
+                if let subtitle = command.subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(selected == command ? Color.accentColor.opacity(0.16) : nil)
+        .accessibilityAddTraits(selected == command ? .isSelected : [])
+        .id(command)
     }
 
     private func move(_ offset: Int) {

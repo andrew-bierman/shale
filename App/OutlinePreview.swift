@@ -121,15 +121,19 @@ struct OutlinePreview: View {
         case .markdown(let text):
             styledMarkdown(text)
         case .taskList(let rows):
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: taskRowSpacing) {
                 ForEach(rows) { row in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: taskRowSpacing) {
                         Button {
                             toggleTask(row.index)
                         } label: {
                             Image(systemName: row.isChecked ? "checkmark.square.fill" : "square")
                                 .font(.system(size: fontSize))
                                 .foregroundStyle(row.isChecked ? Color.accentColor : Color.secondary)
+                                #if os(iOS)
+                                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                                #endif
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(!isEditable)
@@ -157,6 +161,15 @@ struct OutlinePreview: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("shale.mermaidDiagram")
         }
+    }
+
+    /// The 44 pt iOS checkbox target already includes the gaps around the task text.
+    private var taskRowSpacing: CGFloat {
+        #if os(iOS)
+        0
+        #else
+        8
+        #endif
     }
 
     private func alertCard(_ alert: GitHubAlert) -> some View {

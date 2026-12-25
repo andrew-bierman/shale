@@ -194,6 +194,27 @@ struct ShaleSettingsView: View {
     }
     #endif
 
+    private func sliderRow(
+        _ title: LocalizedStringKey,
+        value: Binding<Double>,
+        in range: ClosedRange<Double>,
+        step: Double,
+        display: String
+    ) -> some View {
+        LabeledContent(title) {
+            HStack {
+                Slider(value: value, in: range, step: step) { Text(title) }
+                    .labelsHidden()
+                    .accessibilityValue(display)
+                Text(display)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 44, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
     @ViewBuilder
     private var generalControls: some View {
         Picker("Default View Mode", selection: $defaultViewMode) {
@@ -212,7 +233,7 @@ struct ShaleSettingsView: View {
         Toggle("Show Outline Sidebar", isOn: $showOutlineByDefault)
         Toggle("Show Collapsible Section Chevrons", isOn: $showSectionCollapseChevrons)
         Toggle("Repair Incomplete / Streaming Markdown in Preview", isOn: $repairStreamingMarkdown)
-        Toggle("Show Formatting Bar in Inline Mode", isOn: $showFormattingBarByDefault)
+        Toggle("Show Format Menu in Inline Mode", isOn: $showFormattingBarByDefault)
         Toggle("Show Word & Character Count Footer", isOn: $showWordCountFooter)
             .accessibilityIdentifier("shale.settings.showWordCountFooter")
     }
@@ -224,22 +245,8 @@ struct ShaleSettingsView: View {
                 Text(theme.rawValue).tag(theme.rawValue)
             }
         }
-        HStack {
-            Text("Font Size")
-            Slider(value: $editorFontSize, in: 12...22, step: 1)
-            Text("\(Int(editorFontSize)) pt")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 44, alignment: .trailing)
-        }
-        HStack {
-            Text("Content Padding")
-            Slider(value: $contentPadding, in: 12...64, step: 4)
-            Text("\(Int(contentPadding)) pt")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 44, alignment: .trailing)
-        }
+        sliderRow("Font Size", value: $editorFontSize, in: 12...22, step: 1, display: "\(Int(editorFontSize)) pt")
+        sliderRow("Content Padding", value: $contentPadding, in: 12...64, step: 4, display: "\(Int(contentPadding)) pt")
         Picker("Reading Width", selection: $readingWidth) {
             ForEach(ReadingWidthPreset.allCases) { preset in
                 Text(preset.rawValue).tag(preset.rawValue)
@@ -256,14 +263,7 @@ struct ShaleSettingsView: View {
             }
         }
         #if os(macOS)
-        HStack {
-            Text("Window Transparency")
-            Slider(value: $windowTransparency, in: 0.0...0.85, step: 0.05)
-            Text("\(Int(windowTransparency * 100))%")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 44, alignment: .trailing)
-        }
+        sliderRow("Window Transparency", value: $windowTransparency, in: 0.0...0.85, step: 0.05, display: "\(Int(windowTransparency * 100))%")
         if windowTransparency > 0.01 {
             Picker("Glass Material", selection: $vibrancyMaterial) {
                 ForEach(WindowVibrancyStyle.allCases) { style in
@@ -296,13 +296,23 @@ struct ShaleSettingsView: View {
             }
         }
         #if os(macOS)
-        Toggle("Float Above Other Windows", isOn: $floatByDefault)
-        Toggle("Translucent Background When Floating", isOn: $translucentWhenFloating)
-        Toggle("Hide Title Bar (Pure Canvas)", isOn: $hideTitleBar)
-        Text("Drag window from background · Toggle anytime with ⌥⌘B")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        HStack {
+        Section {
+            Toggle("Float Above Other Windows", isOn: $floatByDefault)
+            Toggle("Translucent Background When Floating", isOn: $translucentWhenFloating)
+            Toggle("Hide Title Bar (Pure Canvas)", isOn: $hideTitleBar)
+        } footer: {
+            Text("With the title bar hidden, drag the window from its background. Toggle anytime with ⌥⌘B.")
+        }
+        LabeledContent {
+            HStack {
+                Button("Reload Config") {
+                    ShaleConfigStore.shared.reloadFromDisk()
+                }
+                Button("Open config.json") {
+                    ShaleConfigStore.shared.openConfigInFinder()
+                }
+            }
+        } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Config File")
                 Text(ShaleConfigStore.shared.configURL.path)
@@ -315,13 +325,6 @@ struct ShaleSettingsView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
-            }
-            Spacer()
-            Button("Reload Config") {
-                ShaleConfigStore.shared.reloadFromDisk()
-            }
-            Button("Open config.json") {
-                ShaleConfigStore.shared.openConfigInFinder()
             }
         }
         #endif

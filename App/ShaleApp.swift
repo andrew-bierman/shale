@@ -227,7 +227,7 @@ struct ShaleApp: App {
 
                 Divider()
 
-                Button("Toggle Formatting Bar") { toggleFormattingBar?() }
+                Button("Toggle Format Menu") { toggleFormattingBar?() }
                     .keyboardShortcut("t", modifiers: [.command, .option])
                     .disabled(toggleFormattingBar == nil)
             }
@@ -249,50 +249,47 @@ private struct IOSDocumentRootView: View {
     @State private var showSavePicker = false
 
     var body: some View {
-        NavigationStack {
-            DocumentWorkspace(
-                document: $session.document,
-                fileURL: session.fileURL,
-                savedText: session.savedText,
-                externalConflictDiskText: session.detectedConflictDiskText,
-                onNewDocument: {
-                    Task { @MainActor in await session.newDocument() }
-                },
-                onOpenDocument: {
-                    showOpenPicker = true
-                },
-                onSaveDocument: {
-                    if session.fileURL == nil {
-                        showSavePicker = true
-                    } else {
-                        Task { @MainActor in await session.save() }
-                    }
-                },
-                onExternalReload: { text in
-                    session.didReloadFromDisk(text)
-                },
-                onExternalConflictChange: { hasConflict in
-                    session.setExternalConflict(hasConflict)
-                },
-                onKeepLocalEdits: { diskText in
-                    session.didKeepLocalEdits(diskText: diskText)
+        DocumentWorkspace(
+            document: $session.document,
+            fileURL: session.fileURL,
+            savedText: session.savedText,
+            externalConflictDiskText: session.detectedConflictDiskText,
+            onNewDocument: {
+                Task { @MainActor in await session.newDocument() }
+            },
+            onOpenDocument: {
+                showOpenPicker = true
+            },
+            onSaveDocument: {
+                if session.fileURL == nil {
+                    showSavePicker = true
+                } else {
+                    Task { @MainActor in await session.save() }
                 }
-            )
-            .navigationBarTitleDisplayMode(.inline)
-            // An untitled document becomes file-backed at the location the user picks.
-            .fileExporter(
-                isPresented: $showSavePicker,
-                document: session.document,
-                contentType: .shaleMarkdown,
-                defaultFilename: session.suggestedFilename
-            ) { result in
-                switch result {
-                case .success(let url):
-                    Task { @MainActor in await session.open(url) }
-                case .failure(let error):
-                    if !isUserCancelledError(error) {
-                        session.errorMessage = error.localizedDescription
-                    }
+            },
+            onExternalReload: { text in
+                session.didReloadFromDisk(text)
+            },
+            onExternalConflictChange: { hasConflict in
+                session.setExternalConflict(hasConflict)
+            },
+            onKeepLocalEdits: { diskText in
+                session.didKeepLocalEdits(diskText: diskText)
+            }
+        )
+        // An untitled document becomes file-backed at the location the user picks.
+        .fileExporter(
+            isPresented: $showSavePicker,
+            document: session.document,
+            contentType: .shaleMarkdown,
+            defaultFilename: session.suggestedFilename
+        ) { result in
+            switch result {
+            case .success(let url):
+                Task { @MainActor in await session.open(url) }
+            case .failure(let error):
+                if !isUserCancelledError(error) {
+                    session.errorMessage = error.localizedDescription
                 }
             }
         }
@@ -314,7 +311,12 @@ private struct IOSDocumentRootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
-                Task { @MainActor in await session.save() }
+                // UIDocument's own background save is off, so ask for the time to finish this one.
+                let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Save document")
+                Task { @MainActor in
+                    await session.save()
+                    UIApplication.shared.endBackgroundTask(backgroundTask)
+                }
             }
         }
         .task {

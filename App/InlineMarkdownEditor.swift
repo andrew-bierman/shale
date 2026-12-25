@@ -64,57 +64,40 @@ final class InlineEditorAccess {
     }
 }
 
-struct InlineFormattingBar: View {
+struct InlineFormatMenu: View {
     let access: InlineEditorAccess
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Menu {
-                    Button("Heading 1") { access.applyFormat(.heading(1)) }
-                    Button("Heading 2") { access.applyFormat(.heading(2)) }
-                    Button("Heading 3") { access.applyFormat(.heading(3)) }
-                    Divider()
-                    Button("Plain Text") { access.applyFormat(.heading(0)) }
-                } label: {
-                    Label("Heading", systemImage: "textformat.size")
-                        .labelStyle(.iconOnly)
-                }
-                .menuStyle(.borderlessButton)
-                .help("Heading (⌥⌘1–3, ⌥⌘0)")
-
-                Divider().frame(height: 16)
-
+        Menu {
+            Menu("Heading", systemImage: "textformat.size") {
+                Button("Heading 1") { access.applyFormat(.heading(1)) }
+                Button("Heading 2") { access.applyFormat(.heading(2)) }
+                Button("Heading 3") { access.applyFormat(.heading(3)) }
+                Divider()
+                Button("Plain Text") { access.applyFormat(.heading(0)) }
+            }
+            Section {
                 formatButton("Bold", icon: "bold", action: .bold)
                 formatButton("Italic", icon: "italic", action: .italic)
                 formatButton("Strikethrough", icon: "strikethrough", action: .strikethrough)
                 formatButton("Inline Code", icon: "chevron.left.forwardslash.chevron.right", action: .inlineCode)
                 formatButton("Link", icon: "link", action: .link)
-
-                Divider().frame(height: 16)
-
+            }
+            Section {
                 formatButton("Quote", icon: "text.quote", action: .blockquote)
                 formatButton("Bullet List", icon: "list.bullet", action: .bulletList)
                 formatButton("Numbered List", icon: "list.number", action: .numberedList)
                 formatButton("Task List", icon: "checklist", action: .taskList)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+        } label: {
+            Label("Format", systemImage: "textformat")
         }
-        .background(.bar)
+        .help("Format the selected text")
+        .accessibilityIdentifier("shale.formatMenu")
     }
 
     private func formatButton(_ title: LocalizedStringKey, icon: String, action: MarkdownFormatAction) -> some View {
-        Button {
-            access.applyFormat(action)
-        } label: {
-            Label(title, systemImage: icon)
-                .labelStyle(.iconOnly)
-                .frame(width: 26, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .help(title)
+        Button(title, systemImage: icon) { access.applyFormat(action) }
     }
 }
 
@@ -139,23 +122,18 @@ struct InlineEditorFooter: View {
                     showFormattingBar.toggle()
                 } label: {
                     Label(
-                        showFormattingBar ? "Hide Formatting Bar" : "Show Formatting Bar",
+                        showFormattingBar ? "Hide Format Menu" : "Show Format Menu",
                         systemImage: "textformat"
                     )
                     .labelStyle(.iconOnly)
-                    .font(.caption.weight(.medium))
-                    .frame(width: 24, height: 24)
-                    .background(
-                        showFormattingBar ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),
-                        in: Circle()
-                    )
                     #if os(iOS)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                     #endif
                 }
-                .buttonStyle(.plain)
-                .help("Toggle Formatting Bar (⌥⌘T)")
+                .buttonStyle(.borderless)
+                .tint(showFormattingBar ? Color.accentColor : Color.secondary)
+                .help("Toggle Format Menu (⌥⌘T)")
             }
         }
         .padding(.horizontal, 14)
@@ -690,7 +668,7 @@ struct InlineMarkdownEditor: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> InlineMobileTextView {
-        let editor = InlineMobileTextView(usingTextLayoutManager: false)
+        let editor = InlineMobileTextView(textKit1Frame: .zero)
         editor.backgroundColor = .clear
         editor.alwaysBounceVertical = true
         editor.keyboardDismissMode = .interactive

@@ -24,12 +24,18 @@ public struct WikiLink: Equatable, Sendable {
     private static func tokens(in text: String, startingAt location: Int) -> [Self] {
         let code = text.markdownCodeSpans()
         var tokens: [Self] = []
+        // Spans are in source order and every query moves forward, so finished spans are dropped.
+        var nextSpan = 0
+        func isCode(_ position: String.Index) -> Bool {
+            while nextSpan < code.count, code[nextSpan].upperBound <= position { nextSpan += 1 }
+            return nextSpan < code.count && code[nextSpan].contains(position)
+        }
         var index = text.startIndex
         while index < text.endIndex {
             let start = index
             index = text.index(after: index)
             guard text[start...].hasPrefix("[["), !text.isMarkdownEscaped(at: start),
-                  !code.contains(where: { $0.contains(start) }) else { continue }
+                  !isCode(start) else { continue }
             let payloadStart = text.index(after: index)
             // A target holds no bracket or line break, so stop at the first one instead of
             // scanning the rest of the line for every `[[` (quadratic on long lines).
@@ -42,7 +48,7 @@ public struct WikiLink: Equatable, Sendable {
             guard payloadEnd < text.endIndex, text[payloadEnd] == "]" else { continue }
             let secondBracket = text.index(after: payloadEnd)
             guard secondBracket < text.endIndex, text[secondBracket] == "]",
-                  !code.contains(where: { $0.contains(payloadEnd) }) else { continue }
+                  !isCode(payloadEnd) else { continue }
             let closeEnd = text.index(after: secondBracket)
             let target = text[payloadStart..<payloadEnd].trimmingCharacters(in: .whitespaces)
             guard !target.isEmpty else { continue }

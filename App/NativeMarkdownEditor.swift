@@ -222,7 +222,7 @@ struct NativeMarkdownEditor: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> MobileMarkdownTextView {
-        let editor = MobileMarkdownTextView(usingTextLayoutManager: false)
+        let editor = MobileMarkdownTextView(textKit1Frame: .zero)
         editor.alwaysBounceVertical = true
         editor.keyboardDismissMode = .interactive
         editor.font = .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize, weight: .regular)

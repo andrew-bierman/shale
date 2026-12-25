@@ -147,70 +147,78 @@ final class DocumentFind {
     }
 }
 
-struct DocumentFindBar: View {
+struct DocumentFindForm: View {
     @Bindable var find: DocumentFind
     let version: DocumentSourceVersion
     let focusRequest: UUID
+    let message: String?
     let move: (Int) -> Void
     let replace: (Bool) -> Void
     let close: () -> Void
     @FocusState private var queryFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                TextField("Find in Markdown", text: $find.query)
-                    .textFieldStyle(.roundedBorder)
+        Form {
+            Section {
+                TextField("Find in Markdown", text: $find.query, prompt: Text("Find in Markdown"))
+                    .labelsHidden()
                     .focused($queryFocused)
                     .onSubmit { move(1) }
                     .accessibilityIdentifier("document-find-query")
-                Button("Previous match", systemImage: "chevron.up") { move(-1) }
+                HStack {
+                    Text(find.status(for: version))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("document-find-status")
+                    Spacer(minLength: 4)
+                    Group {
+                        Button("Previous match", systemImage: "chevron.up") { move(-1) }
+                            .disabled(!canMove)
+                        Button("Next match", systemImage: "chevron.down") { move(1) }
+                            .disabled(!canMove)
+                        Button("Close Find", systemImage: "xmark", action: close)
+                            .keyboardShortcut(.cancelAction)
+                    }
                     .labelStyle(.iconOnly)
-                    .disabled(!find.isCurrent(for: version) || find.range == nil)
-                Button("Next match", systemImage: "chevron.down") { move(1) }
-                    .labelStyle(.iconOnly)
-                    .disabled(!find.isCurrent(for: version) || find.range == nil)
-                Button("Close Find", systemImage: "xmark", action: close)
-                    .labelStyle(.iconOnly)
-                    .keyboardShortcut(.cancelAction)
+                }
+                // An explicit style keeps each button in the row separately tappable on iOS.
+                .buttonStyle(.bordered)
             }
-            HStack(spacing: 8) {
+            Section("Options") {
                 Toggle("Match case", isOn: $find.caseSensitive)
                 Toggle("Regex", isOn: $find.regularExpression)
-                Spacer(minLength: 4)
-                Text(find.status(for: version))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .accessibilityIdentifier("document-find-status")
             }
-            .toggleStyle(.button)
-            DisclosureGroup("Replacement") {
-                VStack(alignment: .leading, spacing: 8) {
-                    TextField("Replace with", text: $find.replacement)
-                        .textFieldStyle(.roundedBorder)
-                    if find.regularExpression {
-                        Toggle("Literal replacement", isOn: $find.literalReplacement)
-                        Text("Use $1 and $2 for captured groups, or turn on Literal replacement to insert the text as typed.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Button("Replace") { replace(false) }
-                        Button("Replace All") { replace(true) }
-                    }
-                    .disabled(!find.canReplace(for: version))
+            Section {
+                TextField("Replace with", text: $find.replacement, prompt: Text("Replace with"))
+                    .labelsHidden()
+                if find.regularExpression {
+                    Toggle("Literal replacement", isOn: $find.literalReplacement)
                 }
-                .padding(.top, 6)
+                Button("Replace") { replace(false) }
+                    .disabled(!find.canReplace(for: version))
+                Button("Replace All") { replace(true) }
+                    .disabled(!find.canReplace(for: version))
+                if let message {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Replacement")
+            } footer: {
+                if find.regularExpression {
+                    Text("Use $1 and $2 for captured groups, or turn on Literal replacement to insert the text as typed.")
+                }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .buttonStyle(.bordered)
+        .formStyle(.grouped)
         .task(id: focusRequest) {
             await Task.yield()
             if !Task.isCancelled { queryFocused = true }
         }
+    }
+
+    private var canMove: Bool {
+        find.isCurrent(for: version) && find.range != nil
     }
 }

@@ -65,7 +65,7 @@ public enum MarkdownRichTextRenderer {
             case let .paragraph(content):
                 append(content, to: paragraph, attributes: [.font: ExportFont.systemFont(ofSize: 12)])
             case let .codeBlock(_, code):
-                paragraph.append(NSAttributedString(string: code.hasSuffix("\n") ? String(code.dropLast()) : code, attributes: codeAttributes))
+                paragraph.append(NSAttributedString(string: droppingFinalLineBreak(code), attributes: codeAttributes))
                 lineBreakMode = .byCharWrapping
             case let .blockQuote(children):
                 if let prefix { appendParagraph(NSAttributedString(string: prefix), to: text, indent: indent) }
@@ -87,7 +87,7 @@ public enum MarkdownRichTextRenderer {
             case .thematicBreak:
                 paragraph.append(NSAttributedString(string: "—"))
             case let .rawHTML(html):
-                paragraph.append(NSAttributedString(string: html))
+                paragraph.append(NSAttributedString(string: droppingFinalLineBreak(html)))
             case let .table(_, header, rows):
                 // One line per row, one tab between cells.
                 for (rowIndex, row) in ([header] + rows).enumerated() {
@@ -108,6 +108,11 @@ public enum MarkdownRichTextRenderer {
                 lineBreakMode: lineBreakMode, spacing: spacing
             )
         }
+    }
+
+    /// Block literals end with a line break the paragraph supplies itself. CRLF is one `Character`.
+    private static func droppingFinalLineBreak(_ text: String) -> String {
+        text.last?.isNewline == true ? String(text.dropLast()) : text
     }
 
     private static func listMarker(_ item: MarkdownExportDocument.Item, bullet: String) -> String {
@@ -145,6 +150,22 @@ public enum MarkdownRichTextRenderer {
         )
         paragraph.enumerateAttributes(in: NSRange(location: 0, length: paragraph.length)) { attributes, range, _ in
             result.addAttributes(attributes, range: range)
+        }
+        // A multi-line block is one text paragraph per line: only its first line carries the marker,
+        // and only its last line is followed by block spacing.
+        let source = result.string as NSString
+        var location = 0
+        while location < source.length {
+            let line = source.paragraphRange(for: NSRange(location: location, length: 0))
+            let isLast = NSMaxRange(line) >= source.length
+            if location > 0 || !isLast {
+                let lineStyle = NSMutableParagraphStyle()
+                lineStyle.setParagraphStyle(style)
+                if location > 0 { lineStyle.firstLineHeadIndent = style.headIndent }
+                if !isLast { lineStyle.paragraphSpacing = 0 }
+                result.addAttribute(.paragraphStyle, value: lineStyle, range: line)
+            }
+            location = NSMaxRange(line)
         }
         text.append(result)
     }

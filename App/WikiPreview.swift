@@ -224,38 +224,54 @@ private struct SiblingWorkspace: View {
 
     @State private var closing = false
     @State private var saveFailed = false
+    @State private var conflictUnresolved = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Button("Done") {
-                    closing = true
-                    Task { @MainActor in
-                        defer { closing = false }
-                        if await sibling.file.saveAndClose() {
-                            DocumentEditors.shared.unregister(sibling.id)
-                            didClose()
-                        } else {
-                            saveFailed = true
-                        }
-                    }
-                }
-                .disabled(closing)
-            }
-            .padding(12)
+        NavigationStack {
             ContentView(
                 document: Binding(get: { sibling.document }, set: { sibling.document = $0 }),
                 fileURL: sibling.file.fileURL,
                 isEditable: !closing,
-                showsOutline: false
+                showsOutline: false,
+                onExternalConflictChange: { sibling.file.isAutosaveSuspended = $0 }
             )
             .disabled(closing)
+            .navigationTitle(sibling.file.fileURL.lastPathComponent)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: saveAndClose)
+                        .disabled(closing)
+                }
+            }
         }
         .alert("Couldn’t Save", isPresented: $saveFailed) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Your changes are still in the editor. Select Done to try saving again.")
+        }
+        .alert("File Changed on Disk", isPresented: $conflictUnresolved) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Choose which version to keep from the warning menu in the toolbar, then select Done.")
+        }
+    }
+
+    private func saveAndClose() {
+        // Suspended means an external change is unresolved, and closing would overwrite it.
+        guard !sibling.file.isAutosaveSuspended else {
+            conflictUnresolved = true
+            return
+        }
+        closing = true
+        Task { @MainActor in
+            defer { closing = false }
+            if await sibling.file.saveAndClose() {
+                DocumentEditors.shared.unregister(sibling.id)
+                didClose()
+            } else {
+                saveFailed = true
+            }
         }
     }
 }

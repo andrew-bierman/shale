@@ -137,6 +137,24 @@ final class MacMarkdownTextView: NSTextView {
     }
 }
 #else
+extension UITextView {
+    /// Creates a TextKit 1 text view through the designated initializer.
+    ///
+    /// `init(usingTextLayoutManager:)` is an Objective-C factory that leaves a Swift subclass's stored
+    /// properties uninitialized, which crashed the inline editor when a document opened straight into it.
+    convenience init(textKit1Frame frame: CGRect) {
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: frame.width, height: .greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        self.init(frame: frame, textContainer: container)
+        // Only the storage owns the layout manager until the text view has adopted the container.
+        withExtendedLifetime(storage) {}
+    }
+}
+
 final class MobileMarkdownTextView: UITextView {
     private var mode: ShaleWritingMode = .normal
     private var palette: EditorPalette?
