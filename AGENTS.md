@@ -33,6 +33,7 @@ swift Scripts/generate-icons.swift
 - **Swift 6 strict concurrency**: All `ShaleCore` types must be `Sendable` and compile with zero warnings.
 - **Platform parity**: Every UI feature must work cleanly on macOS, iPadOS (Split View, Stage Manager multi-window, hardware keyboard shortcuts), and iOS.
 - **Pure native**: Never add `WKWebView` or new JavaScript runtimes into the preview/editor pipeline (HighlightSwift's bundled `highlight.js` in an on-device `JSContext` is the one exception).
+- **Native SwiftUI**: Build every screen from system containers: `NavigationStack` (`NavigationSplitView` for sidebars), `.toolbar`, `Menu`, `.sheet`, and `Form`/`Section`. Never add sticky or pinned custom headers outside a `ScrollView`/`List`, including `VStack` header rows above content and `safeAreaInset(edge: .top)` bars; titles and actions belong in the navigation bar or toolbar.
 - **No vault bloat**: Never add proprietary databases, workspace vaults, or sync daemons. Files on disk are the single source of truth.
 - **Pre-1.0 SemVer**: Keep `MARKETING_VERSION` (`project.yml`) and `CFBundleShortVersionString` (`App/Info.plist`) in sync and strictly `< 1.0.0` (`0.MINOR.PATCH` only — never `>= 1.0.0`). Verify with `./Scripts/check-version.sh`.
 - **Archive permissions**: Run Release `xcodebuild archive` / `-exportArchive` with `umask 022` so App Store Connect `.pkg` contents are world-readable.
