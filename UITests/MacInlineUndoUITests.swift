@@ -79,6 +79,23 @@ final class MacInlineUndoUITests: XCTestCase {
         inlineTextView(in: app).value as? String
     }
 
+    /// Gives the inline editor keyboard focus through the Command Palette's "Focus Editor".
+    /// A synthesized click is not used: on the CI runner the text view's mouse-down tracking
+    /// never returns and the app stops answering accessibility queries.
+    @MainActor
+    private func focusInlineEditor(in app: XCUIApplication) {
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        let query = app.textFields["command-palette-query"]
+        XCTAssertTrue(query.waitForExistence(timeout: 10), "Cmd-Shift-P should open the Command Palette.")
+        app.typeText("Focus Editor")
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        XCTAssertTrue(
+            waitForCondition(timeout: 10) { !query.exists },
+            "Choosing Focus Editor should close the Command Palette."
+        )
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    }
+
     private func diskText(_ url: URL) -> String {
         (try? String(contentsOf: url, encoding: .utf8)) ?? ""
     }
@@ -108,7 +125,7 @@ final class MacInlineUndoUITests: XCTestCase {
         }
 
         // Type at the end of the document so the text view records typing undo.
-        inlineTextView(in: app).click()
+        focusInlineEditor(in: app)
         app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: .command)
         app.typeText(marker)
         XCTAssertTrue(
@@ -149,7 +166,7 @@ final class MacInlineUndoUITests: XCTestCase {
             acceptable.insert(typedText.replacingOccurrences(of: marker, with: String(marker.prefix(length))))
         }
 
-        inlineTextView(in: app).click()
+        focusInlineEditor(in: app)
         XCTAssertEqual(editorText(in: app), externalText, "Focusing the editor must not change its text.")
 
         for attempt in 1...(marker.count + 3) {

@@ -6,8 +6,8 @@ import XCTest
 //   3. Inline-editor formatting on iOS goes through UITextInput, so it registers undo.
 
 #if os(iOS)
-/// Named to sort after `ShaleUITests`: XCTest runs classes alphabetically, and on iPad the
-/// hardware-keyboard undo here must not run before testS13's hardware-keyboard shortcuts.
+/// Named to sort after `ShaleUITests`: XCTest runs classes alphabetically, and on the iPad simulator
+/// only the first test that sends hardware keys has them delivered. testS13 needs to be that test.
 final class TouchAppFollowupUITests: XCTestCase {
     /// Short on purpose: it fits on one screen, so a tap in the middle of an editor lands below the
     /// text and puts the caret at the end. It holds no `*` and no `z`, which the tests search for.
@@ -175,12 +175,31 @@ final class TouchAppFollowupUITests: XCTestCase {
             "The Bold edit should autosave to the opened file."
         )
 
-        app.typeKey("z", modifierFlags: .command)
+        // Prefer the keyboard's own Undo button. Without one, send hardware Cmd-Z.
+        let undoButton = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "Undo")).firstMatch
+        let usedUndoButton = undoButton.exists && undoButton.isHittable
+        if usedUndoButton {
+            undoButton.tap()
+        } else {
+            app.typeKey("z", modifierFlags: .command)
+        }
 
-        XCTAssertTrue(
-            waitForCondition(timeout: 15.0) { (inlineEditor.value as? String) == textBeforeBold },
-            "Cmd-Z should undo Bold and restore the text from before it."
-        )
+        if !waitForCondition(timeout: 15.0, condition: { (inlineEditor.value as? String) == textBeforeBold }) {
+            // The simulator delivers hardware keys to only one test per session, and testS13 runs
+            // first. Cmd-1 tells the two cases apart: if it does not switch to Preview either, the
+            // keys never arrived and this run cannot judge undo.
+            var keysArrive = usedUndoButton
+            if !usedUndoButton {
+                app.typeKey("1", modifierFlags: .command)
+                keysArrive = waitForCondition(timeout: 5.0) { !inlineEditor.exists }
+            }
+            let buttons = app.buttons.allElementsBoundByIndex.map { $0.label }
+            try XCTSkipUnless(
+                keysArrive,
+                "The simulator is not delivering hardware keys to this test, so undo could not be sent. Buttons: \(buttons)"
+            )
+            XCTFail("Undo should remove Bold and restore the text from before it. Buttons: \(buttons)")
+        }
         XCTAssertTrue(
             waitForCondition(timeout: 15.0) { diskText(fixtureURL) == Self.fixtureMarkdown },
             "The undone text should autosave, returning the file to the fixture."
