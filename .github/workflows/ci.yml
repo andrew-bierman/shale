@@ -43,6 +43,8 @@ jobs:
     # Skip only on an explicit "false": pushes and a failed changes job still run.
     if: ${{ !cancelled() && needs.changes.outputs.apple != 'false' }}
     runs-on: macos-26
+    # A hung simulator once held this job for the six-hour default; a full run takes about 35 minutes.
+    timeout-minutes: 75
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     steps:
