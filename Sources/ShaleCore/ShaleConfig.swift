@@ -238,6 +238,18 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         return copy
     }
 
+    /// Returns a copy whose numeric settings are safe to encode: non-finite values (which make
+    /// `encodedJSON()` throw) are replaced with defaults and finite values are clamped into bounds.
+    /// String settings are left untouched, unlike `sanitized()`.
+    public func sanitizingNumbers() -> ShaleConfig {
+        let defaults = ShaleConfig()
+        var copy = self
+        copy.fontSize = Self.sanitizeNumber(fontSize, range: Self.fontSizeRange, fallback: defaults.fontSize)
+        copy.contentPadding = Self.sanitizeNumber(contentPadding, range: Self.contentPaddingRange, fallback: defaults.contentPadding)
+        copy.windowTransparency = Self.sanitizeNumber(windowTransparency, range: Self.windowTransparencyRange, fallback: defaults.windowTransparency)
+        return copy
+    }
+
     private func stringEnumRules() -> [(key: String, value: String, allowed: [String])] {
         [
             ("defaultViewMode", defaultViewMode, Self.allowedDefaultViewModes),
@@ -275,5 +287,136 @@ private extension KeyedDecodingContainer {
     /// JSON type, so a single bad value in a hand-edited file does not discard every other setting.
     func decodeLenient<T: Decodable>(_ key: Key, fallback: T) -> T {
         (try? decodeIfPresent(T.self, forKey: key)) ?? fallback
+    }
+}
+
+// MARK: - Config file sync policy
+
+/// What the store found at the config file's path.
+public enum ShaleConfigFileState: Equatable, Sendable {
+    /// No file, or a file holding nothing but whitespace: there is nothing of the user's to lose.
+    case missing
+    /// Something exists at the path but its bytes cannot be read (permissions, a directory, I/O error).
+    case unreadable
+    /// The file has content that does not decode (JSON syntax error, non-object top level).
+    case malformed
+    /// The file decoded. The config is as decoded, not yet sanitized.
+    case valid(ShaleConfig)
+
+    /// Classifies the result of reading the config file.
+    /// - Parameters:
+    ///   - data: The file's bytes, or `nil` when reading failed.
+    ///   - fileExists: Whether something exists at the path. Only consulted when `data` is `nil`.
+    public static func classify(data: Data?, fileExists: Bool) -> ShaleConfigFileState {
+        guard let data else {
+            return fileExists ? .unreadable : .missing
+        }
+        let whitespace: [UInt8] = [0x20, 0x09, 0x0A, 0x0D]
+        if data.allSatisfy({ whitespace.contains($0) }) {
+            return .missing
+        }
+        guard let config = try? ShaleConfig.decode(data) else {
+            return .malformed
+        }
+        return .valid(config)
+    }
+}
+
+/// Why the store is leaving the config file alone.
+public enum ShaleConfigHoldReason: Equatable, Sendable {
+    case missing
+    case unreadable
+    case malformed
+
+    /// Message for the settings status line.
+    public var statusMessage: String {
+        switch self {
+        case .missing:
+            return "config.json not found. It is recreated the next time a setting changes."
+        case .unreadable:
+            return "config.json cannot be read, so settings are not saved to it. Fix its permissions or delete it."
+        case .malformed:
+            return "config.json is not valid JSON, so settings are not saved to it. Fix the file or delete it."
+        }
+    }
+}
+
+/// What the store should do with the config file and the in-app settings.
+public enum ShaleConfigSyncDecision: Equatable, Sendable {
+    /// Apply the file's config to the in-app settings.
+    case load(ShaleConfig)
+    /// Write the in-app settings to the file.
+    case write
+    /// Leave both the file and the in-app settings as they are and report the reason.
+    case hold(ShaleConfigHoldReason)
+    /// Nothing to do.
+    case unchanged
+}
+
+/// Decides when the config file is loaded, written, or left alone.
+///
+/// The file belongs to the user. It is written only when it is missing (or empty), or when an in-app
+/// setting changed while the file still holds exactly what the store last loaded or wrote. A file that
+/// exists but cannot be read or parsed is never overwritten: the app keeps running on its in-memory
+/// settings until the file parses again (the file then wins) or is removed (it is then recreated).
+public enum ShaleConfigSyncPolicy {
+    /// App launch: the file wins when it parses and is created when missing.
+    public static func onLaunch(file: ShaleConfigFileState) -> ShaleConfigSyncDecision {
+        switch file {
+        case .missing: return .write
+        case .unreadable: return .hold(.unreadable)
+        case .malformed: return .hold(.malformed)
+        case .valid(let config): return .load(config)
+        }
+    }
+
+    /// An in-app setting may have changed.
+    /// - Parameters:
+    ///   - file: The file as it is on disk now.
+    ///   - fileMatchesLastSync: Whether the file's bytes are exactly what the store last loaded or
+    ///     wrote. `false` means it was edited outside the app and that edit has not been loaded yet,
+    ///     or that the store has been holding.
+    ///   - current: The in-app settings now.
+    ///   - lastSynced: The in-app settings as of the last load or write, or `nil` if there was none.
+    public static func onSettingsChanged(
+        file: ShaleConfigFileState,
+        fileMatchesLastSync: Bool,
+        current: ShaleConfig,
+        lastSynced: ShaleConfig?
+    ) -> ShaleConfigSyncDecision {
+        switch file {
+        case .missing:
+            return .write
+        case .unreadable:
+            return .hold(.unreadable)
+        case .malformed:
+            return .hold(.malformed)
+        case .valid(let config):
+            guard fileMatchesLastSync else { return .load(config) }
+            return current == lastSynced ? .unchanged : .write
+        }
+    }
+
+    /// The file changed on disk, or the user asked for a reload.
+    /// - Parameters:
+    ///   - file: The file as it is on disk now.
+    ///   - fileMatchesLastSync: Whether the file's bytes are exactly what the store last loaded or wrote.
+    ///   - userInitiated: `true` for an explicit reload, which always re-applies a valid file.
+    public static func onFileChanged(
+        file: ShaleConfigFileState,
+        fileMatchesLastSync: Bool,
+        userInitiated: Bool
+    ) -> ShaleConfigSyncDecision {
+        switch file {
+        case .missing:
+            return .hold(.missing)
+        case .unreadable:
+            return .hold(.unreadable)
+        case .malformed:
+            return .hold(.malformed)
+        case .valid(let config):
+            if fileMatchesLastSync && !userInitiated { return .unchanged }
+            return .load(config)
+        }
     }
 }

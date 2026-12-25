@@ -159,6 +159,11 @@ final class IOSDocumentSession {
     /// conflict, or a failed write.
     @discardableResult
     func save(isAutosave: Bool = false) async -> Bool {
+        await runSave(isAutosave: isAutosave, keepingLocalEdits: false)
+    }
+
+    /// `keepingLocalEdits` marks the save that carries out the user's "Keep Local Edits" choice.
+    private func runSave(isAutosave: Bool, keepingLocalEdits: Bool) async -> Bool {
         pendingSave?.cancel()
         pendingSave = nil
 
@@ -167,7 +172,7 @@ final class IOSDocumentSession {
         }
 
         let task = Task { @MainActor in
-            await performSave(isAutosave: isAutosave)
+            await performSave(isAutosave: isAutosave, keepingLocalEdits: keepingLocalEdits)
         }
         activeSaveTask = task
         let result = await task.value
@@ -192,7 +197,7 @@ final class IOSDocumentSession {
         detectedConflictDiskText = nil
         savedText = diskText
         Task { @MainActor in
-            await save()
+            _ = await runSave(isAutosave: false, keepingLocalEdits: true)
         }
     }
 
@@ -207,29 +212,47 @@ final class IOSDocumentSession {
         savedText = text
     }
 
-    private func performSave(isAutosave: Bool) async -> Bool {
+    private func performSave(isAutosave: Bool, keepingLocalEdits: Bool) async -> Bool {
         guard let file, !hasExternalConflict else { return false }
 
+        // Guard against the watcher's 150ms debounce window by checking disk right before overwriting.
+        let disk = await Self.readDiskState(at: file.fileURL)
+
+        // Anything may have changed while the disk was being read, so take the editor state now.
+        guard !hasExternalConflict else { return false }
         let revisionBeforeSave = file.markdown.sourceRevision
         let textBeforeSave = file.markdown.text
 
-        // Guard against the watcher's 150ms debounce window by checking disk right before overwriting.
-        if let lastDiskText = savedText,
-           let diskText = await Self.readDiskText(at: file.fileURL),
-           case .conflict(let conflictingDiskText) = ExternalFileSyncPolicy.evaluate(
-               lastDiskText: lastDiskText,
-               currentText: textBeforeSave,
-               incomingDiskText: diskText
-           ) {
-            hasExternalConflict = true
-            detectedConflictDiskText = conflictingDiskText
-            pendingSave?.cancel()
-            pendingSave = nil
-            return false
+        if let lastDiskText = savedText {
+            let decision = ExternalFileSyncPolicy.saveDecision(
+                lastDiskText: lastDiskText,
+                currentText: textBeforeSave,
+                disk: disk,
+                hasUnsavedChanges: file.hasUnsavedChanges,
+                keepingLocalEdits: keepingLocalEdits,
+                autoReloadsWhenClean: Self.autoReloadsWhenClean
+            )
+            switch decision {
+            case .write:
+                break
+            case .skip:
+                return true
+            case .adoptDisk(let diskText):
+                // The editor holds no edits of its own (say, typed then undone) and the file is
+                // newer: take the disk text, as the file watcher would, instead of overwriting it.
+                didReloadFromDisk(diskText)
+                document.text = diskText
+                return true
+            case .conflict(let conflictingDiskText):
+                hasExternalConflict = true
+                detectedConflictDiskText = conflictingDiskText
+                pendingSave?.cancel()
+                pendingSave = nil
+                return false
+            }
         }
 
-        guard !hasExternalConflict else { return false }
-
+        let savedTextBeforeWrite = savedText
         guard await file.saveNow() else {
             if !isAutosave {
                 errorMessage = "Shale couldn’t save “\(file.fileURL.lastPathComponent)”. Your changes are still in the editor."
@@ -238,9 +261,13 @@ final class IOSDocumentSession {
         }
 
         if self.file === file {
-            if file.markdown.sourceRevision == revisionBeforeSave {
+            let revisionChanged = file.markdown.sourceRevision != revisionBeforeSave
+            if !revisionChanged || savedText == savedTextBeforeWrite {
+                // `textBeforeSave` is on disk now, even if the user typed while it was being
+                // written. Left alone only when a reload or conflict choice replaced it meanwhile.
                 savedText = textBeforeSave
-            } else {
+            }
+            if revisionChanged {
                 // User typed while the coordinated write was in flight; ensure the newer edit saves.
                 scheduleSave()
             }
@@ -248,10 +275,21 @@ final class IOSDocumentSession {
         return true
     }
 
-    private nonisolated static func readDiskText(at url: URL) async -> String? {
-        await Task.detached(priority: .utility) {
-            guard let data = try? Data(contentsOf: url) else { return nil }
-            return String(data: data, encoding: .utf8)
+    /// Whether the user lets newer disk text replace an unedited editor without being asked.
+    private static var autoReloadsWhenClean: Bool {
+        guard let raw = UserDefaults.standard.string(forKey: ShaleSettingsKeys.externalReloadBehavior),
+              let behavior = ExternalReloadBehavior(rawValue: raw) else { return true }
+        return behavior == ExternalReloadBehavior.autoWhenClean
+    }
+
+    private nonisolated static func readDiskState(at url: URL) async -> SaveDiskState {
+        await Task.detached(priority: .utility) { () -> SaveDiskState in
+            guard let data = try? Data(contentsOf: url) else {
+                return FileManager.default.fileExists(atPath: url.path)
+                    ? SaveDiskState.unverifiable
+                    : SaveDiskState.missing
+            }
+            return SaveDiskState.decoding(data)
         }.value
     }
 
