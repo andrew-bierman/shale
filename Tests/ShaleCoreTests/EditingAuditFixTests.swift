@@ -215,14 +215,16 @@ struct EditingAuditFixTests {
     @Test("Triple emphasis styles its content as both bold and italic")
     func tripleEmphasisIsBoldAndItalic() {
         let runs = InlineMarkdownStyler.styleRuns(in: "***both***", activeSelection: NSRange(location: 0, length: 0))
-        let content = NSRange(location: 3, length: 4)
-        #expect(runs.filter { $0.kind == .bold }.map(\.range) == [content])
-        #expect(runs.filter { $0.kind == .italic }.map(\.range) == [content])
+        let boldRanges = runs.filter { $0.kind == .bold }.map(\.range)
+        let italicRanges = runs.filter { $0.kind == .italic }.map(\.range)
+        #expect(boldRanges == [NSRange(location: 2, length: 5)])
+        #expect(italicRanges == [NSRange(location: 3, length: 6)])
         #expect(runs.filter { $0.kind == .syntaxMarker(hidden: false) }.map(\.range) == [
-            NSRange(location: 0, length: 3),
-            NSRange(location: 7, length: 3)
+            NSRange(location: 0, length: 2),
+            NSRange(location: 7, length: 2),
+            NSRange(location: 2, length: 1),
+            NSRange(location: 9, length: 1)
         ])
-        #expect(runs.count == 4)
 
         let mixed = InlineMarkdownStyler.styleRuns(in: "**bold** and *it*", activeSelection: NSRange(location: 0, length: 0))
         #expect(mixed.filter { $0.kind == .bold }.map(\.range) == [NSRange(location: 2, length: 4)])

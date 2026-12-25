@@ -415,94 +415,12 @@ public enum InlineMarkdownStyler {
             cursor = text.index(after: cursor)
         }
 
-        // Delimited spans: ***both***, **bold**, __bold__, ~~strike~~, *italic*, _italic_
-        for marker: Character in ["*", "_"] {
-            scanTripleEmphasis(
-                in: text,
-                marker: marker,
-                baseLocation: baseLocation,
-                isActive: isActive,
-                excluded: emphasisExcluded,
-                claimed: &emphasisExcluded,
-                into: &runs
-            )
-        }
+        // Delimited spans: **bold**, __bold__, ~~strike~~, *italic*, _italic_
         scanDelimited(in: text, delimiter: "**", kind: .bold, baseLocation: baseLocation, isActive: isActive, excluded: emphasisExcluded, into: &runs)
         scanDelimited(in: text, delimiter: "__", kind: .bold, baseLocation: baseLocation, isActive: isActive, excluded: emphasisExcluded, into: &runs)
         scanDelimited(in: text, delimiter: "~~", kind: .strikethrough, baseLocation: baseLocation, isActive: isActive, excluded: emphasisExcluded, into: &runs)
         scanSingleItalic(in: text, delimiter: "*", baseLocation: baseLocation, isActive: isActive, excluded: emphasisExcluded, into: &runs)
         scanSingleItalic(in: text, delimiter: "_", baseLocation: baseLocation, isActive: isActive, excluded: emphasisExcluded, into: &runs)
-    }
-
-    /// Styles `***text***` / `___text___` (delimiter runs of exactly three on both sides) as bold and
-    /// italic over the same content, and records each matched span in `claimed` so the bold and
-    /// italic scanners do not re-read its markers.
-    private static func scanTripleEmphasis(
-        in text: String,
-        marker: Character,
-        baseLocation: Int,
-        isActive: Bool,
-        excluded: [Range<String.Index>],
-        claimed: inout [Range<String.Index>],
-        into runs: inout [InlineStyleRun]
-    ) {
-        var idx = text.startIndex
-        while idx < text.endIndex {
-            guard text[idx] == marker, !isInside(idx, ranges: excluded), !text.isMarkdownEscaped(at: idx) else {
-                idx = text.index(after: idx)
-                continue
-            }
-            var openEnd = idx
-            var openLength = 0
-            while openEnd < text.endIndex, text[openEnd] == marker {
-                openLength += 1
-                openEnd = text.index(after: openEnd)
-            }
-            var opens = openLength == 3 && openEnd < text.endIndex && !text[openEnd].isWhitespace
-            if opens, marker == "_", idx > text.startIndex {
-                let prev = text[text.index(before: idx)]
-                if prev.isLetter || prev.isNumber { opens = false }
-            }
-            guard opens else {
-                idx = openEnd
-                continue
-            }
-
-            // The next unescaped marker run must be the matching closer; anything else is left
-            // to the bold and italic scanners.
-            var search = openEnd
-            var closeRange: Range<String.Index>?
-            while search < text.endIndex {
-                guard text[search] == marker, !isInside(search, ranges: excluded), !text.isMarkdownEscaped(at: search) else {
-                    search = text.index(after: search)
-                    continue
-                }
-                var closeEnd = search
-                var closeLength = 0
-                while closeEnd < text.endIndex, text[closeEnd] == marker {
-                    closeLength += 1
-                    closeEnd = text.index(after: closeEnd)
-                }
-                let validWordBoundary = marker != "_" || closeEnd == text.endIndex
-                    || !(text[closeEnd].isLetter || text[closeEnd].isNumber)
-                if closeLength == 3, !text[text.index(before: search)].isWhitespace, validWordBoundary {
-                    closeRange = search..<closeEnd
-                }
-                break
-            }
-            guard let closeRange else {
-                idx = openEnd
-                continue
-            }
-
-            let contentRange = utf16Range(openEnd..<closeRange.lowerBound, in: text, base: baseLocation)
-            runs.append(InlineStyleRun(range: utf16Range(idx..<openEnd, in: text, base: baseLocation), kind: .syntaxMarker(hidden: !isActive)))
-            runs.append(InlineStyleRun(range: contentRange, kind: .bold))
-            runs.append(InlineStyleRun(range: contentRange, kind: .italic))
-            runs.append(InlineStyleRun(range: utf16Range(closeRange, in: text, base: baseLocation), kind: .syntaxMarker(hidden: !isActive)))
-            claimed.append(idx..<closeRange.upperBound)
-            idx = closeRange.upperBound
-        }
     }
 
     private static func parseLink(

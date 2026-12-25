@@ -60,8 +60,7 @@ public enum PreviewSegmenter {
         let alertsByStartLine = Dictionary(
             uniqueKeysWithValues: AlertParser.parse(markdown).map { ($0.startLine, $0) }
         )
-        // Share the CRLF-safe splitter so line numbers and text match the other parsers.
-        let lines = MarkdownSourceLine.split(markdown).map { String($0.content) }
+        let lines = markdown.components(separatedBy: "\n")
 
         guard !headings.isEmpty else {
             let segs = segmentLines(

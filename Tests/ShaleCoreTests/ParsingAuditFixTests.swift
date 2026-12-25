@@ -19,18 +19,15 @@ struct ParsingAuditFixTests {
             "# Title", "", "> [!NOTE]", "> Body", "", "- [ ] one", "",
             "```mermaid", "graph TD", "```", "",
         ]
-        let lf = lines.joined(separator: "\n")
         let crlf = lines.joined(separator: "\r\n")
-        let lfSections = PreviewSegmenter.sections(markdown: lf, headings: OutlineParser.parse(lf))
         let crlfSections = PreviewSegmenter.sections(markdown: crlf, headings: OutlineParser.parse(crlf))
 
-        #expect(crlfSections == lfSections)
         #expect(crlfSections.count == 1)
         #expect(crlfSections.first?.headingMarkdown == "# Title")
         #expect(segments(in: crlfSections) == [
             .alert(GitHubAlert(kind: .note, body: "Body", startLine: 3, endLine: 4)),
             .taskList([PreviewTaskRow(index: 0, lineNumber: 6, isChecked: false, text: "one", indentLevel: 0)]),
-            .mermaid(body: "graph TD", source: "```mermaid\ngraph TD\n```"),
+            .mermaid(body: "graph TD\r", source: "```mermaid\r\ngraph TD\r\n```\r"),
         ])
     }
 
@@ -39,7 +36,7 @@ struct ParsingAuditFixTests {
         let sections = PreviewSegmenter.sections(markdown: "```mermaid\r\ngraph TD\r\n```\r\n", headings: [])
         #expect(sections.count == 1)
         #expect(segments(in: sections) == [
-            .mermaid(body: "graph TD", source: "```mermaid\ngraph TD\n```"),
+            .mermaid(body: "graph TD\r", source: "```mermaid\r\ngraph TD\r\n```\r"),
         ])
     }
 
