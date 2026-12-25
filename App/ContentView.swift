@@ -568,6 +568,18 @@ struct ContentView: View {
             .focusedSceneValue(\.shaleViewMode, layoutSelection)
             .focusedSceneValue(\.shaleWritingMode, viewMode == .preview ? nil : writingModeSelection)
             .focusedSceneValue(\.shaleFindAction, openFind)
+            #if os(iOS)
+            // View-level fallback so Cmd-F reaches openFind() even when UITextView is first responder
+            // before @FocusedValue propagates to the scene CommandMenu on iPadOS.
+            .background {
+                Button("") { openFind() }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            #endif
             .focusedSceneValue(\.shaleCommandPaletteAction, openPalette)
             .focusedSceneValue(\.shaleInlineFormatAction, viewMode == .inline && isEditable ? { inlineEditorAccess.applyFormat($0) } : nil)
             .focusedSceneValue(\.shaleToggleFormattingBar, viewMode == .inline ? { showFormattingBar.toggle() } : nil)
