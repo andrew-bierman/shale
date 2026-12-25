@@ -20,9 +20,7 @@ struct PreviewMathSource: Sendable {
     init(_ markdown: String, document: Document) {
         let source = SourceLines(markdown)
         original = source
-        var prefix = "SHALETEX"
-        while markdown.contains(prefix) { prefix += "X" }
-        self.prefix = prefix
+        prefix = Self.unusedPrefix(in: source.bytes)
         let scanner = MathScanner(source: source)
         let scanned = markdown.contains("$") ? scanner.edits(in: document) : []
         var edits: [Edit] = []
@@ -46,6 +44,24 @@ struct PreviewMathSource: Sendable {
             masked += source.bytes[cursor...]
             self.markdown = String(decoding: masked, as: UTF8.self)
         }
+    }
+
+    /// A placeholder absent from the source: `SHALETEX` plus one more `X` than any occurrence carries.
+    private static func unusedPrefix(in bytes: [UInt8]) -> String {
+        let base = Array("SHALETEX".utf8)
+        var padding = 0
+        var cursor = 0
+        while cursor + base.count <= bytes.count {
+            guard bytes[cursor] == base[0], bytes[cursor..<(cursor + base.count)].elementsEqual(base) else {
+                cursor += 1
+                continue
+            }
+            cursor += base.count
+            let start = cursor
+            while cursor < bytes.count, bytes[cursor] == UInt8(ascii: "X") { cursor += 1 }
+            padding = max(padding, cursor - start + 1)
+        }
+        return "SHALETEX" + String(repeating: "X", count: padding)
     }
 
     func originalOffset(_ offset: Int) -> Int {

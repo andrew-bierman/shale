@@ -29,3 +29,20 @@ struct MarkdownSourceLine: Sendable {
         self.utf16Range = NSRange(location: utf16Offset, length: content.utf16.count)
     }
 }
+
+/// Tracks CommonMark HTML comment blocks for the line-based scanners.
+struct HTMLCommentBlock: Sendable {
+    private var isOpen = false
+
+    /// Whether `line` belongs to a comment block. Call once per line, in order, outside fenced code.
+    mutating func consume(_ line: Substring) -> Bool {
+        if !isOpen {
+            // A block starts with `<!--` after at most 3 spaces of indentation.
+            let indent = line.prefix { $0 == " " }
+            guard indent.count < 4, line.dropFirst(indent.count).hasPrefix("<!--") else { return false }
+        }
+        // It ends on the first line containing `-->`, which may be the opening line.
+        isOpen = line.range(of: "-->") == nil
+        return true
+    }
+}

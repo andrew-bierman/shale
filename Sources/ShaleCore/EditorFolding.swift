@@ -48,9 +48,11 @@ public enum EditorFolding {
         var activeFenceLength = 0
         var fenceStartIndex = 0
         var fenceLanguage: String?
+        var comment = HTMLCommentBlock()
 
         for idx in lines.indices {
             let lineText = lines[idx].text
+            if activeFence == nil, comment.consume(lineText[...]) { continue }
             let trimmedLeading = lineText.drop(while: { $0 == " " || $0 == "\t" })
 
             if let fence = parseFence(trimmedLeading) {

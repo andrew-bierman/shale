@@ -59,6 +59,22 @@ extension String {
             runs.append(start..<index)
         }
 
+        // Runs grouped by length, so an opener finds its closer without rescanning every later run.
+        var runsByLength: [Int: [Int]] = [:]
+        for (index, run) in runs.enumerated() {
+            runsByLength[self[run].count, default: []].append(index)
+        }
+        var nextCandidate: [Int: Int] = [:]
+
+        /// Openers only move forward, so candidates already passed are never revisited.
+        func closer(after opening: Int, length: Int) -> Int? {
+            guard let candidates = runsByLength[length] else { return nil }
+            var position = nextCandidate[length, default: 0]
+            while position < candidates.count, candidates[position] <= opening { position += 1 }
+            nextCandidate[length] = position
+            return position < candidates.count ? candidates[position] : nil
+        }
+
         var spans: [Range<Index>] = []
         var opening = 0
         while opening < runs.count {
@@ -66,8 +82,7 @@ extension String {
             var start = run.lowerBound
             if isMarkdownEscaped(at: start) { formIndex(after: &start) }
             let length = distance(from: start, to: run.upperBound)
-            if length > 0,
-               let closing = runs.indices.dropFirst(opening + 1).first(where: { self[runs[$0]].count == length }) {
+            if length > 0, let closing = closer(after: opening, length: length) {
                 spans.append(start..<runs[closing].upperBound)
                 opening = closing + 1
             } else {
