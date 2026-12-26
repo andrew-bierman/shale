@@ -265,6 +265,8 @@ struct ShaleApp: App {
 private struct IOSDocumentRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var session = IOSDocumentSession()
+    /// Names this window's draft, so a restored window gets its own text back.
+    @SceneStorage("shale.windowID") private var windowID = ""
     @State private var showOpenPicker = false
     @State private var showSavePicker = false
 
@@ -275,13 +277,14 @@ private struct IOSDocumentRootView: View {
             savedText: session.savedText,
             externalConflictDiskText: session.detectedConflictDiskText,
             onNewDocument: {
-                Task { @MainActor in await session.newDocument() }
+                Task { @MainActor in await session.requestNewDocument() }
             },
             onOpenDocument: {
                 showOpenPicker = true
             },
             onSaveDocument: {
                 if session.fileURL == nil {
+                    session.pendingLeave = nil
                     showSavePicker = true
                 } else {
                     Task { @MainActor in await session.save() }
@@ -306,7 +309,7 @@ private struct IOSDocumentRootView: View {
         ) { result in
             switch result {
             case .success(let url):
-                Task { @MainActor in await session.open(url) }
+                Task { @MainActor in await session.didExportDraft(to: url) }
             case .failure(let error):
                 if !isUserCancelledError(error) {
                     session.errorMessage = error.localizedDescription
@@ -319,7 +322,7 @@ private struct IOSDocumentRootView: View {
         ) { result in
             switch result {
             case .success(let url):
-                Task { @MainActor in await session.open(url) }
+                Task { @MainActor in await session.requestOpen(url) }
             case .failure(let error):
                 if !isUserCancelledError(error) {
                     session.errorMessage = error.localizedDescription
@@ -327,7 +330,23 @@ private struct IOSDocumentRootView: View {
             }
         }
         .onOpenURL { url in
-            Task { @MainActor in await session.open(url) }
+            // The draft has to be back before the file can ask about it.
+            prepareWindow()
+            Task { @MainActor in await session.requestOpen(url) }
+        }
+        .confirmationDialog(
+            "Save this document?",
+            isPresented: $session.isAskingToLeave,
+            titleVisibility: .visible,
+            presenting: session.pendingLeave
+        ) { action in
+            Button("Save…") { showSavePicker = true }
+            Button("Discard", role: .destructive) {
+                Task { @MainActor in await session.discardDraft(andThen: action) }
+            }
+            Button("Cancel", role: .cancel) { session.pendingLeave = nil }
+        } message: { _ in
+            Text("“\(session.suggestedFilename)” has not been saved to a file.")
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
@@ -340,6 +359,7 @@ private struct IOSDocumentRootView: View {
             }
         }
         .task {
+            prepareWindow()
             await session.openLaunchFile()
         }
         .alert("Document Error", isPresented: Binding(
@@ -350,6 +370,11 @@ private struct IOSDocumentRootView: View {
         } message: {
             Text(session.errorMessage ?? "")
         }
+    }
+
+    private func prepareWindow() {
+        let id = session.prepare(savedID: windowID).uuidString
+        if windowID != id { windowID = id }
     }
 
     private func isUserCancelledError(_ error: Error) -> Bool {

@@ -98,18 +98,36 @@ final class MarkdownFile: UIDocument {
     }
 }
 
+/// What was asked for while untitled text still needed a choice of Save, Discard or Cancel.
+enum LeaveAction {
+    case newDocument
+    case open(URL, FileAccessScope)
+}
+
 /// The document shown in one iOS / iPadOS window, saved in place to the file it was opened from.
 ///
 /// Edits are written back shortly after typing pauses, on demand (`⌘S`), and when the scene
-/// leaves the foreground. An untitled document has no file until the user saves it somewhere.
+/// leaves the foreground. An untitled document has no file until the user saves it somewhere;
+/// until then its text is kept in this window's draft.
 @MainActor @Observable
 final class IOSDocumentSession {
     static let autosaveDelay: Duration = .milliseconds(800)
 
+    private static let drafts = DraftStore(
+        directory: URL.applicationSupportDirectory.appending(path: "Drafts", directoryHint: .isDirectory)
+    )
+    /// Draft identifiers held by this process's windows, which no other window may adopt.
+    private static var liveWindows: Set<UUID> = []
+    private static var didPrepareDrafts = false
+
     var document = MarkdownDocument() {
         didSet {
-            guard let file, !document.text.utf16.elementsEqual(file.markdown.text.utf16) else { return }
-            file.markdown = document
+            if let file {
+                guard !document.text.utf16.elementsEqual(file.markdown.text.utf16) else { return }
+                file.markdown = document
+            } else {
+                guard !document.text.utf16.elementsEqual(oldValue.text.utf16) else { return }
+            }
             scheduleSave()
         }
     }
@@ -122,41 +140,140 @@ final class IOSDocumentSession {
     /// Set if a pre-save disk check detects a conflict before the file watcher debounce fires.
     private(set) var detectedConflictDiskText: String?
     var errorMessage: String?
+    /// The action waiting on the person's choice about untitled text.
+    var pendingLeave: LeaveAction?
+    var isAskingToLeave = false
 
     @ObservationIgnored private var file: MarkdownFile?
     @ObservationIgnored private var scope: FileAccessScope?
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var activeSaveTask: Task<Bool, Never>?
     @ObservationIgnored private var isTransitioning = false
+    @ObservationIgnored private var windowID: UUID?
 
     var suggestedFilename: String {
         TitleExtractor.extractTitle(from: document.text)
+    }
+
+    /// Gives this window its draft identity and puts back the text kept for it. `savedID` is what
+    /// scene storage held. Safe to call more than once; returns the identity to store.
+    func prepare(savedID: String) -> UUID {
+        if let windowID { return windowID }
+        if !Self.didPrepareDrafts {
+            Self.didPrepareDrafts = true
+            // UI tests launch with a clean slate.
+            if ProcessInfo.processInfo.environment["SHALE_RESET_CONFIG"] == "1" {
+                try? Self.drafts.deleteAll()
+            }
+        }
+        let saved = UUID(uuidString: savedID).flatMap { Self.liveWindows.contains($0) ? nil : $0 }
+        let id = saved ?? UUID()
+        var kept = saved.flatMap(Self.drafts.text(for:))
+        // Only the first window of a launch picks up a draft nobody claims: later windows are ones
+        // the person just opened, or restored ones that will ask for their own.
+        if kept == nil, Self.liveWindows.isEmpty {
+            kept = Self.drafts.adoptNewestDraft(as: id)
+        }
+        windowID = id
+        Self.liveWindows.insert(id)
+        if let kept, file == nil, document.text.isEmpty {
+            document = MarkdownDocument(text: kept)
+        }
+        return id
     }
 
     /// Opens the file named by `SHALE_OPEN_FILE`, which UI tests use to launch into a fixture.
     func openLaunchFile() async {
         guard file == nil,
               let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"], !path.isEmpty else { return }
-        await open(URL(fileURLWithPath: path))
+        await requestOpen(URL(fileURLWithPath: path))
     }
 
-    func open(_ url: URL) async {
-        guard !isTransitioning else { return }
+    /// Opens `url`, asking first when that would replace untitled text.
+    func requestOpen(_ url: URL) async {
         if let currentURL = fileURL, currentURL.standardizedFileURL == url.standardizedFileURL {
             return
         }
+        // Taken now: access to a picked file can lapse while the question is on screen.
+        await perform(.open(url, FileAccessScope(url)))
+    }
+
+    func requestNewDocument() async {
+        await perform(.newDocument)
+    }
+
+    /// Carries out the dialog's "Discard": the draft goes only once something has replaced it.
+    func discardDraft(andThen action: LeaveAction) async {
+        pendingLeave = nil
+        let discarded = document.text
+        switch action {
+        case .newDocument:
+            guard !isTransitioning else { return }
+            resetToUntitled()
+            deleteDraft()
+        case .open(let url, let scope):
+            if await replace(with: url, scope: scope, settled: discarded) {
+                deleteDraft()
+            }
+        }
+    }
+
+    /// Adopts the file the exporter just wrote for the untitled text, then carries on with whatever
+    /// was waiting for that save.
+    func didExportDraft(to url: URL) async {
+        let action = pendingLeave
+        pendingLeave = nil
+        let exported = document.text
+        guard await replace(with: url, scope: FileAccessScope(url), settled: exported) else { return }
+        if !document.text.utf8.elementsEqual(exported.utf8) {
+            // The file does not hold what was typed: keep the typed text and write it.
+            document.text = exported
+            guard await save() else { return }
+        }
+        deleteDraft()
+        if let action { await perform(action) }
+    }
+
+    private func perform(_ action: LeaveAction) async {
+        if file == nil, !document.text.isEmpty {
+            ask(action)
+            return
+        }
+        switch action {
+        case .newDocument:
+            await newDocument()
+        case .open(let url, let scope):
+            _ = await replace(with: url, scope: scope, settled: nil)
+        }
+    }
+
+    private func ask(_ action: LeaveAction) {
+        pendingLeave = action
+        isAskingToLeave = true
+    }
+
+    /// Shows `url` in this window. Returns false, leaving the window as it was, when the file cannot
+    /// be opened, the current one cannot be closed, or there is untitled text other than `settled`.
+    private func replace(with url: URL, scope nextScope: FileAccessScope, settled: String?) async -> Bool {
+        guard !isTransitioning else { return false }
         isTransitioning = true
         defer { isTransitioning = false }
 
-        let nextScope = FileAccessScope(url)
         let opened = MarkdownFile(fileURL: url)
         guard await opened.openForEditing() else {
             errorMessage = "Shale couldn’t open “\(url.lastPathComponent)”."
-            return
+            return false
+        }
+        // Checked after the last wait, so text typed while the file was loading is asked about too.
+        if file == nil, !document.text.isEmpty,
+           settled.map({ $0.utf8.elementsEqual(document.text.utf8) }) != true {
+            _ = await opened.saveAndClose()
+            ask(.open(url, nextScope))
+            return false
         }
         guard await closeFile() else {
             _ = await opened.saveAndClose()
-            return
+            return false
         }
         self.scope = nextScope
         // This session saves the file itself, after checking the disk for conflicts.
@@ -167,14 +284,21 @@ final class IOSDocumentSession {
         detectedConflictDiskText = nil
         savedText = opened.markdown.text
         document = opened.markdown
+        return true
     }
 
-    func newDocument() async {
+    private func newDocument() async {
         guard !isTransitioning else { return }
         isTransitioning = true
         defer { isTransitioning = false }
 
         guard await closeFile() else { return }
+        resetToUntitled()
+    }
+
+    private func resetToUntitled() {
+        pendingSave?.cancel()
+        pendingSave = nil
         fileURL = nil
         savedText = nil
         hasExternalConflict = false
@@ -182,8 +306,19 @@ final class IOSDocumentSession {
         document = MarkdownDocument()
     }
 
-    /// Writes pending edits to the open file. Returns false for an untitled document, an unresolved
-    /// conflict, or a failed write.
+    private func writeDraft() {
+        guard file == nil, let windowID else { return }
+        // A failed write leaves the text in the editor, and the next change tries again.
+        try? Self.drafts.write(document.text, for: windowID)
+    }
+
+    private func deleteDraft() {
+        guard let windowID else { return }
+        try? Self.drafts.delete(windowID)
+    }
+
+    /// Writes pending edits to the open file. Returns false for an untitled document (whose text
+    /// goes to the window's draft instead), an unresolved conflict, or a failed write.
     @discardableResult
     func save(isAutosave: Bool = false) async -> Bool {
         await runSave(isAutosave: isAutosave, keepingLocalEdits: false)
@@ -193,6 +328,11 @@ final class IOSDocumentSession {
     private func runSave(isAutosave: Bool, keepingLocalEdits: Bool) async -> Bool {
         pendingSave?.cancel()
         pendingSave = nil
+
+        guard file != nil else {
+            writeDraft()
+            return false
+        }
 
         if let activeSaveTask {
             return await activeSaveTask.value
