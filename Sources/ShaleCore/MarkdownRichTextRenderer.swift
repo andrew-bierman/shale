@@ -19,7 +19,13 @@ private let exportBold = UIFontDescriptor.SymbolicTraits.traitBold
 enum PDFSegment {
     case text(NSAttributedString)
     case table(PDFTable, indent: CGFloat)
-    case figure(CGPDFPage, indent: CGFloat)
+    case figure(PDFFigure, indent: CGFloat)
+}
+
+/// A drawn diagram. The page is only good while its document is alive.
+struct PDFFigure {
+    let document: CGPDFDocument
+    let page: CGPDFPage
 }
 
 public struct MarkdownRichText: Sendable {
@@ -71,14 +77,15 @@ public enum MarkdownRichTextRenderer {
         }
 
         /// The diagram drawn for this block, when there is one that can be read.
-        func figure(language: String?, code: String) -> CGPDFPage? {
+        func figure(language: String?, code: String) -> PDFFigure? {
             guard MarkdownExportDocument.isMermaid(language),
                   let data = figures?[code],
                   let provider = CGDataProvider(data: data as CFData),
-                  let page = CGPDFDocument(provider)?.page(at: 1),
+                  let document = CGPDFDocument(provider),
+                  let page = document.page(at: 1),
                   !page.getBoxRect(.mediaBox).isEmpty
             else { return nil }
-            return page
+            return PDFFigure(document: document, page: page)
         }
     }
 
@@ -108,10 +115,10 @@ public enum MarkdownRichTextRenderer {
             case let .paragraph(content):
                 append(content, to: paragraph, attributes: [.font: ExportFont.systemFont(ofSize: 12)])
             case let .codeBlock(language, code):
-                if let page = builder.figure(language: language, code: code) {
+                if let figure = builder.figure(language: language, code: code) {
                     if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
                     builder.flush()
-                    builder.segments.append(.figure(page, indent: offset(of: contentIndent)))
+                    builder.segments.append(.figure(figure, indent: offset(of: contentIndent)))
                     continue
                 }
                 paragraph.append(NSAttributedString(string: droppingFinalLineBreak(code), attributes: codeAttributes))
@@ -285,7 +292,8 @@ public enum MarkdownRichTextRenderer {
                 appendText(string)
             case let .image(alt, source):
                 // Exports never fetch images: keep the description, linked when the source is secure.
-                if let url = safeLink(source), url.scheme?.lowercased() == "https" {
+                // An image inside a link keeps the link's target.
+                if attributes[.link] == nil, let url = safeLink(source), url.scheme?.lowercased() == "https" {
                     nested[.link] = url
                     nested[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 }

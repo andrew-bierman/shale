@@ -116,6 +116,7 @@ struct MarkdownExportTests {
         ```
         """))
         #expect(document.blocks.first == .alert(kind: .warning, content: [.paragraph([.text("Mind the gap.")])]))
+        #expect(document.blocks[1] == .blockQuote([.paragraph([.text("Plain quote [!NOTE]")])]))
         #expect(document.mermaidSources == ["flowchart LR\n    A --> B\n"])
 
         let html = String(decoding: MarkdownHTMLRenderer.render(document), as: UTF8.self)

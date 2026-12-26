@@ -66,6 +66,12 @@ struct PDFLayoutTests {
         #expect(page.string?.contains("bad") == true)
     }
 
+    @Test func aLinkedImageKeepsTheLinkTarget() throws {
+        let badge = try pdf("[![build](https://img.example.com/x.svg)](https://ci.example.com/run)")
+        let page = try #require(badge.page(at: 0))
+        #expect(page.annotations.compactMap { $0.url?.absoluteString } == ["https://ci.example.com/run"])
+    }
+
     private func pixels(_ markdown: String) throws -> Data {
         let page = try #require(try pdf(markdown).page(at: 0))
         let size = page.bounds(for: .mediaBox).size
@@ -81,7 +87,16 @@ struct PDFLayoutTests {
 
     @Test func strikeAndCodeShadingAreDrawn() throws {
         #expect(try pixels("struck words") != pixels("~~struck words~~"))
-        #expect(try pixels("```\ncode\n```") != pixels("code"))
+        #expect(try shadedPixels("```\ncode\n```") > 100)
+        #expect(try shadedPixels("code") == 0)
+    }
+
+    /// Pixels of the light gray behind code.
+    private func shadedPixels(_ markdown: String) throws -> Int {
+        let data = try pixels(markdown)
+        return stride(from: 0, to: data.count, by: 4).count { index in
+            data[index + 3] == 255 && (235...239).contains(data[index]) && (235...239).contains(data[index + 1])
+        }
     }
 
     @Test func paperFollowsTheRegion() {

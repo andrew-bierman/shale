@@ -44,7 +44,9 @@ public enum MarkdownPDFRenderer {
             case let .table(table, indent):
                 try writer.write(table, indent: indent)
             case let .figure(figure, indent):
-                writer.write(figure: figure, indent: indent)
+                withExtendedLifetime(figure.document) {
+                    writer.write(figure: figure.page, indent: indent)
+                }
             }
         }
         context.endPDFPage()

@@ -135,11 +135,8 @@ public enum MarkdownHTMLRenderer {
             switch inline {
             case let .text(text), let .rawHTML(text):
                 return escape(text)
-            case let .image(alt, source):
-                guard let source, source.lowercased().hasPrefix("https:"), let href = safeDestination(source) else {
-                    return escape(alt)
-                }
-                return "<a href=\"\(escape(href))\">\(escape(alt))</a>"
+            case let .image(alt, _):
+                return escape(alt)
             case let .emphasis(children):
                 return "<em>\(renderInline(children))</em>"
             case let .strong(children):
