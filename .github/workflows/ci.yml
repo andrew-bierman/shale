@@ -117,6 +117,12 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
+      - name: Run Quick Look tests
+        run: |
+          xcodebuild -project Shale.xcodeproj -scheme ShaleQuickLookTests -destination 'platform=macOS,arch=arm64' -jobs 3 \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= test
+          ./Scripts/verify-local.sh --ql-smoke
+
       - name: Run macOS XCUITests
         run: |
           # Ad-hoc signed: the UI test runner cannot launch an unsigned macOS app. Entitlements are
