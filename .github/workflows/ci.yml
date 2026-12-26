@@ -36,6 +36,7 @@ jobs:
               - "Package.swift"
               - "Package.resolved"
               - "project.yml"
+              - ".github/version.json"
               - ".github/workflows/ci.yml"
 
   verify:

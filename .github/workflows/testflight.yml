@@ -15,7 +15,7 @@ on:
           - macos
           - all
       build_number:
-        description: Optional CFBundleVersion override (defaults to UTC epoch minutes)
+        description: Optional CFBundleVersion override (defaults to the highest App Store Connect build plus one)
         required: false
         type: string
 
