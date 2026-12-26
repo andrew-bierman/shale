@@ -386,7 +386,11 @@ struct ContentView: View {
     }
 
     private var canShowBothPanes: Bool {
-        WorkspaceLayoutPolicy.showsSplitPanes(availableWidth: detailWidth)
+        let sizeClass: LayoutSizeClass = horizontalSizeClass == .compact ? .compact : .regular
+        return LayoutPolicy.showsSplitPanes(
+            availableWidth: detailWidth,
+            horizontalSizeClass: sizeClass
+        )
     }
 
     private var hasConflict: Bool {
@@ -1721,19 +1725,6 @@ private struct InlineRichDrawer: View {
             guard !Task.isCancelled else { return }
             richBlocks = parsed
         }
-    }
-}
-
-/// Width-driven layout choices for the document workspace.
-///
-/// Kept local and intentionally small so it can delegate to `ShaleCore.LayoutPolicy`
-/// once the shared policy lands.
-enum WorkspaceLayoutPolicy {
-    /// The smallest offered detail width that can show the editor and preview side by side.
-    static let minimumSplitWidth: CGFloat = 500
-
-    static func showsSplitPanes(availableWidth: CGFloat) -> Bool {
-        availableWidth >= minimumSplitWidth
     }
 }
 
