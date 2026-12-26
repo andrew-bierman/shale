@@ -156,6 +156,7 @@ extension UITextView {
 }
 
 final class MobileMarkdownTextView: UITextView {
+    var viewportChanged: (() -> Void)?
     private var mode: ShaleWritingMode = .normal
     private var palette: EditorPalette?
     private var appliedPalette: EditorPalette?
@@ -180,6 +181,7 @@ final class MobileMarkdownTextView: UITextView {
         guard previousSize != bounds.size || previousInsets != adjustedContentInset else { return }
         previousSize = bounds.size
         previousInsets = adjustedContentInset
+        viewportChanged?()
         schedulePresentation()
     }
 

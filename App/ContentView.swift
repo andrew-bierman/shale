@@ -1589,7 +1589,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { inlineEditorPaneHeight = $0 }
         } else if !isEditable {
-            MarkdownEditor(text: $document.text, selection: $editorSelection, isEditable: false)
+            MarkdownEditor(text: $document.text, selection: $editorSelection, isEditable: false, maxReadingWidth: maxReadingWidth)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if writingMode == .normal || showFind {
             SourceEditor(
@@ -1597,6 +1597,7 @@ struct ContentView: View {
                 reveal: showFind && !find.isCurrent(for: sourceVersion) ? nil : reveal,
                 highlight: showFind, focusRequest: editorFocusRequest,
                 contentPadding: contentPadding,
+                maxReadingWidth: maxReadingWidth,
                 fontSize: editorFontSize,
                 palette: palette
             )
@@ -1610,7 +1611,8 @@ struct ContentView: View {
         } else {
             NativeMarkdownEditor(
                 text: $document.text, isEditing: true, connection: editorConnection,
-                mode: writingMode, palette: palette, highContrast: contrast == .increased
+                mode: writingMode, palette: palette, highContrast: contrast == .increased,
+                maxReadingWidth: maxReadingWidth
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

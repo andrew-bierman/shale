@@ -1,4 +1,5 @@
 import SwiftUI
+import ShaleCore
 
 struct SourceReveal: Equatable {
     let id = UUID()
@@ -39,6 +40,7 @@ struct SourceEditor {
     let highlight: Bool
     let focusRequest: UUID?
     var contentPadding: CGFloat = 16
+    var maxReadingWidth: CGFloat? = nil
     var fontSize: CGFloat = 15
     var palette: EditorPalette? = nil
 
@@ -144,9 +146,22 @@ struct SourceEditor {
 #if os(macOS)
 import AppKit
 
+private final class SourceEditorScrollView: NSScrollView {
+    var viewportChanged: (() -> Void)?
+    private var lastWidth: CGFloat = 0
+
+    override func layout() {
+        super.layout()
+        let width = contentView.bounds.width
+        guard abs(width - lastWidth) > 0.5 else { return }
+        lastWidth = width
+        viewportChanged?()
+    }
+}
+
 extension SourceEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = SourceEditorScrollView()
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.contentView.drawsBackground = false
@@ -165,7 +180,6 @@ extension SourceEditor: NSViewRepresentable {
             view.textColor = palette.text
             view.insertionPointColor = palette.accent
         }
-        view.textContainerInset = NSSize(width: contentPadding, height: contentPadding)
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         view.isVerticallyResizable = true
         view.autoresizingMask = [.width]
@@ -174,6 +188,10 @@ extension SourceEditor: NSViewRepresentable {
         attach(view, coordinator: context.coordinator)
         view.delegate = context.coordinator
         scroll.documentView = view
+        view.contentPadding = contentPadding
+        view.maxReadingWidth = maxReadingWidth
+        view.updateInsetsForViewport()
+        scroll.viewportChanged = { [weak view] in view?.updateInsetsForViewport() }
         return scroll
     }
 
@@ -186,8 +204,9 @@ extension SourceEditor: NSViewRepresentable {
             if view.textColor != palette.text { view.textColor = palette.text }
             if view.insertionPointColor != palette.accent { view.insertionPointColor = palette.accent }
         }
-        let inset = NSSize(width: contentPadding, height: contentPadding)
-        if view.textContainerInset != inset { view.textContainerInset = inset }
+        view.contentPadding = contentPadding
+        view.maxReadingWidth = maxReadingWidth
+        view.updateInsetsForViewport()
         update(view, coordinator: context.coordinator)
     }
 }
@@ -201,7 +220,20 @@ extension SourceEditor.Coordinator: NSTextViewDelegate {
 final class NativeSourceTextView: NSTextView {
     var onReady: (() -> Void)?
     var onCompositionEnd: (() -> Void)?
+    var contentPadding: CGFloat = 16
+    var maxReadingWidth: CGFloat?
     private var markedMatch: NSRange?
+
+    func updateInsetsForViewport() {
+        let width = enclosingScrollView?.contentView.bounds.width ?? bounds.width
+        let horizontal = EditorReadingLayout.horizontalInset(
+            viewportWidth: width,
+            contentPadding: contentPadding,
+            maxContentWidth: maxReadingWidth
+        )
+        let target = NSSize(width: horizontal, height: contentPadding)
+        if textContainerInset != target { textContainerInset = target }
+    }
 
     var source: String {
         get { string }
@@ -263,12 +295,9 @@ extension SourceEditor: UIViewRepresentable {
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
         view.keyboardDismissMode = .interactive
-        view.textContainerInset = UIEdgeInsets(
-            top: contentPadding * 0.75,
-            left: contentPadding,
-            bottom: contentPadding * 0.75,
-            right: contentPadding
-        )
+        view.contentPadding = contentPadding
+        view.maxReadingWidth = maxReadingWidth
+        view.updateInsetsForViewport()
         view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
         if let palette {
             view.textColor = palette.text
@@ -294,6 +323,11 @@ extension SourceEditor: UIViewRepresentable {
             if view.textColor != palette.text { view.textColor = palette.text }
             if view.tintColor != palette.accent { view.tintColor = palette.accent }
         }
+        if view.contentPadding != contentPadding || view.maxReadingWidth != maxReadingWidth {
+            view.contentPadding = contentPadding
+            view.maxReadingWidth = maxReadingWidth
+            view.updateInsetsForViewport()
+        }
         update(view, coordinator: context.coordinator)
     }
 }
@@ -307,6 +341,9 @@ extension SourceEditor.Coordinator: UITextViewDelegate {
 final class NativeSourceTextView: UITextView {
     var onReady: (() -> Void)?
     var onCompositionEnd: (() -> Void)?
+    var contentPadding: CGFloat = 16
+    var maxReadingWidth: CGFloat?
+    private var lastLayoutWidth: CGFloat = 0
     private let matchLayer = CAShapeLayer()
     private var markedMatch: NSRange?
 
@@ -328,7 +365,26 @@ final class NativeSourceTextView: UITextView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if abs(bounds.width - lastLayoutWidth) > 0.5 {
+            lastLayoutWidth = bounds.width
+            updateInsetsForViewport()
+        }
         drawMatch()
+    }
+
+    func updateInsetsForViewport() {
+        let horizontal = EditorReadingLayout.horizontalInset(
+            viewportWidth: bounds.width,
+            contentPadding: contentPadding,
+            maxContentWidth: maxReadingWidth
+        )
+        let target = UIEdgeInsets(
+            top: contentPadding * 0.75,
+            left: horizontal,
+            bottom: contentPadding * 0.75,
+            right: horizontal
+        )
+        if textContainerInset != target { textContainerInset = target }
     }
 
     override func unmarkText() {
