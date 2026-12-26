@@ -1481,7 +1481,7 @@ struct ContentView: View {
                 report(error)
             }
         case .print:
-            runAfterFind { printDocument(snapshot) }
+            runAfterFind { render(snapshot, as: .pdf, share: true, printing: true) }
         case .savePDF, .sharePDF:
             runAfterFind { render(snapshot, as: .pdf, share: action == .sharePDF) }
         case .saveHTML, .shareHTML:
@@ -1489,7 +1489,9 @@ struct ContentView: View {
         }
     }
 
-    private func render(_ snapshot: MarkdownExportSnapshot, as format: DocumentExportFormat, share: Bool) {
+    private func render(
+        _ snapshot: MarkdownExportSnapshot, as format: DocumentExportFormat, share: Bool, printing: Bool = false
+    ) {
         isRendering = true
         Task {
             defer { isRendering = false }
@@ -1497,28 +1499,15 @@ struct ContentView: View {
                 let data = try await Task.detached(priority: .userInitiated) {
                     try format.render(MarkdownExportDocument(snapshot: snapshot))
                 }.value
-                let result = DocumentExport(data: data, format: format, basename: snapshot.basename)
+                let result = DocumentExport(
+                    data: data, format: format, basename: snapshot.basename, isForPrinting: printing
+                )
                 if share {
                     shareExport = result
                 } else {
                     export = result
                     isExporting = true
                 }
-            } catch {
-                report(error)
-            }
-        }
-    }
-
-    private func printDocument(_ snapshot: MarkdownExportSnapshot) {
-        isRendering = true
-        Task {
-            defer { isRendering = false }
-            do {
-                let data = try await Task.detached(priority: .userInitiated) {
-                    try DocumentExportFormat.pdf.render(MarkdownExportDocument(snapshot: snapshot))
-                }.value
-                try DocumentPrinter.present(data, title: snapshot.basename)
             } catch {
                 report(error)
             }
