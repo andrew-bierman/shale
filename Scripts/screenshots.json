@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "app": {
+    "name": "Shale",
+    "bundle_id": "com.andrewbierman.shale",
+    "scheme": "Shale"
+  },
+  "output_dir": "../docs/screenshots",
+  "background": {
+    "gradient": ["#0F172A", "#1E293B", "#334155"]
+  },
+  "targets": {
+    "ios": {
+      "label": "iPhone 6.9\" Display",
+      "width": 1320,
+      "height": 2868,
+      "corner_radius": 88,
+      "bezel_width": 16,
+      "device_family": "iphone"
+    },
+    "ipad": {
+      "label": "iPad 13\" Display",
+      "width": 2064,
+      "height": 2752,
+      "corner_radius": 64,
+      "bezel_width": 18,
+      "device_family": "ipad"
+    }
+  },
+  "slides": [
+    {
+      "id": "preview",
+      "filename": "01-preview.png",
+      "title": "Crisp Markdown Reading",
+      "subtitle": "Read specs, notes, and docs with native typography and syntax highlighting.",
+      "accent": "#38BDF8"
+    },
+    {
+      "id": "inline",
+      "filename": "02-inline.png",
+      "title": "Edit Without Clutter",
+      "subtitle": "Inline mode keeps headings, code, and lists clean while you write.",
+      "accent": "#A78BFA"
+    },
+    {
+      "id": "split",
+      "filename": "03-split.png",
+      "title": "Live Split View & Outline",
+      "subtitle": "Jump between sections and see rendered output side by side.",
+      "accent": "#34D399"
+    },
+    {
+      "id": "dark",
+      "filename": "04-dark.png",
+      "title": "Eleven Built-In Themes",
+      "subtitle": "Switch between Tokyo Night, Catppuccin, GitHub, Nord, and more.",
+      "accent": "#F472B6"
+    }
+  ]
+}
