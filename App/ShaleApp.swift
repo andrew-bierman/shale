@@ -265,6 +265,10 @@ struct ShaleApp: App {
 private struct IOSDocumentRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var session = IOSDocumentSession()
+    /// Names this window's draft, so a restored window gets its own text back.
+    @SceneStorage("shale.windowID") private var windowID = ""
+    /// The file this window shows, as an encoded `RecentFile`.
+    @SceneStorage("shale.openFile") private var storedFile: Data?
     @State private var showOpenPicker = false
     @State private var showSavePicker = false
 
@@ -275,13 +279,19 @@ private struct IOSDocumentRootView: View {
             savedText: session.savedText,
             externalConflictDiskText: session.detectedConflictDiskText,
             onNewDocument: {
-                Task { @MainActor in await session.newDocument() }
+                Task { @MainActor in await session.requestNewDocument() }
             },
             onOpenDocument: {
                 showOpenPicker = true
             },
+            recentFiles: RecentFilesMenu(
+                files: RecentFilesStore.shared.files,
+                open: { recent in Task { @MainActor in await session.openRecent(recent) } },
+                clear: { RecentFilesStore.shared.clear() }
+            ),
             onSaveDocument: {
                 if session.fileURL == nil {
+                    session.pendingLeave = nil
                     showSavePicker = true
                 } else {
                     Task { @MainActor in await session.save() }
@@ -306,7 +316,7 @@ private struct IOSDocumentRootView: View {
         ) { result in
             switch result {
             case .success(let url):
-                Task { @MainActor in await session.open(url) }
+                Task { @MainActor in await session.didExportDraft(to: url) }
             case .failure(let error):
                 if !isUserCancelledError(error) {
                     session.errorMessage = error.localizedDescription
@@ -319,7 +329,7 @@ private struct IOSDocumentRootView: View {
         ) { result in
             switch result {
             case .success(let url):
-                Task { @MainActor in await session.open(url) }
+                Task { @MainActor in await session.requestOpen(url) }
             case .failure(let error):
                 if !isUserCancelledError(error) {
                     session.errorMessage = error.localizedDescription
@@ -327,7 +337,23 @@ private struct IOSDocumentRootView: View {
             }
         }
         .onOpenURL { url in
-            Task { @MainActor in await session.open(url) }
+            // The draft has to be back before the file can ask about it.
+            prepareWindow()
+            Task { @MainActor in await session.requestOpen(url) }
+        }
+        .confirmationDialog(
+            "Save this document?",
+            isPresented: $session.isAskingToLeave,
+            titleVisibility: .visible,
+            presenting: session.pendingLeave
+        ) { action in
+            Button("Save…") { showSavePicker = true }
+            Button("Discard", role: .destructive) {
+                Task { @MainActor in await session.discardDraft(andThen: action) }
+            }
+            Button("Cancel", role: .cancel) { session.pendingLeave = nil }
+        } message: { _ in
+            Text("“\(session.suggestedFilename)” has not been saved to a file.")
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
@@ -339,7 +365,11 @@ private struct IOSDocumentRootView: View {
                 }
             }
         }
+        .onChange(of: session.openFile) { _, file in
+            storedFile = file.flatMap { try? JSONEncoder().encode($0) }
+        }
         .task {
+            prepareWindow()
             await session.openLaunchFile()
         }
         .alert("Document Error", isPresented: Binding(
@@ -350,6 +380,18 @@ private struct IOSDocumentRootView: View {
         } message: {
             Text(session.errorMessage ?? "")
         }
+    }
+
+    private func prepareWindow() {
+        // A reset also drops what scene storage held, so a later launch does not reopen it.
+        if !session.isPrepared, ProcessInfo.processInfo.environment["SHALE_RESET_CONFIG"] == "1" {
+            windowID = ""
+            storedFile = nil
+        }
+        let stored = storedFile.flatMap { try? JSONDecoder().decode(RecentFile.self, from: $0) }
+        let id = session.prepare(savedID: windowID, restoresFile: stored != nil).uuidString
+        if windowID != id { windowID = id }
+        session.restore(stored)
     }
 
     private func isUserCancelledError(_ error: Error) -> Bool {
