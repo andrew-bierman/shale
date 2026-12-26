@@ -19,6 +19,9 @@ final class DocumentFileWatcher {
     private var documentIDProvider: (() -> UUID)?
     private var onReload: ((String) -> Void)?
     private var alwaysAsk = false
+    /// Set until the first look at a newly watched file. `lastDiskText` is then only the editor
+    /// text, which may be unsaved, so a difference must be asked about and never reloaded.
+    private var baselineIsUnverified = false
     /// How long the file must be quiet before it is read. UI tests lengthen it, so that typing
     /// reliably lands between a save and the look at the disk.
     private static let debounce: Duration = ProcessInfo.processInfo.environment["SHALE_WATCH_DEBOUNCE_MS"]
@@ -48,6 +51,7 @@ final class DocumentFileWatcher {
         if !resumesSameFile {
             baselineURL = url
             lastDiskText = initialText
+            baselineIsUnverified = true
             conflictDiskText = nil
         }
 
@@ -160,11 +164,13 @@ final class DocumentFileWatcher {
         // Consumed on every look, so a write vouches for itself only the first time it is seen.
         let isOwnWrite = OwnWriteLedger.shared.consume(data, for: documentID)
 
+        defer { baselineIsUnverified = false }
         switch ExternalFileSyncPolicy.evaluate(
             lastDiskText: lastDiskText,
             currentText: currentText,
             incomingDiskText: incoming,
-            isOwnWrite: isOwnWrite
+            isOwnWrite: isOwnWrite,
+            mayReload: !baselineIsUnverified
         ) {
         case .unchanged:
             if incoming.utf8.elementsEqual(currentText.utf8), !incoming.utf8.elementsEqual(lastDiskText.utf8) {
