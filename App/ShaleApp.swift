@@ -267,6 +267,8 @@ private struct IOSDocumentRootView: View {
     @State private var session = IOSDocumentSession()
     /// Names this window's draft, so a restored window gets its own text back.
     @SceneStorage("shale.windowID") private var windowID = ""
+    /// The file this window shows, as an encoded `RecentFile`.
+    @SceneStorage("shale.openFile") private var storedFile: Data?
     @State private var showOpenPicker = false
     @State private var showSavePicker = false
 
@@ -282,6 +284,11 @@ private struct IOSDocumentRootView: View {
             onOpenDocument: {
                 showOpenPicker = true
             },
+            recentFiles: RecentFilesMenu(
+                files: RecentFilesStore.shared.files,
+                open: { recent in Task { @MainActor in await session.openRecent(recent) } },
+                clear: { RecentFilesStore.shared.clear() }
+            ),
             onSaveDocument: {
                 if session.fileURL == nil {
                     session.pendingLeave = nil
@@ -358,6 +365,9 @@ private struct IOSDocumentRootView: View {
                 }
             }
         }
+        .onChange(of: session.openFile) { _, file in
+            storedFile = file.flatMap { try? JSONEncoder().encode($0) }
+        }
         .task {
             prepareWindow()
             await session.openLaunchFile()
@@ -373,8 +383,10 @@ private struct IOSDocumentRootView: View {
     }
 
     private func prepareWindow() {
-        let id = session.prepare(savedID: windowID).uuidString
+        let stored = storedFile.flatMap { try? JSONDecoder().decode(RecentFile.self, from: $0) }
+        let id = session.prepare(savedID: windowID, restoresFile: stored != nil).uuidString
         if windowID != id { windowID = id }
+        session.restore(stored)
     }
 
     private func isUserCancelledError(_ error: Error) -> Bool {

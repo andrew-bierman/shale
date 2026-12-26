@@ -38,6 +38,7 @@ struct DocumentWorkspace: View {
     var externalConflictDiskText: String? = nil
     var onNewDocument: (() -> Void)? = nil
     var onOpenDocument: (() -> Void)? = nil
+    var recentFiles: RecentFilesMenu? = nil
     var onSaveDocument: (() -> Void)? = nil
     var onExternalReload: ((String) -> Void)? = nil
     var onExternalConflictChange: ((Bool) -> Void)? = nil
@@ -54,6 +55,7 @@ struct DocumentWorkspace: View {
             externalConflictDiskText: externalConflictDiskText,
             onNewDocument: onNewDocument,
             onOpenDocument: onOpenDocument,
+            recentFiles: recentFiles,
             onSaveDocument: onSaveDocument,
             onExternalReload: onExternalReload,
             onExternalConflictChange: onExternalConflictChange,

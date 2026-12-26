@@ -190,6 +190,13 @@ extension FocusedValues {
     @Entry var documentActions: FocusedDocumentActions?
 }
 
+/// The files the More menu offers to reopen.
+struct RecentFilesMenu {
+    let files: RecentFiles
+    let open: (RecentFile) -> Void
+    let clear: () -> Void
+}
+
 struct ContentView: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
@@ -201,6 +208,8 @@ struct ContentView: View {
     var externalConflictDiskText: String? = nil
     var onNewDocument: (() -> Void)? = nil
     var onOpenDocument: (() -> Void)? = nil
+    /// iOS only: `DocumentGroup` has its own Open Recent menu on macOS.
+    var recentFiles: RecentFilesMenu? = nil
     var onSaveDocument: (() -> Void)? = nil
     /// Called with text reloaded from disk just before it replaces the document.
     var onExternalReload: ((String) -> Void)? = nil
@@ -997,6 +1006,17 @@ struct ContentView: View {
                 }
                 if let onOpenDocument {
                     Button("Open File…", systemImage: "folder") { runAfterFind(onOpenDocument) }
+                }
+                if let recentFiles, !recentFiles.files.entries.isEmpty {
+                    Menu("Open Recent", systemImage: "clock") {
+                        ForEach(recentFiles.files.entries) { recent in
+                            Button(recentFiles.files.title(for: recent)) {
+                                runAfterFind { recentFiles.open(recent) }
+                            }
+                        }
+                        Divider()
+                        Button("Clear Recents", systemImage: "trash", role: .destructive, action: recentFiles.clear)
+                    }
                 }
             }
             Divider()

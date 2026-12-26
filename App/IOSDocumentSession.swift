@@ -98,6 +98,46 @@ final class MarkdownFile: UIDocument {
     }
 }
 
+/// The recent files shared by every window. Kept in `UserDefaults`, never in `config.json`.
+@MainActor @Observable
+final class RecentFilesStore {
+    static let shared = RecentFilesStore()
+    private static let key = "shale.recentFiles"
+
+    private(set) var files: RecentFiles
+
+    private init() {
+        // UI tests launch with a clean slate.
+        if ProcessInfo.processInfo.environment["SHALE_RESET_CONFIG"] == "1" {
+            UserDefaults.standard.removeObject(forKey: Self.key)
+        }
+        let data = UserDefaults.standard.data(forKey: Self.key)
+        files = data.flatMap { try? JSONDecoder().decode(RecentFiles.self, from: $0) } ?? RecentFiles()
+    }
+
+    func record(_ file: RecentFile) { update { $0.record(file) } }
+    func remove(_ id: RecentFile.ID) { update { $0.remove(id) } }
+    func clear() { update { $0 = RecentFiles() } }
+
+    private func update(_ change: (inout RecentFiles) -> Void) {
+        change(&files)
+        UserDefaults.standard.set(try? JSONEncoder().encode(files), forKey: Self.key)
+    }
+
+    /// The file a bookmark leads to, or nil when it can no longer be reached. A file the person
+    /// deleted still resolves, inside the trash, so that counts as gone.
+    nonisolated static func resolve(_ bookmark: Data) async -> URL? {
+        await Task.detached(priority: .userInitiated) { () -> URL? in
+            var isStale = false
+            guard let url = try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &isStale),
+                  !url.pathComponents.contains(".Trash") else { return nil }
+            let didStartAccess = url.startAccessingSecurityScopedResource()
+            defer { if didStartAccess { url.stopAccessingSecurityScopedResource() } }
+            return (try? url.checkResourceIsReachable()) == true ? url : nil
+        }.value
+    }
+}
+
 /// What was asked for while untitled text still needed a choice of Save, Discard or Cancel.
 enum LeaveAction {
     case newDocument
@@ -143,6 +183,8 @@ final class IOSDocumentSession {
     /// The action waiting on the person's choice about untitled text.
     var pendingLeave: LeaveAction?
     var isAskingToLeave = false
+    /// The open file as a bookmark, for the window to come back to.
+    private(set) var openFile: RecentFile?
 
     @ObservationIgnored private var file: MarkdownFile?
     @ObservationIgnored private var scope: FileAccessScope?
@@ -150,14 +192,16 @@ final class IOSDocumentSession {
     @ObservationIgnored private var activeSaveTask: Task<Bool, Never>?
     @ObservationIgnored private var isTransitioning = false
     @ObservationIgnored private var windowID: UUID?
+    @ObservationIgnored private var restoreTask: Task<Void, Never>?
 
     var suggestedFilename: String {
         TitleExtractor.extractTitle(from: document.text)
     }
 
     /// Gives this window its draft identity and puts back the text kept for it. `savedID` is what
-    /// scene storage held. Safe to call more than once; returns the identity to store.
-    func prepare(savedID: String) -> UUID {
+    /// scene storage held, and `restoresFile` whether the window is about to reopen a file.
+    /// Safe to call more than once; returns the identity to store.
+    func prepare(savedID: String, restoresFile: Bool) -> UUID {
         if let windowID { return windowID }
         if !Self.didPrepareDrafts {
             Self.didPrepareDrafts = true
@@ -171,7 +215,7 @@ final class IOSDocumentSession {
         var kept = saved.flatMap(Self.drafts.text(for:))
         // Only the first window of a launch picks up a draft nobody claims: later windows are ones
         // the person just opened, or restored ones that will ask for their own.
-        if kept == nil, Self.liveWindows.isEmpty {
+        if kept == nil, !restoresFile, Self.liveWindows.isEmpty {
             kept = Self.drafts.adoptNewestDraft(as: id)
         }
         windowID = id
@@ -180,6 +224,36 @@ final class IOSDocumentSession {
             document = MarkdownDocument(text: kept)
         }
         return id
+    }
+
+    /// Reopens the file this window showed last. A file named at launch wins over it, and UI tests
+    /// that reset the app start blank.
+    func restore(_ stored: RecentFile?) {
+        guard restoreTask == nil else { return }
+        let environment = ProcessInfo.processInfo.environment
+        guard let stored, file == nil,
+              (environment["SHALE_OPEN_FILE"] ?? "").isEmpty,
+              environment["SHALE_RESET_CONFIG"] != "1" else { return }
+        // Held from the start, so that giving up on it below clears what the window stored.
+        openFile = stored
+        restoreTask = Task {
+            guard let url = await RecentFilesStore.resolve(stored.bookmark) else {
+                errorMessage = "Shale couldn’t reopen “\(stored.name)”. It may have been moved or deleted."
+                openFile = nil
+                return
+            }
+            _ = await replace(with: url, scope: FileAccessScope(url), settled: nil)
+        }
+    }
+
+    /// Opens a file from the recents menu. One that is gone is named and dropped from the list.
+    func openRecent(_ recent: RecentFile) async {
+        guard let url = await RecentFilesStore.resolve(recent.bookmark) else {
+            errorMessage = "Shale couldn’t find “\(recent.name)”. It may have been moved or deleted."
+            RecentFilesStore.shared.remove(recent.id)
+            return
+        }
+        await requestOpen(url)
     }
 
     /// Opens the file named by `SHALE_OPEN_FILE`, which UI tests use to launch into a fixture.
@@ -191,6 +265,8 @@ final class IOSDocumentSession {
 
     /// Opens `url`, asking first when that would replace untitled text.
     func requestOpen(_ url: URL) async {
+        // A window still reopening its file would otherwise drop this request.
+        await restoreTask?.value
         if let currentURL = fileURL, currentURL.standardizedFileURL == url.standardizedFileURL {
             return
         }
@@ -284,6 +360,7 @@ final class IOSDocumentSession {
         detectedConflictDiskText = nil
         savedText = opened.markdown.text
         document = opened.markdown
+        remember(url)
         return true
     }
 
@@ -296,7 +373,20 @@ final class IOSDocumentSession {
         resetToUntitled()
     }
 
+    /// Records an open file as recent. Called while access to it is held, so the bookmark can
+    /// restore that access later.
+    private func remember(_ url: URL) {
+        guard let bookmark = try? url.bookmarkData() else {
+            openFile = nil
+            return
+        }
+        let recent = RecentFile(url: url, bookmark: bookmark)
+        openFile = recent
+        RecentFilesStore.shared.record(recent)
+    }
+
     private func resetToUntitled() {
+        openFile = nil
         pendingSave?.cancel()
         pendingSave = nil
         fileURL = nil
