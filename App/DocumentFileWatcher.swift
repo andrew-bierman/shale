@@ -164,7 +164,7 @@ final class DocumentFileWatcher {
             lastDiskText: lastDiskText,
             currentText: currentText,
             incomingDiskText: incoming,
-            isOwnWrite: isOwnWrite
+            isOwnWrite: false
         ) {
         case .unchanged:
             if incoming.utf8.elementsEqual(currentText.utf8), !incoming.utf8.elementsEqual(lastDiskText.utf8) {
