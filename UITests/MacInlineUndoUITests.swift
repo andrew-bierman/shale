@@ -3,9 +3,8 @@ import XCTest
 
 /// Undo in the inline editor after the file is replaced from outside the app.
 ///
-/// Not run in CI. On the GitHub macOS runner the app stops responding in Inline mode as soon as the
-/// editor takes a click or a key press (an endless SwiftUI layout pass on the main thread), so this
-/// test has never reached its undo steps. Run it on a Mac.
+/// Runs in the macOS UI test job. It passes without any change to the editor's undo handling, so
+/// the stale-undo splice it looks for has not been seen on macOS.
 final class MacInlineUndoUITests: XCTestCase {
     private static let originalText = "# Undo Fixture\n\nAlpha line.\n"
     /// Shorter than the original, so a typing undo entry recorded against the old buffer
