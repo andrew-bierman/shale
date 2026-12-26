@@ -345,10 +345,30 @@ final class NativeChromeUITests: XCTestCase {
         type("needle", into: query, app: app)
         let status = app.staticTexts["document-find-status"]
         XCTAssertTrue(eventually(10) { status.exists && status.label == "1 of 2" })
-        type("thread", into: app.textFields["Replace with"], app: app)
-        tapWhenReady(app.buttons["Replace All"], "Replace All should be tappable from Preview.")
 
-        XCTAssertTrue(app.staticTexts["Replaced 2 matches"].waitForExistence(timeout: 10), "It should report the count.")
+        // Typing a query shows the editor. Go back to Preview and reopen Find, which keeps the query.
+        tapWhenReady(app.buttons["Close Find"], "Find should offer a close button.")
+        tapWhenReady(app.navigationBars.buttons["Preview"], "The mode picker should offer Preview.")
+        XCTAssertTrue(eventually { !app.textViews["shale.sourceEditor"].exists }, "Preview should hide the editor.")
+        chooseFromMore("Find & Replace…", in: app)
+        XCTAssertTrue(eventually(10) { status.exists && status.label == "1 of 2" })
+
+        // The compact Find sheet is short: bring each row into view before using it.
+        let scrollTo = { (element: XCUIElement) in
+            for _ in 0..<6 where !(element.exists && element.isHittable) {
+                app.collectionViews.firstMatch.swipeUp()
+            }
+        }
+        let replacement = app.textFields["Replace with"]
+        scrollTo(replacement)
+        type("thread", into: replacement, app: app)
+        let replaceAll = app.buttons["Replace All"]
+        scrollTo(replaceAll)
+        tapWhenReady(replaceAll, "Replace All should be tappable from Preview.")
+
+        let report = app.staticTexts["Replaced 2 matches"]
+        scrollTo(report)
+        XCTAssertTrue(report.waitForExistence(timeout: 10), "It should report the count.")
         XCTAssertTrue(
             eventually(10) { !self.contents(of: file).contains("needle") && self.contents(of: file).contains("thread") },
             "Both replacements should autosave: \(contents(of: file))"
@@ -378,6 +398,15 @@ final class NativeChromeUITests: XCTestCase {
         XCTAssertTrue(shows("1 of 2"), "Cmd-G should wrap to the first match.")
         app.typeKey("g", modifierFlags: [.command, .shift])
         XCTAssertTrue(shows("2 of 2"), "Shift-Cmd-G should step back.")
+
+        // Typing a query shows the editor. Go back to Preview and reopen Find, which keeps the query.
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(eventually { !query.exists })
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(eventually { !editor.exists }, "Preview should hide the editor.")
+        app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(query.waitForExistence(timeout: 8))
+        XCTAssertTrue(eventually { status.exists }, "The query should still be searched.")
 
         let replacement = app.textFields["Replace with"]
         replacement.click()
@@ -427,6 +456,9 @@ final class NativeChromeUITests: XCTestCase {
         toggle("Regex").click()
         query.click()
         app.typeText("(")
+        let status = app.staticTexts["document-find-status"]
+        let invalid = "Invalid regular expression"
+        XCTAssertTrue(eventually { status.exists && (status.label == invalid || status.value as? String == invalid) })
         XCTAssertTrue(eventually { !app.buttons["Replace"].isEnabled && !app.buttons["Replace All"].isEnabled },
                       "An invalid pattern should disable both buttons.")
 

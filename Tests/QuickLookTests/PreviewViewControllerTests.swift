@@ -24,6 +24,17 @@ final class PreviewViewControllerTests: XCTestCase {
         return url
     }
 
+    private func window(showing controller: NSViewController) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 1200),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        window.orderFrontRegardless()
+        return window
+    }
+
     /// Every label and value in the accessibility tree under `element`.
     private func accessibilityTexts(_ element: Any, depth: Int = 0) -> [String] {
         guard depth < 60, let object = element as? NSObject else { return [] }
@@ -45,18 +56,12 @@ final class PreviewViewControllerTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("docs/fixtures/e2e-fixture.md")
         let controller = PreviewViewController()
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 1200),
-            styleMask: [.titled], backing: .buffered, defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentViewController = controller
+        let window = window(showing: controller)
         defer { window.close() }
         // SwiftUI builds its accessibility tree only once something asks for it.
         NSApplication.shared.perform(
             NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: "AXEnhancedUserInterface"
         )
-        window.orderFrontRegardless()
 
         try await controller.preparePreviewOfFile(at: fixture)
 
@@ -74,6 +79,8 @@ final class PreviewViewControllerTests: XCTestCase {
 
     func testAwkwardFilesAllFinishInTime() async throws {
         let controller = PreviewViewController()
+        let window = window(showing: controller)
+        defer { window.close() }
         let large = String(repeating: "A line of ordinary text.\n", count: 220_000)
         let cases: [(name: String, data: Data, expected: String, notice: String?)] = [
             ("latin1.md", Data([0x43, 0x61, 0x66, 0xE9]), "Caf", "not valid UTF-8"),
@@ -85,6 +92,7 @@ final class PreviewViewControllerTests: XCTestCase {
             let url = try file(item.name, item.data)
             let start = Date()
             try await controller.preparePreviewOfFile(at: url)
+            controller.view.layoutSubtreeIfNeeded()
             XCTAssertLessThan(Date().timeIntervalSince(start), 10, "\(item.name) took too long.")
             let shown = controller.shownMarkdown
             if let notice = item.notice {
