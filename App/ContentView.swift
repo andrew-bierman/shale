@@ -555,7 +555,11 @@ struct ContentView: View {
 
     @ViewBuilder
     private func workspaceFocusedValues<Content: View>(_ content: Content) -> some View {
-        workspaceWindowFocusedValues(workspaceDocumentFocusedValues(content))
+        if ShaleDiagnostics.has("noFocusedValues") {
+            content
+        } else {
+            workspaceWindowFocusedValues(workspaceDocumentFocusedValues(content))
+        }
     }
 
     @ViewBuilder
@@ -1124,8 +1128,10 @@ struct ContentView: View {
     private var detailWithFind: some View {
         detail
             .inspector(isPresented: findPresented(inSheet: false)) {
-                findForm
-                    .inspectorColumnWidth(min: 240, ideal: 280, max: 400)
+                if !ShaleDiagnostics.has("noFindForm") || showFind {
+                    findForm
+                        .inspectorColumnWidth(min: 240, ideal: 280, max: 400)
+                }
             }
             #if os(iOS)
             // A compact inspector is also a sheet, but its fields can't take focus programmatically.
