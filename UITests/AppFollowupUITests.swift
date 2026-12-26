@@ -6,8 +6,9 @@ import XCTest
 //   3. Inline-editor formatting on iOS goes through UITextInput, so it registers undo.
 
 #if os(iOS)
-/// Named to sort after `ShaleUITests`: XCTest runs classes alphabetically, and on the iPad simulator
-/// only the first test that sends hardware keys has them delivered. testS13 needs to be that test.
+/// Named to sort after `ShaleUITests`: XCTest runs classes alphabetically. In CI, hardware keys sent
+/// by a second iPad test in one simulator session were not delivered, in either order, so testS13
+/// (which has no other way to send its shortcuts) runs first. The cause was not found.
 final class TouchAppFollowupUITests: XCTestCase {
     /// Short on purpose: it fits on one screen, so a tap in the middle of an editor lands below the
     /// text and puts the caret at the end. It holds no `*` and no `z`, which the tests search for.
@@ -144,11 +145,12 @@ final class TouchAppFollowupUITests: XCTestCase {
         return (app, fixtureURL, inlineEditor, textBeforeBold)
     }
 
-    /// iPad only: undo is sent as hardware-keyboard Cmd-Z, like the shortcuts in testS13. iPhone has
-    /// no undo control the test can reach (shake and three-finger gestures cannot be synthesized).
+    /// iPad only: undo is tapped on the keyboard's shortcut bar, with hardware Cmd-Z as the fallback.
+    /// iPhone has no undo control the test can reach (shake and three-finger gestures cannot be
+    /// synthesized).
     @MainActor
     func testInlineBoldCanBeUndone() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Undo is driven by hardware keyboard Cmd-Z on iPad.")
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Undo is driven from the iPad keyboard's shortcut bar.")
         let (app, fixtureURL, inlineEditor, textBeforeBold) = try applyBoldInInlineEditor()
 
         // Let the bold text reach the file first, so the file going back to the fixture below
@@ -168,9 +170,9 @@ final class TouchAppFollowupUITests: XCTestCase {
         }
 
         if !waitForCondition(timeout: 15.0, condition: { (inlineEditor.value as? String) == textBeforeBold }) {
-            // The simulator delivers hardware keys to only one test per session, and testS13 runs
-            // first. Cmd-1 tells the two cases apart: if it does not switch to Preview either, the
-            // keys never arrived and this run cannot judge undo.
+            // Hardware keys may not reach this test (see the class comment). Cmd-1 tells the two
+            // cases apart: if it does not switch to Preview either, the keys never arrived and
+            // this run cannot judge undo.
             var keysArrive = usedUndoButton
             if !usedUndoButton {
                 app.typeKey("1", modifierFlags: .command)
@@ -377,6 +379,7 @@ final class MacConfigHoldUITests: XCTestCase {
 
         openSettings(in: app)
         let toggle = try wordCountFooterToggle(in: app)
+        let initialValue = String(describing: toggle.value)
 
         // Two setting changes (off, then back on), each of which would rewrite a healthy config.json.
         toggle.click()
@@ -400,6 +403,11 @@ final class MacConfigHoldUITests: XCTestCase {
             wroteConfig = waitForCondition(timeout: 5.0) { appWroteConfig(configURL) }
         }
         XCTAssertTrue(wroteConfig, "Once config.json parses again, a setting change should write it.")
+        // Leave the preference as it was found: on a developer's Mac this is their real setting.
+        if String(describing: toggle.value) != initialValue {
+            toggle.click()
+            RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        }
         XCTAssertEqual(app.state, .runningForeground)
     }
 
