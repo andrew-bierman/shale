@@ -113,7 +113,13 @@ final class TouchDraftUITests: XCTestCase {
     @MainActor
     private func chooseFromMore(_ title: String, in app: XCUIApplication) {
         openMore(in: app)
-        tap(app.buttons[title], "The More menu should offer \(title).")
+        // On iPhone the file commands sit below the fold of the menu, so scroll as a user would.
+        _ = app.buttons["Find & Replace…"].waitForExistence(timeout: 5)
+        let item = app.buttons[title]
+        for _ in 0..<3 where !(item.exists && item.isHittable) {
+            app.collectionViews.firstMatch.swipeUp()
+        }
+        tap(item, "The More menu should offer \(title).")
     }
 
     @MainActor
