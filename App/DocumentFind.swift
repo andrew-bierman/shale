@@ -55,6 +55,8 @@ final class DocumentFind {
         }
     }
 
+    var matchCount: Int { result.ranges.count }
+
     var range: NSRange? { result.ranges.indices.contains(index) ? result.ranges[index] : nil }
 
     func hasRequest(for version: DocumentSourceVersion) -> Bool {
@@ -171,6 +173,10 @@ struct DocumentFindForm: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("document-find-status")
+                    // VoiceOver does not read a changing label by itself.
+                    .onChange(of: find.status(for: version)) { _, status in
+                        AccessibilityNotification.Announcement(status).post()
+                    }
                     Spacer(minLength: 4)
                     Group {
                         Button("Previous match", systemImage: "chevron.up") { move(-1) }
@@ -203,6 +209,8 @@ struct DocumentFindForm: View {
                     Text(message)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("document-find-message")
+                        .onAppear { AccessibilityNotification.Announcement(message).post() }
                 }
             } header: {
                 Text("Replacement")

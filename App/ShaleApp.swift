@@ -39,6 +39,7 @@ private struct ShaleCommands: Commands {
     @FocusedValue(\.shaleViewMode) private var viewMode
     @FocusedValue(\.shaleWritingMode) private var writingMode
     @FocusedValue(\.shaleFindAction) private var findAction
+    @FocusedValue(\.shaleFindStepAction) private var findStepAction
     @FocusedValue(\.shaleCommandPaletteAction) private var commandPaletteAction
     @FocusedValue(\.shaleInlineFormatAction) private var inlineFormatAction
     @FocusedValue(\.shaleToggleFormattingBar) private var toggleFormattingBar
@@ -50,6 +51,16 @@ private struct ShaleCommands: Commands {
     @FocusedValue(\.shaleToggleTitleBarAction) private var toggleTitleBarAction
     @FocusedValue(\.shaleToggleSidebarAction) private var toggleSidebarAction
     @FocusedValue(\.shaleSaveAction) private var saveAction
+
+    @ViewBuilder
+    private var findStepButtons: some View {
+        Button("Find Next") { findStepAction?(1) }
+            .keyboardShortcut("g", modifiers: .command)
+            .disabled(findStepAction == nil)
+        Button("Find Previous") { findStepAction?(-1) }
+            .keyboardShortcut("g", modifiers: [.command, .shift])
+            .disabled(findStepAction == nil)
+    }
 
     var body: some Commands {
         #if os(macOS)
@@ -88,6 +99,7 @@ private struct ShaleCommands: Commands {
             }
             .keyboardShortcut("f", modifiers: .command)
             .disabled(findAction == nil)
+            findStepButtons
         }
         #endif
 
@@ -161,6 +173,7 @@ private struct ShaleCommands: Commands {
             }
             .keyboardShortcut("f", modifiers: .command)
             .disabled(findAction == nil)
+            findStepButtons
             #endif
 
             Button("Command Palette…") {
