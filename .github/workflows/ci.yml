@@ -106,7 +106,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.apple != 'false' }}
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     steps:
@@ -147,9 +147,6 @@ jobs:
           xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS,arch=arm64' -jobs 3 \
             -xcconfig "$XCCONFIG" \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 180 \
-            -only-testing:ShaleUITests/MacEditorInputUITests \
-            -only-testing:ShaleUITests/MacConfigHoldUITests \
-            -only-testing:ShaleUITests/MacInlineUndoUITests \
             test || STATUS=$?
           kill "$SAMPLER" 2>/dev/null || true
           if [ "$STATUS" -ne 0 ]; then
