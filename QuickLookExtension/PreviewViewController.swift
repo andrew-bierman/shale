@@ -30,6 +30,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             maxReadingWidth: nil,
             isEditable: false,
             repairStreamingMarkdown: false,
+            chunksLongMarkdown: true,
             toggleTask: { _ in },
             reveal: { _, _ in }
         )

@@ -14,6 +14,8 @@ struct OutlinePreview: View {
     var isEditable = true
     var showsCollapseChevrons = true
     var repairStreamingMarkdown = true
+    /// Lays long sections out in pieces. Only Quick Look, which must answer Finder quickly, asks.
+    var chunksLongMarkdown = false
     var titleBarStyle: TitleBarStyle = .softBlur
     var collapseAllToken: UUID? = nil
     var expandAllToken: UUID? = nil
@@ -213,38 +215,9 @@ struct OutlinePreview: View {
         }
     }
 
-    private static let maxLinesPerMarkdownChunk = 200
-
-    private static func markdownChunks(for source: String) -> [String] {
-        var lineCount = 1
-        for byte in source.utf8 where byte == UInt8(ascii: "\n") {
-            lineCount += 1
-            if lineCount > maxLinesPerMarkdownChunk { break }
-        }
-        guard lineCount > maxLinesPerMarkdownChunk else { return [source] }
-
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
-        var chunks: [String] = []
-        var current: [Substring] = []
-        current.reserveCapacity(maxLinesPerMarkdownChunk)
-
-        for line in lines {
-            current.append(line)
-            let isBlank = line.allSatisfy(\.isWhitespace)
-            if current.count >= maxLinesPerMarkdownChunk || (current.count >= 120 && isBlank) {
-                chunks.append(current.joined(separator: "\n"))
-                current.removeAll(keepingCapacity: true)
-            }
-        }
-        if !current.isEmpty {
-            chunks.append(current.joined(separator: "\n"))
-        }
-        return chunks
-    }
-
     @ViewBuilder
     private func styledMarkdown(_ source: String) -> some View {
-        let chunks = Self.markdownChunks(for: source)
+        let chunks = chunksLongMarkdown ? MarkdownChunker.chunks(for: source) : [source]
         if chunks.count == 1 {
             styledMarkdownChunk(chunks[0])
         } else {
