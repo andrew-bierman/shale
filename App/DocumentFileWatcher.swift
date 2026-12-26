@@ -53,10 +53,9 @@ final class DocumentFileWatcher {
 
         guard let url else { return }
         startWatching(url: url)
-        if resumesSameFile {
-            // Writes made while the watcher was stopped went unseen; compare against disk now.
-            scheduleCheck()
-        }
+        // Look at once: the disk may have changed while nothing was watching, and writes Shale made
+        // before this point must be used up now so they cannot vouch for a later outside change.
+        scheduleCheck()
     }
 
     func recordSavedOrLoaded(text: String) {
