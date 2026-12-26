@@ -151,12 +151,12 @@ jobs:
             -only-testing:ShaleUITests/MacInlineUndoUITests \
             test || STATUS=$?
           kill "$SAMPLER" 2>/dev/null || true
-          echo "=== samples: time, footprint, main-thread hosting-layout frames, ShaleApp.body frames"
-          for FILE in "$SAMPLES"/*; do
-            [ -e "$FILE" ] || continue
-            echo "$(basename "$FILE") $(grep -m1 'Date/Time' "$FILE" | awk '{print $3}') $(grep -m1 'Physical footprint:' "$FILE" | awk '{print $3}') layout=$(grep -c 'NSHostingView.layout()' "$FILE") appbody=$(grep -c 'ShaleApp.body.getter' "$FILE")"
-          done
           if [ "$STATUS" -ne 0 ]; then
+            echo "=== samples: time, memory footprint, window layout frames, ShaleApp.body frames"
+            for FILE in "$SAMPLES"/*; do
+              [ -e "$FILE" ] || continue
+              echo "$(basename "$FILE") $(grep -m1 'Date/Time' "$FILE" | awk '{print $3}') $(grep -m1 'Physical footprint:' "$FILE" | awk '{print $3}') layout=$(grep -c 'NSHostingView.layout()' "$FILE") appbody=$(grep -c 'ShaleApp.body.getter' "$FILE")"
+            done
             echo "=== app frames in the last samples, by count"
             for FILE in $(ls "$SAMPLES"/* 2>/dev/null | tail -4); do
               grep -E 'Shale\.debug|ShaleCore' "$FILE" | sed -E 's/^[ +!:|]*[0-9]+ //; s/ \[0x[0-9a-f,x.]+\]//' | cut -c1-200
