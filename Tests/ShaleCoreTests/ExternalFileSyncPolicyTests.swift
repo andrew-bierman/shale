@@ -40,4 +40,26 @@ struct ExternalFileSyncPolicyTests {
         )
         #expect(decision == .conflict(diskText: "v1-agent-edit"))
     }
+
+    @Test("Shale's own save, with newer text in the editor, moves the baseline without a conflict")
+    func ownSaveWhileTyping() {
+        let decision = ExternalFileSyncPolicy.evaluate(
+            lastDiskText: "v1",
+            currentText: "v2 and more typing",
+            incomingDiskText: "v2",
+            isOwnWrite: true
+        )
+        #expect(decision == .ownWrite("v2"))
+    }
+
+    @Test("An outside write after Shale's, with unsaved edits, still conflicts")
+    func outsideWriteAfterOwnSave() {
+        let decision = ExternalFileSyncPolicy.evaluate(
+            lastDiskText: "v2",
+            currentText: "v2 local",
+            incomingDiskText: "v2 from an agent",
+            isOwnWrite: false
+        )
+        #expect(decision == .conflict(diskText: "v2 from an agent"))
+    }
 }

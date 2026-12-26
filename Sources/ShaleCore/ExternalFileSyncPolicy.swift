@@ -3,6 +3,8 @@ import Foundation
 /// Outcome of comparing an incoming on-disk change against the editor's last known disk state.
 public enum ExternalFileSyncDecision: Equatable, Sendable {
     case unchanged
+    /// The disk holds an earlier save of this document. It is the new baseline; nothing else changes.
+    case ownWrite(String)
     case reload(String)
     case conflict(diskText: String)
 }
@@ -12,7 +14,8 @@ public enum ExternalFileSyncPolicy {
     public static func evaluate(
         lastDiskText: String,
         currentText: String,
-        incomingDiskText: String
+        incomingDiskText: String,
+        isOwnWrite: Bool = false
     ) -> ExternalFileSyncDecision {
         // Compare bytes, not `String ==`: canonically equivalent text (NFC vs NFD) is still a
         // different file on disk, and callers track clean/dirty state byte-for-byte.
@@ -21,6 +24,9 @@ public enum ExternalFileSyncPolicy {
         }
         if sameBytes(incomingDiskText, lastDiskText) {
             return .unchanged
+        }
+        if isOwnWrite {
+            return .ownWrite(incomingDiskText)
         }
         if sameBytes(currentText, lastDiskText) {
             return .reload(incomingDiskText)

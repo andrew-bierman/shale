@@ -16,6 +16,7 @@ final class DocumentFileWatcher {
     private var directorySource: DispatchSourceFileSystemObject?
     private var debounceTask: Task<Void, Never>?
     private var currentTextProvider: (() -> String)?
+    private var documentIDProvider: (() -> UUID)?
     private var onReload: ((String) -> Void)?
     private var alwaysAsk = false
 
@@ -24,10 +25,12 @@ final class DocumentFileWatcher {
         initialText: String,
         alwaysAsk: Bool = false,
         currentText: @escaping () -> String,
+        documentID: @escaping () -> UUID,
         onReload: @escaping (String) -> Void
     ) {
         self.alwaysAsk = alwaysAsk
         self.currentTextProvider = currentText
+        self.documentIDProvider = documentID
         self.onReload = onReload
 
         if url == nil { baselineURL = nil }
@@ -145,22 +148,28 @@ final class DocumentFileWatcher {
         // Reattach the file descriptor in case an atomic rename replaced the inode.
         attachFileSource(at: url)
 
-        let incoming: String? = await Task.detached(priority: .utility) {
-            guard let data = try? Data(contentsOf: url) else { return nil }
-            return String(data: data, encoding: .utf8)
+        let data: Data? = await Task.detached(priority: .utility) {
+            try? Data(contentsOf: url)
         }.value
 
-        guard watchedURL == url, let incoming, let currentText = currentTextProvider?() else { return }
+        guard watchedURL == url, let data, let incoming = String(data: data, encoding: .utf8),
+              let currentText = currentTextProvider?(), let documentID = documentIDProvider?() else { return }
+        // Consumed on every look, so a write vouches for itself only the first time it is seen.
+        let isOwnWrite = OwnWriteLedger.shared.consume(data, for: documentID)
 
         switch ExternalFileSyncPolicy.evaluate(
             lastDiskText: lastDiskText,
             currentText: currentText,
-            incomingDiskText: incoming
+            incomingDiskText: incoming,
+            isOwnWrite: isOwnWrite
         ) {
         case .unchanged:
             if incoming.utf8.elementsEqual(currentText.utf8), !incoming.utf8.elementsEqual(lastDiskText.utf8) {
                 lastDiskText = incoming
             }
+        case .ownWrite(let savedText):
+            lastDiskText = savedText
+            conflictDiskText = nil
         case .reload(let newText):
             if alwaysAsk {
                 conflictDiskText = newText
