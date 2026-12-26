@@ -2,6 +2,8 @@ import CoreTransferable
 import SwiftUI
 import UniformTypeIdentifiers
 import ShaleCore
+import MermaidRender
+import PDFKit
 #if os(macOS)
 import AppKit
 #else
@@ -17,9 +19,53 @@ enum DocumentExportFormat: Sendable {
 
     func render(_ document: MarkdownExportDocument) throws -> Data {
         switch self {
-        case .pdf: try MarkdownPDFRenderer.render(document)
+        case .pdf: try MarkdownPDFRenderer.render(document, figures: Self.figures(for: document))
         case .html: MarkdownHTMLRenderer.render(document)
         }
+    }
+
+    /// The document's diagrams drawn light, for white paper. One that cannot be drawn has no entry.
+    private static func figures(for document: MarkdownExportDocument) -> [String: Data] {
+        document.mermaidSources.reduce(into: [:]) { figures, source in
+            figures[source] = MermaidRenderer.pdfData(source: source, theme: DiagramTheme(prefersDark: false))
+        }
+    }
+}
+
+/// Opens the system print screen on the same pages a PDF export holds.
+@MainActor
+enum DocumentPrinter {
+    static func present(_ data: Data, title: String) throws {
+        #if os(macOS)
+        let info = NSPrintInfo.shared
+        guard let document = PDFDocument(data: data),
+              let operation = document.printOperation(for: info, scalingMode: .pageScaleDownToFit, autoRotate: true)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        operation.jobTitle = title
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        } else {
+            operation.run()
+        }
+        #else
+        let controller = UIPrintInteractionController.shared
+        let info = UIPrintInfo(dictionary: nil)
+        info.jobName = title
+        info.outputType = .general
+        controller.printInfo = info
+        controller.printingItem = data
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?
+            .keyWindow
+        if UIDevice.current.userInterfaceIdiom == .pad, let view = window?.rootViewController?.view {
+            // iPad anchors the print screen to a place.
+            let center = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            controller.present(from: center, in: view, animated: true)
+        } else {
+            controller.present(animated: true)
+        }
+        #endif
     }
 }
 
