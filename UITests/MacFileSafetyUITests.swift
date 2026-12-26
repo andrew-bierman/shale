@@ -72,7 +72,7 @@ final class MacFileSafetyUITests: XCTestCase {
 
     @MainActor
     private func keepLocalButton(in app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(
+        app.windows.buttons.matching(
             NSPredicate(format: "identifier == %@ OR title == %@ OR label == %@",
                         "shale.conflictBanner.keepLocal", "Keep Local Edits", "Keep Local Edits")
         ).firstMatch
@@ -90,7 +90,7 @@ final class MacFileSafetyUITests: XCTestCase {
     @MainActor
     private func saveAcceptingSystemSheet(in app: XCUIApplication) {
         app.typeKey("s", modifierFlags: .command)
-        let saveAnyway = app.buttons["Save Anyway"]
+        let saveAnyway = app.windows.buttons["Save Anyway"].firstMatch
         if saveAnyway.waitForExistence(timeout: 3) {
             saveAnyway.click()
             XCTAssertTrue(eventually { !saveAnyway.exists }, "One choice should settle the system's question.")
@@ -158,7 +158,7 @@ final class MacFileSafetyUITests: XCTestCase {
         let (app, file, editor) = try launch()
         let texts = try provokeConflict(app: app, file: file, editor: editor)
 
-        app.buttons.matching(
+        app.windows.buttons.matching(
             NSPredicate(format: "identifier == %@ OR title == %@", "shale.conflictBanner.reloadFromDisk", "Reload from Disk")
         ).firstMatch.click()
         XCTAssertTrue(eventually { text(of: editor) == texts.external }, "The editor should show the disk text.")
@@ -174,7 +174,7 @@ final class MacFileSafetyUITests: XCTestCase {
         let (app, file, editor) = try launch()
         let texts = try provokeConflict(app: app, file: file, editor: editor)
 
-        app.buttons["Decide Later"].click()
+        app.windows.buttons["Decide Later"].firstMatch.click()
         XCTAssertTrue(eventually { !keepLocalButton(in: app).exists }, "Decide Later should close the question.")
         XCTAssertEqual(diskText(file), texts.external, "Nothing is written while undecided.")
 

@@ -28,6 +28,8 @@ final class ShaleConfigStore {
     private var holdReason: ShaleConfigHoldReason?
     /// Whether `lastStatusMessage` reports a problem that a later successful sync should clear.
     private var statusIsProblem = false
+    /// The status message when it reports a problem, and nil for routine notes such as "Reloaded".
+    var problemStatusMessage: String? { statusIsProblem ? lastStatusMessage : nil }
     private var fileSource: DispatchSourceFileSystemObject?
     private var dirSource: DispatchSourceFileSystemObject?
     private var debounceTask: Task<Void, Never>?

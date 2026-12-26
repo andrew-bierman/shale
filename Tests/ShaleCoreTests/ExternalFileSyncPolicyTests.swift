@@ -3,6 +3,17 @@ import Testing
 
 @Suite("ExternalFileSyncPolicy")
 struct ExternalFileSyncPolicyTests {
+    @Test("An unverified baseline never reloads over the editor")
+    func unverifiedBaselineAsks() {
+        let decision = ExternalFileSyncPolicy.evaluate(
+            lastDiskText: "unsaved edit",
+            currentText: "unsaved edit",
+            incomingDiskText: "older disk text",
+            mayReload: false
+        )
+        #expect(decision == .conflict(diskText: "older disk text"))
+    }
+
     @Test("Reloads cleanly when editor has no local edits and disk changed")
     func reloadsCleanEditor() {
         let decision = ExternalFileSyncPolicy.evaluate(

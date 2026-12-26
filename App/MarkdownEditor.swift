@@ -40,6 +40,7 @@ struct MarkdownEditor {
     @Binding var text: String
     @Binding var selection: NSRange
     var isEditable = true
+    var maxReadingWidth: CGFloat? = nil
 
     fileprivate func edited(to value: String, selection newSelection: NSRange) {
         // Canonically equivalent Unicode strings can have different UTF-16 indices.
@@ -56,9 +57,22 @@ struct MarkdownEditor {
 #if os(macOS)
 import AppKit
 
+private final class MarkdownEditorScrollView: NSScrollView {
+    var viewportChanged: (() -> Void)?
+    private var lastWidth: CGFloat = 0
+
+    override func layout() {
+        super.layout()
+        let width = contentView.bounds.width
+        guard abs(width - lastWidth) > 0.5 else { return }
+        lastWidth = width
+        viewportChanged?()
+    }
+}
+
 extension MarkdownEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = MarkdownEditorScrollView()
         let editor = AppKitMarkdownInput(frame: scroll.bounds)
         editor.autoresizingMask = .width
         editor.isVerticallyResizable = true
@@ -72,11 +86,13 @@ extension MarkdownEditor: NSViewRepresentable {
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
-        editor.textContainerInset = NSSize(width: 4, height: 8)
+        editor.maxReadingWidth = maxReadingWidth
         editor.setAccessibilityLabel("Markdown editor")
         editor.delegate = editor
         scroll.hasVerticalScroller = true
         scroll.documentView = editor
+        editor.updateInsetsForViewport()
+        scroll.viewportChanged = { [weak editor] in editor?.updateInsetsForViewport() }
         return scroll
     }
 
@@ -92,14 +108,28 @@ extension MarkdownEditor: NSViewRepresentable {
         }
         editor.didInstallBinding = true
         editor.didEdit = edited
+        editor.maxReadingWidth = maxReadingWidth
+        editor.updateInsetsForViewport()
     }
 }
 
 private final class AppKitMarkdownInput: NSTextView, NSTextViewDelegate, MarkdownTextInput {
     var didEdit: ((String, NSRange) -> Void)?
     var didInstallBinding = false
+    var maxReadingWidth: CGFloat?
     private var handlingKey = false
     private var editingStorage = false
+
+    func updateInsetsForViewport() {
+        let width = enclosingScrollView?.contentView.bounds.width ?? bounds.width
+        let horizontal = EditorReadingLayout.horizontalInset(
+            viewportWidth: width,
+            contentPadding: 4,
+            maxContentWidth: maxReadingWidth
+        )
+        let target = NSSize(width: horizontal, height: 8)
+        if textContainerInset != target { textContainerInset = target }
+    }
 
     var markdown: String { string }
     var caretRange: NSRange {
@@ -171,7 +201,8 @@ extension MarkdownEditor: UIViewRepresentable {
         editor.smartDashesType = .no
         editor.smartInsertDeleteType = .no
         editor.backgroundColor = .clear
-        editor.textContainerInset = UIEdgeInsets(top: 8, left: 4, bottom: 8, right: 4)
+        editor.maxReadingWidth = maxReadingWidth
+        editor.updateInsetsForViewport()
         editor.accessibilityLabel = "Markdown editor"
         editor.delegate = editor
         editor.pasteDelegate = editor
@@ -190,14 +221,37 @@ extension MarkdownEditor: UIViewRepresentable {
         }
         editor.didInstallBinding = true
         editor.didEdit = edited
+        if editor.maxReadingWidth != maxReadingWidth {
+            editor.maxReadingWidth = maxReadingWidth
+            editor.updateInsetsForViewport()
+        }
     }
 }
 
 private final class UIKitMarkdownInput: UITextView, UITextViewDelegate, UITextPasteDelegate, MarkdownTextInput {
     var didEdit: ((String, NSRange) -> Void)?
     var didInstallBinding = false
+    var maxReadingWidth: CGFloat?
+    private var lastLayoutWidth: CGFloat = 0
     private var bypassInput = false
     private var editingStorage = false
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard abs(bounds.width - lastLayoutWidth) > 0.5 else { return }
+        lastLayoutWidth = bounds.width
+        updateInsetsForViewport()
+    }
+
+    func updateInsetsForViewport() {
+        let horizontal = EditorReadingLayout.horizontalInset(
+            viewportWidth: bounds.width,
+            contentPadding: 4,
+            maxContentWidth: maxReadingWidth
+        )
+        let target = UIEdgeInsets(top: 8, left: horizontal, bottom: 8, right: horizontal)
+        if textContainerInset != target { textContainerInset = target }
+    }
 
     var markdown: String { text ?? "" }
     var caretRange: NSRange {

@@ -129,20 +129,10 @@ struct ShaleSettingsView: View {
 
     var body: some View {
         #if os(macOS)
-        TabView {
-            generalTab
-                .tabItem { Label("General", systemImage: "gearshape") }
-            appearanceTab
-                .tabItem { Label("Appearance", systemImage: "textformat.size") }
-            editorTab
-                .tabItem { Label("Inline Editor", systemImage: "doc.richtext") }
-            filesWindowTab
-                .tabItem { Label("Files & Window", systemImage: "macwindow") }
-        }
-        .frame(width: 520, height: 420)
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-            ShaleConfigStore.shared.syncFromDefaults()
-        }
+        settingsTabs
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+                ShaleConfigStore.shared.syncFromDefaults()
+            }
         #else
         NavigationStack {
             Form {
@@ -155,7 +145,9 @@ struct ShaleSettingsView: View {
                     Text("Files & Window")
                 } footer: {
                     // Says why the config file is being left alone (unreadable, malformed, unwritable).
-                    if let status = ShaleConfigStore.shared.lastStatusMessage {
+                    // Routine notes ("Reloaded 10:42") are left out: iOS has no config-file row to
+                    // attach them to, so here they would read as a stray timestamp.
+                    if let status = ShaleConfigStore.shared.problemStatusMessage {
                         Text(status)
                             .accessibilityIdentifier("shale.settings.configStatus")
                     }
@@ -176,6 +168,29 @@ struct ShaleSettingsView: View {
     }
 
     #if os(macOS)
+    /// The settings window's tabs adapt to a sidebar when the window can accommodate one.
+    @ViewBuilder
+    private var settingsTabs: some View {
+        if #available(macOS 15.0, *) {
+            settingsTabView
+                .tabViewStyle(.sidebarAdaptable)
+        } else {
+            settingsTabView
+        }
+    }
+
+    private var settingsTabView: some View {
+        TabView {
+            generalTab
+                .tabItem { Label("General", systemImage: "gearshape") }
+            appearanceTab
+                .tabItem { Label("Appearance", systemImage: "textformat.size") }
+            editorTab
+                .tabItem { Label("Inline Editor", systemImage: "doc.richtext") }
+            filesWindowTab
+                .tabItem { Label("Files & Window", systemImage: "macwindow") }
+        }
+    }
     private var generalTab: some View {
         Form {
             generalControls

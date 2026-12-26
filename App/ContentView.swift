@@ -258,7 +258,6 @@ struct ContentView: View {
     @State private var lastEditMode: ShaleViewMode = .inline
     @State private var didApplyInitialDefaults = false
     @State private var showSettingsSheet = false
-    @State private var windowWidth: CGFloat = 900
     @State private var writingMode: ShaleWritingMode = .normal
     #if os(iOS)
     @State private var dismissingKeyboardScreen: UIScreen?
@@ -269,9 +268,7 @@ struct ContentView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var showCompactOutline = false
     @State private var waitForOutlineDismissal = false
-    #if os(iOS)
     @State private var compactColumn: NavigationSplitViewColumn = .detail
-    #endif
     @State private var detailWidth: CGFloat = 0
     @State private var navigation = OutlineNavigation()
     @State private var outlineSourceRevision: UInt64 = 0
@@ -400,7 +397,11 @@ struct ContentView: View {
     }
 
     private var canShowBothPanes: Bool {
-        detailWidth >= 500
+        let sizeClass: LayoutSizeClass = horizontalSizeClass == .compact ? .compact : .regular
+        return LayoutPolicy.showsSplitPanes(
+            availableWidth: detailWidth,
+            horizontalSizeClass: sizeClass
+        )
     }
 
     private var hasConflict: Bool {
@@ -417,12 +418,8 @@ struct ContentView: View {
 
     private var defaultColumnVisibility: NavigationSplitViewVisibility {
         guard showOutlineByDefault else { return .detailOnly }
-        #if os(macOS)
-        return .automatic
-        #else
-        // `.automatic` hides the outline in iPad portrait.
+        // `.all` keeps the outline visible on iPad portrait and resizable regular-width contexts.
         return .all
-        #endif
     }
 
     private var toggleFoldAction: (() -> Void)? {
@@ -561,7 +558,6 @@ struct ContentView: View {
                 isCleanRelativeToDisk: fileWatcher.isClean(currentText: document.text),
                 snapTopRightRequest: snapTopRightRequest
             )
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
     }
 
     @ViewBuilder
@@ -851,35 +847,26 @@ struct ContentView: View {
 
     @ViewBuilder
     private var adaptiveWorkspace: some View {
-        #if os(macOS)
-        Group {
-            if showOutlineByDefault {
-                NavigationSplitView(columnVisibility: $columnVisibility) {
-                    outline()
-                        .accessibilityIdentifier("shale.outlineSidebar")
-                        .navigationTitle("Outline")
-                        .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 360)
-                } detail: {
-                    macDetailContent
-                }
-            } else {
-                macDetailContent
-            }
-        }
-        .windowContainerTransparency(isWindowTransparent)
-        #else
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
             outline { compactColumn = .detail }
                 .accessibilityIdentifier("shale.outlineSidebar")
                 .navigationTitle("Outline")
+                #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
-                .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 360)
                 // iOS 26 drops the system toggle once the sidebar is hidden, so the detail has its own.
                 .toolbar(removing: .sidebarToggle)
+                #endif
+                .navigationSplitViewColumnWidth(min: 180, ideal: 240)
         } detail: {
+            #if os(macOS)
+            macDetailContent
+            #else
             iosDetailContent
-                .navigationBarBackButtonHidden(horizontalSizeClass == .compact)
+            #endif
         }
+        #if os(macOS)
+        .windowContainerTransparency(isWindowTransparent)
+        #else
         .navigationSplitViewStyle(.balanced)
         .sheet(isPresented: $showCompactOutline, onDismiss: {
             waitForOutlineDismissal = false
@@ -933,9 +920,27 @@ struct ContentView: View {
 
     #if os(iOS)
     private var iosDetailContent: some View {
-        detailWithFind
-            .navigationTitle(writingMode == .zen ? "" : documentTitle)
+        Group {
+            if showsOutline {
+                NavigationStack {
+                    iosDetailScreen
+                }
+                .inspector(isPresented: findPresented(inSheet: false)) { findInspector }
+            } else {
+                // The presenter supplies the NavigationStack and its Done item.
+                iosDetailScreen
+                    .inspector(isPresented: findPresented(inSheet: false)) { findInspector }
+            }
+        }
+        .sheet(isPresented: findPresented(inSheet: true)) { compactFindSheet }
+    }
+
+    private var iosDetailScreen: some View {
+        detail
+            .navigationTitle(documentTitle)
             .navigationBarTitleDisplayMode(.inline)
+            .hidingNavigationTitle(writingMode == .zen)
+            .navigationBarBackButtonHidden(horizontalSizeClass == .compact)
             .toolbarBackgroundVisibility(writingMode == .zen ? .hidden : .automatic, for: .navigationBar)
             .toolbar {
                 if writingMode != .zen {
@@ -1039,8 +1044,14 @@ struct ContentView: View {
 
     #if os(macOS)
     private var macDetailContent: some View {
-        detailWithFind
-            .frame(minWidth: 320)
+        NavigationStack {
+            macDetailScreen
+        }
+        .inspector(isPresented: findPresented(inSheet: false)) { findInspector }
+    }
+
+    private var macDetailScreen: some View {
+        detail
             .navigationTitle(documentTitle)
             .toolbar {
                 if !isToolbarHidden {
@@ -1144,29 +1155,26 @@ struct ContentView: View {
         )
     }
 
-    private var detailWithFind: some View {
-        detail
-            .inspector(isPresented: findPresented(inSheet: false)) {
-                findForm
-                    .inspectorColumnWidth(min: 240, ideal: 280, max: 400)
-            }
-            #if os(iOS)
-            // A compact inspector is also a sheet, but its fields can't take focus programmatically.
-            .sheet(isPresented: findPresented(inSheet: true)) {
-                findForm
-                    // A taller detent would let the keyboard expand the sheet over the matches.
-                    .presentationDetents([.height(compactFindHeight)])
-                    .presentationBackgroundInteraction(.enabled)
-                    .onAppear { isFindVisible = true }
-                    .onDisappear {
-                        isFindVisible = false
-                        let action = afterFindDismissal
-                        afterFindDismissal = nil
-                        action?()
-                    }
-            }
-            #endif
+    private var findInspector: some View {
+        findForm
+            .inspectorColumnWidth(min: 240, ideal: 280, max: 400)
     }
+
+    #if os(iOS)
+    private var compactFindSheet: some View {
+        findForm
+            // A taller detent would let the keyboard expand the sheet over the matches.
+            .presentationDetents([.height(compactFindHeight)])
+            .presentationBackgroundInteraction(.enabled)
+            .onAppear { isFindVisible = true }
+            .onDisappear {
+                isFindVisible = false
+                let action = afterFindDismissal
+                afterFindDismissal = nil
+                action?()
+            }
+    }
+    #endif
 
     private var detail: some View {
         workspaceView(showBothPanes: canShowBothPanes)
@@ -1217,54 +1225,69 @@ struct ContentView: View {
     #if os(macOS)
     @ViewBuilder
     private var modePicker: some View {
-        let effectiveStyle: ToolbarModeStyle = windowWidth < 560 && toolbarModeStyle != .toggle && toolbarModeStyle != .hidden
-            ? .menu
-            : toolbarModeStyle
-        switch effectiveStyle {
+        switch toolbarModeStyle {
         case .toggle:
             minimalModeToggleButton
         case .hidden:
             EmptyView()
         case .compactIcons:
-            Picker("Mode", selection: layoutSelection) {
-                Label("Preview", systemImage: "eye")
-                    .labelStyle(.iconOnly)
-                    .help("Preview (⌘1)")
-                    .tag(ShaleViewMode.preview)
-                Label("Inline", systemImage: "doc.richtext")
-                    .labelStyle(.iconOnly)
-                    .help("Inline Editor (⌘4)")
-                    .tag(ShaleViewMode.inline)
-                Label("Edit", systemImage: "pencil")
-                    .labelStyle(.iconOnly)
-                    .help("Edit Source (⌘2)")
-                    .tag(ShaleViewMode.edit)
-                Label("Split", systemImage: "rectangle.split.2x1")
-                    .labelStyle(.iconOnly)
-                    .help("Split View (⌘3)")
-                    .tag(ShaleViewMode.split)
+            ViewThatFits(in: .horizontal) {
+                compactIconModePicker
+                modeMenuPicker
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .fixedSize()
         case .segmented:
-            Picker("Mode", selection: layoutSelection) {
-                ForEach(ShaleViewMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
+            ViewThatFits(in: .horizontal) {
+                segmentedModePicker
+                modeMenuPicker
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .fixedSize()
         case .menu:
-            Picker("Mode", selection: layoutSelection) {
-                ForEach(ShaleViewMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
+            modeMenuPicker
         }
+    }
+
+    private var compactIconModePicker: some View {
+        Picker("Mode", selection: layoutSelection) {
+            Label("Preview", systemImage: "eye")
+                .labelStyle(.iconOnly)
+                .help("Preview (⌘1)")
+                .tag(ShaleViewMode.preview)
+            Label("Inline", systemImage: "doc.richtext")
+                .labelStyle(.iconOnly)
+                .help("Inline Editor (⌘4)")
+                .tag(ShaleViewMode.inline)
+            Label("Edit", systemImage: "pencil")
+                .labelStyle(.iconOnly)
+                .help("Edit Source (⌘2)")
+                .tag(ShaleViewMode.edit)
+            Label("Split", systemImage: "rectangle.split.2x1")
+                .labelStyle(.iconOnly)
+                .help("Split View (⌘3)")
+                .tag(ShaleViewMode.split)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+    }
+
+    private var segmentedModePicker: some View {
+        Picker("Mode", selection: layoutSelection) {
+            ForEach(ShaleViewMode.allCases) { mode in
+                Text(mode.rawValue).tag(mode)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+    }
+
+    private var modeMenuPicker: some View {
+        Picker("Mode", selection: layoutSelection) {
+            ForEach(ShaleViewMode.allCases) { mode in
+                Text(mode.rawValue).tag(mode)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
     }
 
     private var moreActionsMenu: some View {
@@ -1602,7 +1625,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { inlineEditorPaneHeight = $0 }
         } else if !isEditable {
-            MarkdownEditor(text: $document.text, selection: $editorSelection, isEditable: false)
+            MarkdownEditor(text: $document.text, selection: $editorSelection, isEditable: false, maxReadingWidth: maxReadingWidth)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if writingMode == .normal || showFind {
             SourceEditor(
@@ -1610,6 +1633,7 @@ struct ContentView: View {
                 reveal: showFind && !find.isCurrent(for: sourceVersion) ? nil : reveal,
                 highlight: showFind, focusRequest: editorFocusRequest,
                 contentPadding: contentPadding,
+                maxReadingWidth: maxReadingWidth,
                 fontSize: editorFontSize,
                 palette: palette
             )
@@ -1623,7 +1647,8 @@ struct ContentView: View {
         } else {
             NativeMarkdownEditor(
                 text: $document.text, isEditing: true, connection: editorConnection,
-                mode: writingMode, palette: palette, highContrast: contrast == .increased
+                mode: writingMode, palette: palette, highContrast: contrast == .increased,
+                maxReadingWidth: maxReadingWidth
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -1734,6 +1759,20 @@ private struct InlineRichDrawer: View {
         }
     }
 }
+
+#if os(iOS)
+private extension View {
+    /// Hides the visual title while keeping the navigation title for back-button identity.
+    @ViewBuilder
+    func hidingNavigationTitle(_ hide: Bool) -> some View {
+        if hide {
+            toolbar(removing: .title)
+        } else {
+            self
+        }
+    }
+}
+#endif
 
 #if os(macOS)
 private extension View {

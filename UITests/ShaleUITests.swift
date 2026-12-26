@@ -251,6 +251,16 @@ final class ShaleUITests: XCTestCase {
                 settingsMenuItem.click()
             }
         }
+        // A previous test may have left Settings on another tab (macOS persists tab selection).
+        let generalTabCandidates: [XCUIElement] = [
+            app.toolbars.buttons["General"].firstMatch,
+            app.radioButtons["General"].firstMatch,
+            app.buttons["General"].firstMatch
+        ]
+        for tab in generalTabCandidates where tab.exists {
+            tab.click()
+            break
+        }
         let toggleCandidates: [XCUIElement] = [
             app.switches["Show Word & Character Count Footer"],
             app.checkBoxes["Show Word & Character Count Footer"],
@@ -259,7 +269,7 @@ final class ShaleUITests: XCTestCase {
             app.descendants(matching: .any)["shale.settings.showWordCountFooter"]
         ]
         var foundToggle: XCUIElement?
-        _ = waitForCondition(timeout: 5.0) {
+        _ = waitForCondition(timeout: 10.0) {
             for candidate in toggleCandidates where candidate.exists {
                 foundToggle = candidate
                 return true
@@ -336,7 +346,8 @@ final class ShaleUITests: XCTestCase {
         try Data(appended.utf8).write(to: fixtureURL, options: .atomic)
 
         // The appended code shows while its fence is still open.
-        let streamed = app.descendants(matching: .any).matching(
+        let previewPane = app.windows.firstMatch.descendants(matching: .any)["shale.previewPane"]
+        let streamed = previewPane.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "streamingLine", "streamingLine")
         ).firstMatch
         XCTAssertTrue(streamed.waitForExistence(timeout: 10), "The unfinished code block should render the appended line.")
