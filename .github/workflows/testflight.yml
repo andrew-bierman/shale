@@ -45,6 +45,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
       - name: Check version & build number consistency
         run: ./Scripts/check-version.sh
 
@@ -77,12 +80,65 @@ jobs:
           KEY_PATH="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
           echo "ASC_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
           printf "%s" "$APP_STORE_CONNECT_API_KEY_BASE64" | tr -d "[:space:]" | base64 --decode > "$KEY_PATH"
+          export ASC_KEY_PATH="$KEY_PATH"
 
-          BUILD_NUM="${INPUT_BUILD_NUMBER:-$(($(date -u +%s) / 60))}"
+          if [ -n "$INPUT_BUILD_NUMBER" ]; then
+            BUILD_NUM="$INPUT_BUILD_NUMBER"
+          else
+            BUILD_NUM="$(uv run --no-project --with pyjwt --with cryptography python3 - <<'PY'
+          import json, os, time, urllib.parse, urllib.request
+          from pathlib import Path
+          import jwt
+
+          key_id = os.environ["APP_STORE_CONNECT_API_KEY_ID"].strip()
+          issuer_id = os.environ["APP_STORE_CONNECT_ISSUER_ID"].strip()
+          key_pem = Path(os.environ["ASC_KEY_PATH"]).read_bytes()
+          bundle_id = "com.andrewbierman.shale"
+
+          now = int(time.time())
+          token = jwt.encode(
+              {"iss": issuer_id, "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"},
+              key_pem,
+              algorithm="ES256",
+              headers={"kid": key_id},
+          )
+
+          def get_json(url: str) -> dict:
+              req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          apps_resp = get_json(
+              f"https://api.appstoreconnect.apple.com/v1/apps?filter[bundleId]={urllib.parse.quote(bundle_id)}"
+          )
+          app = next(
+              (a for a in apps_resp.get("data", []) if (a.get("attributes") or {}).get("bundleId") == bundle_id),
+              None,
+          )
+          if not app:
+              raise SystemExit(f"App {bundle_id} not found in App Store Connect")
+
+          highest = 0
+          next_url = f"https://api.appstoreconnect.apple.com/v1/builds?filter[app]={app['id']}&limit=200"
+          while next_url:
+              resp = get_json(next_url)
+              for b in resp.get("data", []):
+                  ver = str((b.get("attributes") or {}).get("version") or "").strip()
+                  first = ver.split(".", 1)[0]
+                  digits = "".join(ch for ch in first if ch.isdigit())
+                  if digits:
+                      highest = max(highest, int(digits))
+              next_url = (resp.get("links") or {}).get("next")
+
+          print(highest + 1)
+          PY
+          )"
+          fi
           if ! [[ "$BUILD_NUM" =~ ^[0-9]+([.][0-9]+){0,2}$ ]]; then
-            echo "::error::Expected a numeric CFBundleVersion"
+            echo "::error::Expected a numeric CFBundleVersion (got: $BUILD_NUM)"
             exit 1
           fi
+          echo "Resolved CFBundleVersion: $BUILD_NUM"
           echo "APPLE_TEAM_ID=$APPLE_TEAM_ID" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$BUILD_NUM" >> "$GITHUB_ENV"
 
@@ -101,6 +157,8 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '666HGMV2LU' }}
         run: |
+          set -euo pipefail
+          : "${BUILD_NUMBER:?BUILD_NUMBER must be set}"
           umask 022
           xcodebuild archive \
             -project Shale.xcodeproj \
@@ -131,6 +189,8 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '666HGMV2LU' }}
         run: |
+          set -euo pipefail
+          : "${BUILD_NUMBER:?BUILD_NUMBER must be set}"
           umask 022
           xcodebuild archive \
             -project Shale.xcodeproj \
