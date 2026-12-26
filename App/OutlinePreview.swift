@@ -217,15 +217,15 @@ struct OutlinePreview: View {
     private func styledMarkdown(_ source: String) -> some View {
         if previewStyle == .gitHub {
             StructuredText(markdown: source, syntaxExtensions: [.math])
-                .textual.structuredTextStyle(.gitHub)
                 .textual.codeBlockStyle(ShaleGitHubCodeBlockStyle())
+                .textual.structuredTextStyle(.gitHub)
                 .textual.textSelection(.enabled)
                 .font(.system(size: fontSize))
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             StructuredText(markdown: source, syntaxExtensions: [.math])
-                .textual.structuredTextStyle(.default)
                 .textual.codeBlockStyle(ShaleGitHubCodeBlockStyle())
+                .textual.structuredTextStyle(.default)
                 .textual.textSelection(.enabled)
                 .font(.system(size: fontSize))
                 .frame(maxWidth: .infinity, alignment: .leading)

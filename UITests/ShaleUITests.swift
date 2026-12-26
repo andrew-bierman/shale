@@ -195,7 +195,8 @@ final class ShaleUITests: XCTestCase {
         }
         XCTAssertTrue(saved, "Cmd-S should persist '## Added by E2E' to fixture.md on disk.")
 
-        // Allow DocumentFileWatcher's 150ms debounce to settle lastDiskText after Cmd-S before external write.
+        // An outside write inside the watcher's 150ms debounce hides the save from it, and Shale
+        // then asks rather than guess. Let it see the save first.
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
         let updatedText = try String(contentsOf: fixtureURL, encoding: .utf8) + "\n## External Reload Heading\n"
@@ -250,6 +251,16 @@ final class ShaleUITests: XCTestCase {
                 settingsMenuItem.click()
             }
         }
+        // A previous test may have left Settings on another tab (macOS persists tab selection).
+        let generalTabCandidates: [XCUIElement] = [
+            app.toolbars.buttons["General"].firstMatch,
+            app.radioButtons["General"].firstMatch,
+            app.buttons["General"].firstMatch
+        ]
+        for tab in generalTabCandidates where tab.exists {
+            tab.click()
+            break
+        }
         let toggleCandidates: [XCUIElement] = [
             app.switches["Show Word & Character Count Footer"],
             app.checkBoxes["Show Word & Character Count Footer"],
@@ -258,7 +269,7 @@ final class ShaleUITests: XCTestCase {
             app.descendants(matching: .any)["shale.settings.showWordCountFooter"]
         ]
         var foundToggle: XCUIElement?
-        _ = waitForCondition(timeout: 5.0) {
+        _ = waitForCondition(timeout: 10.0) {
             for candidate in toggleCandidates where candidate.exists {
                 foundToggle = candidate
                 return true
@@ -294,11 +305,17 @@ final class ShaleUITests: XCTestCase {
         )
         app.typeKey("f", modifierFlags: [.command, .option])
 
-        // Opt-Cmd-B hides and restores title bar
+        // Opt-Cmd-B hides the title bar with its toolbar, and restores both
         app.typeKey("b", modifierFlags: [.command, .option])
-        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(
+            waitForCondition(timeout: 5.0) { !pinButton.exists || !pinButton.isHittable },
+            "Opt-Cmd-B should hide the toolbar."
+        )
         app.typeKey("b", modifierFlags: [.command, .option])
-        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(
+            waitForCondition(timeout: 5.0) { pinButton.exists && pinButton.isHittable },
+            "Opt-Cmd-B should bring the toolbar back."
+        )
 
         // Opt-Cmd-S toggles outline sidebar
         let outlineSidebar = app.descendants(matching: .any)["shale.outlineSidebar"]
@@ -310,8 +327,12 @@ final class ShaleUITests: XCTestCase {
 
         let diagramHeading = app.buttons["shale.outlineHeading.diagram"]
         XCTAssertTrue(diagramHeading.waitForExistence(timeout: 3))
+        XCTAssertFalse(diagramHeading.isSelected)
         diagramHeading.click()
-        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(
+            waitForCondition(timeout: 5.0) { diagramHeading.isSelected },
+            "Choosing an outline heading should reach it."
+        )
     }
 
     @MainActor
@@ -324,12 +345,18 @@ final class ShaleUITests: XCTestCase {
         let appended = try String(contentsOf: fixtureURL, encoding: .utf8) + "\n\n```swift\nlet streamingLine = 42"
         try Data(appended.utf8).write(to: fixtureURL, options: .atomic)
 
-        let repairedPreviewStillIntact = waitForCondition(timeout: 5.0) {
+        // The appended code shows while its fence is still open.
+        let previewPane = app.windows.firstMatch.descendants(matching: .any)["shale.previewPane"]
+        let streamed = previewPane.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "streamingLine", "streamingLine")
+        ).firstMatch
+        XCTAssertTrue(streamed.waitForExistence(timeout: 10), "The unfinished code block should render the appended line.")
+        XCTAssertTrue(
             app.staticTexts["Note"].exists
-                && app.staticTexts["Local deterministic fixture content requires no network access."].exists
-                && app.webViews.count == 0
-        }
-        XCTAssertTrue(repairedPreviewStillIntact, "Appending an unclosed code fence should not break earlier preview segments.")
+                && app.staticTexts["Local deterministic fixture content requires no network access."].exists,
+            "Appending an unclosed code fence should not break earlier preview segments."
+        )
+        XCTAssertEqual(app.webViews.count, 0, "Shale must remain pure native without WKWebView.")
     }
     #endif
 

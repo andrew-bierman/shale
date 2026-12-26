@@ -16,18 +16,28 @@ final class DocumentFileWatcher {
     private var directorySource: DispatchSourceFileSystemObject?
     private var debounceTask: Task<Void, Never>?
     private var currentTextProvider: (() -> String)?
+    private var documentIDProvider: (() -> UUID)?
     private var onReload: ((String) -> Void)?
     private var alwaysAsk = false
+    /// Set until the first look at a newly watched file. `lastDiskText` is then only the editor
+    /// text, which may be unsaved, so a difference must be asked about and never reloaded.
+    private var baselineIsUnverified = false
+    /// How long the file must be quiet before it is read. UI tests lengthen it, so that typing
+    /// reliably lands between a save and the look at the disk.
+    private static let debounce: Duration = ProcessInfo.processInfo.environment["SHALE_WATCH_DEBOUNCE_MS"]
+        .flatMap { Int($0) }.map { .milliseconds($0) } ?? .milliseconds(150)
 
     func configure(
         url: URL?,
         initialText: String,
         alwaysAsk: Bool = false,
         currentText: @escaping () -> String,
+        documentID: @escaping () -> UUID,
         onReload: @escaping (String) -> Void
     ) {
         self.alwaysAsk = alwaysAsk
         self.currentTextProvider = currentText
+        self.documentIDProvider = documentID
         self.onReload = onReload
 
         if url == nil { baselineURL = nil }
@@ -41,15 +51,15 @@ final class DocumentFileWatcher {
         if !resumesSameFile {
             baselineURL = url
             lastDiskText = initialText
+            baselineIsUnverified = true
             conflictDiskText = nil
         }
 
         guard let url else { return }
         startWatching(url: url)
-        if resumesSameFile {
-            // Writes made while the watcher was stopped went unseen; compare against disk now.
-            scheduleCheck()
-        }
+        // Look at once: the disk may have changed while nothing was watching, and writes Shale made
+        // before this point must be used up now so they cannot vouch for a later outside change.
+        scheduleCheck()
     }
 
     func recordSavedOrLoaded(text: String) {
@@ -134,7 +144,7 @@ final class DocumentFileWatcher {
     private func scheduleCheck() {
         debounceTask?.cancel()
         debounceTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
+            try? await Task.sleep(for: Self.debounce)
             guard !Task.isCancelled else { return }
             await self?.checkDisk()
         }
@@ -145,22 +155,30 @@ final class DocumentFileWatcher {
         // Reattach the file descriptor in case an atomic rename replaced the inode.
         attachFileSource(at: url)
 
-        let incoming: String? = await Task.detached(priority: .utility) {
-            guard let data = try? Data(contentsOf: url) else { return nil }
-            return String(data: data, encoding: .utf8)
+        let data: Data? = await Task.detached(priority: .utility) {
+            try? Data(contentsOf: url)
         }.value
 
-        guard watchedURL == url, let incoming, let currentText = currentTextProvider?() else { return }
+        guard watchedURL == url, let data, let incoming = String(data: data, encoding: .utf8),
+              let currentText = currentTextProvider?(), let documentID = documentIDProvider?() else { return }
+        // Consumed on every look, so a write vouches for itself only the first time it is seen.
+        let isOwnWrite = OwnWriteLedger.shared.consume(data, for: documentID)
 
+        defer { baselineIsUnverified = false }
         switch ExternalFileSyncPolicy.evaluate(
             lastDiskText: lastDiskText,
             currentText: currentText,
-            incomingDiskText: incoming
+            incomingDiskText: incoming,
+            isOwnWrite: isOwnWrite,
+            mayReload: !baselineIsUnverified
         ) {
         case .unchanged:
             if incoming.utf8.elementsEqual(currentText.utf8), !incoming.utf8.elementsEqual(lastDiskText.utf8) {
                 lastDiskText = incoming
             }
+        case .ownWrite(let savedText):
+            lastDiskText = savedText
+            conflictDiskText = nil
         case .reload(let newText):
             if alwaysAsk {
                 conflictDiskText = newText

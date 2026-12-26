@@ -714,6 +714,7 @@ struct ContentView: View {
             }
             .onDisappear {
                 fileWatcher.stop()
+                OwnWriteLedger.shared.forget(document.identity)
             }
             .onChange(of: externalReloadBehaviorRaw) {
                 configureFileWatcher()
@@ -1572,6 +1573,7 @@ struct ContentView: View {
             initialText: document.text,
             alwaysAsk: externalReloadBehavior == .alwaysAsk,
             currentText: { document.text },
+            documentID: { document.identity },
             onReload: { newText in
                 onExternalReload?(newText)
                 document.text = newText
