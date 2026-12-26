@@ -233,6 +233,26 @@ struct LayoutPolicyTests {
         #expect(LayoutPolicy.foldTechnique(for: .peerRegions, in: regular) == .arrangementSplit)
     }
 
+    // MARK: - Sidebar alongside detail
+
+    @Test("Sidebar sits beside the detail only when the container is wide enough")
+    func sidebarAlongsideDetail() {
+        let min = LayoutPolicy.minimumSidebarWorkspaceWidth
+        #expect(LayoutPolicy.showsSidebarAlongsideDetail(containerWidth: min))
+        #expect(LayoutPolicy.showsSidebarAlongsideDetail(containerWidth: 1_024))
+        #expect(!LayoutPolicy.showsSidebarAlongsideDetail(containerWidth: min - 1))
+        // Slim Stage Manager window and a Duo pane.
+        #expect(!LayoutPolicy.showsSidebarAlongsideDetail(containerWidth: 540))
+    }
+
+    @Test("Compact never reports a sidebar beside the detail; unmeasured widths keep the default")
+    func sidebarCompactAndUnmeasured() {
+        #expect(!LayoutPolicy.showsSidebarAlongsideDetail(containerWidth: 1_000, horizontalSizeClass: .compact))
+        #expect(LayoutPolicy.showsSidebarAlongsideDetail(containerWidth: 0))
+        #expect(LayoutPolicy.showsSidebarAlongsideDetail(containerWidth: .infinity))
+        #expect(LayoutPolicy.showsSidebarAlongsideDetail(containerWidth: .nan))
+    }
+
     // MARK: - Representative displays
 
     @Test("Representative iPhone Duo and iPad proposals map to expected techniques")
