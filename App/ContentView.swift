@@ -268,6 +268,7 @@ struct ContentView: View {
     @State private var waitForOutlineDismissal = false
     @State private var compactColumn: NavigationSplitViewColumn = .detail
     @State private var detailWidth: CGFloat = 0
+    @State private var containerWidth: CGFloat = 0
     @State private var navigation = OutlineNavigation()
     @State private var outlineSourceRevision: UInt64 = 0
 
@@ -415,9 +416,22 @@ struct ContentView: View {
     }
 
     private var defaultColumnVisibility: NavigationSplitViewVisibility {
-        guard showOutlineByDefault else { return .detailOnly }
+        guard showOutlineByDefault, sidebarFitsAlongsideDetail else { return .detailOnly }
         // `.all` keeps the outline visible on iPad portrait and resizable regular-width contexts.
         return .all
+    }
+
+    /// Narrow regular-width containers (Duo panes, slim Stage Manager windows) default to the detail alone.
+    private var sidebarFitsAlongsideDetail: Bool {
+        #if os(iOS)
+        let sizeClass: LayoutSizeClass = horizontalSizeClass == .compact ? .compact : .regular
+        // Compact collapses on its own, so keep the existing `.all` there.
+        return sizeClass == .compact || LayoutPolicy.showsSidebarAlongsideDetail(
+            containerWidth: containerWidth, horizontalSizeClass: sizeClass
+        )
+        #else
+        return true
+        #endif
     }
 
     private var toggleFoldAction: (() -> Void)? {
@@ -736,6 +750,7 @@ struct ContentView: View {
             #endif
             .sheet(isPresented: $showSettingsSheet, onDismiss: promptForConflictIfNeeded) {
                 ShaleSettingsView()
+                    .presentationSizing(.form)
             }
             .onChange(of: find.options) {
                 if showFind { refreshFind() }
@@ -777,6 +792,7 @@ struct ContentView: View {
                     pendingCommand = (command, version)
                     showCommandPalette = false
                 }, dismiss: { showCommandPalette = false })
+                .presentationSizing(.form)
             }
     }
 
@@ -865,6 +881,8 @@ struct ContentView: View {
         .windowContainerTransparency(isWindowTransparent)
         #else
         .navigationSplitViewStyle(.balanced)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
+        .onChange(of: sidebarFitsAlongsideDetail) { applyDefaultColumnVisibility() }
         .sheet(isPresented: $showCompactOutline, onDismiss: {
             waitForOutlineDismissal = false
             revealOutlineInEditorIfNeeded()
