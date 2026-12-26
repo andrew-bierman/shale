@@ -368,12 +368,11 @@ final class InlineMacTextView: NSTextView {
     func updateInsetsForViewport() {
         let minPad = options.contentPadding
         let width = enclosingScrollView?.contentView.bounds.width ?? bounds.width
-        let horizontal: CGFloat
-        if let maxWidth = options.maxReadingWidth, width > maxWidth + minPad * 2 {
-            horizontal = floor((width - maxWidth) / 2)
-        } else {
-            horizontal = minPad
-        }
+        let horizontal = EditorReadingLayout.horizontalInset(
+            viewportWidth: width,
+            contentPadding: minPad,
+            maxContentWidth: options.maxReadingWidth
+        )
         let target = NSSize(width: horizontal, height: minPad)
         if textContainerInset != target {
             textContainerInset = target
@@ -804,10 +803,18 @@ final class InlineMobileTextView: UITextView {
     private var highlightTask: Task<Void, Never>?
     private let highlighter = CodeFenceHighlighter()
     private var foldedStartLines: Set<Int> = []
+    private var lastLayoutWidth: CGFloat = 0
 
     var onCompositionEnd: (() -> Void)?
 
     var editorFocused: Bool { isFirstResponder }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard abs(bounds.width - lastLayoutWidth) > 0.5 else { return }
+        lastLayoutWidth = bounds.width
+        updateInsetsForViewport()
+    }
 
     override func unmarkText() {
         // Only a real composition end may push the editor text; otherwise a stale
@@ -825,13 +832,25 @@ final class InlineMobileTextView: UITextView {
         self.palette = palette
         self.isDark = isDark
         self.options = options
-        textContainerInset = UIEdgeInsets(
-            top: options.contentPadding * 0.75,
-            left: options.contentPadding,
-            bottom: options.contentPadding * 0.75,
-            right: options.contentPadding
-        )
+        updateInsetsForViewport()
         tintColor = palette.accent
+    }
+
+    private func updateInsetsForViewport() {
+        let horizontal = EditorReadingLayout.horizontalInset(
+            viewportWidth: bounds.width,
+            contentPadding: options.contentPadding,
+            maxContentWidth: options.maxReadingWidth
+        )
+        let target = UIEdgeInsets(
+            top: options.contentPadding * 0.75,
+            left: horizontal,
+            bottom: options.contentPadding * 0.75,
+            right: horizontal
+        )
+        if textContainerInset != target {
+            textContainerInset = target
+        }
     }
 
     func applyFormat(_ action: MarkdownFormatAction) {

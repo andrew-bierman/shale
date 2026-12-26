@@ -15,7 +15,8 @@ public enum ExternalFileSyncPolicy {
         lastDiskText: String,
         currentText: String,
         incomingDiskText: String,
-        isOwnWrite: Bool = false
+        isOwnWrite: Bool = false,
+        mayReload: Bool = true
     ) -> ExternalFileSyncDecision {
         // Compare bytes, not `String ==`: canonically equivalent text (NFC vs NFD) is still a
         // different file on disk, and callers track clean/dirty state byte-for-byte.
@@ -28,7 +29,7 @@ public enum ExternalFileSyncPolicy {
         if isOwnWrite {
             return .ownWrite(incomingDiskText)
         }
-        if sameBytes(currentText, lastDiskText) {
+        if mayReload, sameBytes(currentText, lastDiskText) {
             return .reload(incomingDiskText)
         }
         return .conflict(diskText: incomingDiskText)

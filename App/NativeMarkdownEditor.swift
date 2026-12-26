@@ -97,6 +97,18 @@ private final class EditorChanges {
 }
 
 #if os(macOS)
+private extension MacMarkdownTextView {
+    func updateReadingInsets(viewportWidth: CGFloat, maxReadingWidth: CGFloat?) {
+        let horizontal = EditorReadingLayout.horizontalInset(
+            viewportWidth: viewportWidth,
+            contentPadding: 12,
+            maxContentWidth: maxReadingWidth
+        )
+        let target = NSSize(width: horizontal, height: 12)
+        if textContainerInset != target { textContainerInset = target }
+    }
+}
+
 struct NativeMarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     let isEditing: Bool
@@ -104,6 +116,7 @@ struct NativeMarkdownEditor: NSViewRepresentable {
     let mode: ShaleWritingMode
     let palette: EditorPalette
     let highContrast: Bool
+    var maxReadingWidth: CGFloat? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text)
@@ -125,7 +138,14 @@ struct NativeMarkdownEditor: NSViewRepresentable {
         editor.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         editor.textContainer?.widthTracksTextView = true
         scroll.documentView = editor
-        scroll.viewportChanged = { [weak editor] in editor?.schedulePresentation() }
+        let coordinator = context.coordinator
+        coordinator.maxReadingWidth = maxReadingWidth
+        editor.updateReadingInsets(viewportWidth: scroll.contentView.bounds.width, maxReadingWidth: maxReadingWidth)
+        scroll.viewportChanged = { [weak editor, weak coordinator] in
+            let width = editor?.enclosingScrollView?.contentView.bounds.width ?? 0
+            editor?.updateReadingInsets(viewportWidth: width, maxReadingWidth: coordinator?.maxReadingWidth)
+            editor?.schedulePresentation()
+        }
         editor.isRichText = false
         editor.importsGraphics = false
         editor.allowsUndo = true
@@ -133,13 +153,11 @@ struct NativeMarkdownEditor: NSViewRepresentable {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
         editor.isAutomaticLinkDetectionEnabled = false
-        editor.textContainerInset = NSSize(width: 12, height: 12)
         editor.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         editor.textColor = .textColor
         editor.setAccessibilityLabel("Markdown Editor")
         editor.string = text
         editor.delegate = context.coordinator
-        let coordinator = context.coordinator
         connection.toggle = { [weak editor, weak coordinator] task, renderedText in
             guard let editor, let coordinator else { return }
             coordinator.changes.enqueue(task, renderedText: renderedText)
@@ -171,12 +189,15 @@ struct NativeMarkdownEditor: NSViewRepresentable {
             editor.selectedRanges = ranges.map { NSValue(range: $0) }
             editor.schedulePresentation(caretMoved: true)
         }
+        context.coordinator.maxReadingWidth = maxReadingWidth
+        editor.updateReadingInsets(viewportWidth: scroll.contentView.bounds.width, maxReadingWidth: maxReadingWidth)
         editor.configure(mode: mode, palette: palette, highContrast: highContrast)
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         fileprivate let changes: EditorChanges
+        var maxReadingWidth: CGFloat?
 
         init(text: Binding<String>) {
             changes = EditorChanges(text: text)
@@ -215,6 +236,16 @@ struct NativeMarkdownEditor: NSViewRepresentable {
     }
 }
 #else
+private func updateReadingInsets(of editor: UITextView, maxReadingWidth: CGFloat?) {
+    let horizontal = EditorReadingLayout.horizontalInset(
+        viewportWidth: editor.bounds.width,
+        contentPadding: 12,
+        maxContentWidth: maxReadingWidth
+    )
+    let target = UIEdgeInsets(top: 12, left: horizontal, bottom: 12, right: horizontal)
+    if editor.textContainerInset != target { editor.textContainerInset = target }
+}
+
 struct NativeMarkdownEditor: UIViewRepresentable {
     @Binding var text: String
     let isEditing: Bool
@@ -222,6 +253,7 @@ struct NativeMarkdownEditor: UIViewRepresentable {
     let mode: ShaleWritingMode
     let palette: EditorPalette
     let highContrast: Bool
+    var maxReadingWidth: CGFloat? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text)
@@ -233,7 +265,6 @@ struct NativeMarkdownEditor: UIViewRepresentable {
         editor.keyboardDismissMode = .interactive
         editor.font = .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize, weight: .regular)
         editor.adjustsFontForContentSizeCategory = true
-        editor.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         editor.allowsEditingTextAttributes = false
         editor.smartQuotesType = .no
         editor.smartDashesType = .no
@@ -245,6 +276,12 @@ struct NativeMarkdownEditor: UIViewRepresentable {
         editor.delegate = context.coordinator
         connection.mobileEditor = editor
         let coordinator = context.coordinator
+        coordinator.maxReadingWidth = maxReadingWidth
+        updateReadingInsets(of: editor, maxReadingWidth: maxReadingWidth)
+        editor.viewportChanged = { [weak editor, weak coordinator] in
+            guard let editor else { return }
+            updateReadingInsets(of: editor, maxReadingWidth: coordinator?.maxReadingWidth)
+        }
         connection.toggle = { [weak editor, weak coordinator] task, renderedText in
             guard let editor, let coordinator else { return }
             coordinator.changes.enqueue(task, renderedText: renderedText)
@@ -271,12 +308,15 @@ struct NativeMarkdownEditor: UIViewRepresentable {
             editor.selectedRange = range
             editor.schedulePresentation(caretMoved: true)
         }
+        context.coordinator.maxReadingWidth = maxReadingWidth
+        updateReadingInsets(of: editor, maxReadingWidth: maxReadingWidth)
         editor.configure(mode: mode, palette: palette, highContrast: highContrast)
     }
 
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         fileprivate let changes: EditorChanges
+        var maxReadingWidth: CGFloat?
 
         init(text: Binding<String>) {
             changes = EditorChanges(text: text)
