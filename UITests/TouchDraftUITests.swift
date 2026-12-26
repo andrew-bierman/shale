@@ -140,6 +140,25 @@ final class TouchDraftUITests: XCTestCase {
         XCTAssertTrue(eventually { !app.buttons["Discard"].exists }, "Cancel should close the question.")
     }
 
+    /// Confirms the system file exporter.
+    @MainActor
+    private func saveWithExporter(in app: XCUIApplication) {
+        let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Move", "Export"])).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 20), "Save should present the system file exporter.")
+        tap(save, "The exporter's save button should be tappable.")
+        XCTAssertTrue(eventually(20) { !save.exists }, "The exporter should close after saving.")
+    }
+
+    /// Relaunches and checks that the window came back without asking about a leftover draft.
+    @MainActor
+    private func assertNoDraftAfterRelaunch(_ app: XCUIApplication, shows expected: String) -> XCUIApplication {
+        terminate(app)
+        let relaunched = launch()
+        assertEditor(in: relaunched, contains: expected, "The window should return to its file.")
+        XCTAssertFalse(relaunched.buttons["Discard"].waitForExistence(timeout: 3), "No draft should be left.")
+        return relaunched
+    }
+
     // MARK: - Untitled text
 
     @MainActor
@@ -168,17 +187,17 @@ final class TouchDraftUITests: XCTestCase {
     func testUntitledTextSurvivesRelaunchAndSavingItLeavesNoDraft() throws {
         var app = launch(reset: true)
         let typed = marker("Draft")
-        type(typed, in: app)
+        // The heading names the saved file.
+        type("# \(typed)", in: app)
         terminate(app)
 
         app = launch()
         assertEditor(in: app, contains: typed, "Untitled text should survive termination.")
 
         chooseFromMore("Save…", in: app)
-        let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Move", "Export"])).firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 20), "Save should present the system file exporter.")
-        tap(save, "The exporter's save button should be tappable.")
-        XCTAssertTrue(eventually(20) { !save.exists }, "The exporter should close after saving.")
+        saveWithExporter(in: app)
+        // Checked before anything else blanks the editor, which would remove a leftover draft.
+        app = assertNoDraftAfterRelaunch(app, shows: typed)
         openMore(in: app)
         XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 10), "The text should now belong to a file.")
         app.buttons["New Document"].tap()
@@ -217,6 +236,28 @@ final class TouchDraftUITests: XCTestCase {
         app.buttons["Discard"].tap()
         assertEditor(in: app, contains: "# Other File", "Discard should open the file.")
         XCTAssertFalse(diskText(file).contains(typed), "The discarded text must not reach the opened file.")
+        app = assertNoDraftAfterRelaunch(app, shows: "# Other File")
+    }
+
+    @MainActor
+    func testSavingFromTheQuestionSavesAndThenOpensTheFile() throws {
+        let file = try fixture("next.md", "# Next File\n")
+        var app = launch(reset: true)
+        let typed = marker("Asked")
+        type("# \(typed)", in: app)
+        terminate(app)
+
+        app = launch(opening: file)
+        assertLeaveDialog(in: app)
+        app.buttons["Save…"].tap()
+        saveWithExporter(in: app)
+        assertEditor(in: app, contains: "# Next File", "The waiting file should open after the save.")
+        app = assertNoDraftAfterRelaunch(app, shows: "# Next File")
+
+        chooseFromMore("Open Recent", in: app)
+        let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", typed)).firstMatch
+        tap(saved, "The saved text should be a recent file.")
+        assertEditor(in: app, contains: typed, "The saved file should hold the text.")
     }
 
     // MARK: - Recent files and window restore
