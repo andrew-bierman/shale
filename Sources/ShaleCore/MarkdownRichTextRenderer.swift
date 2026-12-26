@@ -15,6 +15,13 @@ private let exportItalic = UIFontDescriptor.SymbolicTraits.traitItalic
 private let exportBold = UIFontDescriptor.SymbolicTraits.traitBold
 #endif
 
+/// One stretch of paged output.
+enum PDFSegment {
+    case text(NSAttributedString)
+    case table(PDFTable, indent: CGFloat)
+    case figure(CGPDFPage, indent: CGFloat)
+}
+
 public struct MarkdownRichText: Sendable {
     public let rtf: Data
     public let plainText: String
@@ -34,19 +41,55 @@ public enum MarkdownRichTextRenderer {
     }
 
     static func attributedText(_ document: MarkdownExportDocument) -> NSAttributedString {
-        let text = NSMutableAttributedString()
-        append(document.blocks, to: text, indent: 0)
-        return text
+        let builder = Builder(figures: nil)
+        append(document.blocks, to: builder, indent: 0)
+        return builder.text
+    }
+
+    /// The same text for paged output, with tables and drawn diagrams set apart for their own layout.
+    static func segments(_ document: MarkdownExportDocument, figures: [String: Data]) -> [PDFSegment] {
+        let builder = Builder(figures: figures)
+        append(document.blocks, to: builder, indent: 0)
+        builder.flush()
+        return builder.segments
+    }
+
+    private final class Builder {
+        /// Nil for flowing text, where a table is lines of cells.
+        let figures: [String: Data]?
+        var text = NSMutableAttributedString()
+        var segments: [PDFSegment] = []
+
+        init(figures: [String: Data]?) {
+            self.figures = figures
+        }
+
+        func flush() {
+            guard text.length > 0 else { return }
+            segments.append(.text(text))
+            text = NSMutableAttributedString()
+        }
+
+        /// The diagram drawn for this block, when there is one that can be read.
+        func figure(language: String?, code: String) -> CGPDFPage? {
+            guard MarkdownExportDocument.isMermaid(language),
+                  let data = figures?[code],
+                  let provider = CGDataProvider(data: data as CFData),
+                  let page = CGPDFDocument(provider)?.page(at: 1),
+                  !page.getBoxRect(.mediaBox).isEmpty
+            else { return nil }
+            return page
+        }
     }
 
     private static func append(
         _ blocks: [MarkdownExportDocument.Block],
-        to text: NSMutableAttributedString,
+        to builder: Builder,
         indent: Int,
         marker: String? = nil
     ) {
         if blocks.isEmpty, let marker {
-            appendParagraph(NSAttributedString(string: marker), to: text, indent: indent)
+            appendParagraph(NSAttributedString(string: marker), to: builder.text, indent: indent)
             return
         }
 
@@ -64,31 +107,51 @@ public enum MarkdownRichTextRenderer {
                 spacing = 10
             case let .paragraph(content):
                 append(content, to: paragraph, attributes: [.font: ExportFont.systemFont(ofSize: 12)])
-            case let .codeBlock(_, code):
+            case let .codeBlock(language, code):
+                if let page = builder.figure(language: language, code: code) {
+                    if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
+                    builder.flush()
+                    builder.segments.append(.figure(page, indent: offset(of: contentIndent)))
+                    continue
+                }
                 paragraph.append(NSAttributedString(string: droppingFinalLineBreak(code), attributes: codeAttributes))
                 lineBreakMode = .byCharWrapping
             case let .blockQuote(children):
-                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: text, indent: indent) }
-                append(children, to: text, indent: contentIndent + 1)
+                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
+                append(children, to: builder, indent: contentIndent + 1)
+                continue
+            case let .alert(kind, children):
+                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
+                let title = NSAttributedString(
+                    string: kind.displayTitle, attributes: [.font: ExportFont.boldSystemFont(ofSize: 12)]
+                )
+                appendParagraph(title, to: builder.text, indent: contentIndent + 1, spacing: 4)
+                append(children, to: builder, indent: contentIndent + 1)
                 continue
             case let .unorderedList(items):
-                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: text, indent: indent) }
+                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
                 for item in items {
-                    append(item.blocks, to: text, indent: contentIndent, marker: listMarker(item, bullet: "•"))
+                    append(item.blocks, to: builder, indent: contentIndent, marker: listMarker(item, bullet: "•"))
                 }
                 continue
             case let .orderedList(start, items):
-                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: text, indent: indent) }
+                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
                 for (itemIndex, item) in items.enumerated() {
                     let (number, overflow) = start.addingReportingOverflow(UInt(itemIndex))
-                    append(item.blocks, to: text, indent: contentIndent, marker: listMarker(item, bullet: "\(overflow ? UInt.max : number)."))
+                    append(item.blocks, to: builder, indent: contentIndent, marker: listMarker(item, bullet: "\(overflow ? UInt.max : number)."))
                 }
                 continue
             case .thematicBreak:
                 paragraph.append(NSAttributedString(string: "—"))
             case let .rawHTML(html):
                 paragraph.append(NSAttributedString(string: droppingFinalLineBreak(html)))
-            case let .table(_, header, rows):
+            case let .table(alignments, header, rows):
+                if builder.figures != nil {
+                    if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
+                    builder.flush()
+                    builder.segments.append(.table(table(alignments, header, rows), indent: offset(of: contentIndent)))
+                    continue
+                }
                 // One line per row, one tab between cells.
                 for (rowIndex, row) in ([header] + rows).enumerated() {
                     if rowIndex > 0 { paragraph.append(NSAttributedString(string: "\n")) }
@@ -104,10 +167,39 @@ public enum MarkdownRichTextRenderer {
                 paragraph.insert(NSAttributedString(string: prefix + "\t"), at: 0)
             }
             appendParagraph(
-                paragraph, to: text, indent: contentIndent, hasMarker: prefix != nil,
+                paragraph, to: builder.text, indent: contentIndent, hasMarker: prefix != nil,
                 lineBreakMode: lineBreakMode, spacing: spacing
             )
         }
+    }
+
+    private static func table(
+        _ alignments: [MarkdownExportDocument.ColumnAlignment?],
+        _ header: [[MarkdownExportDocument.Inline]],
+        _ rows: [[[MarkdownExportDocument.Inline]]]
+    ) -> PDFTable {
+        PDFTable(rows: ([header] + rows).enumerated().map { rowIndex, row in
+            row.enumerated().map { column, cell in
+                let text = NSMutableAttributedString()
+                let font = rowIndex == 0 ? ExportFont.boldSystemFont(ofSize: 12) : ExportFont.systemFont(ofSize: 12)
+                append(cell, to: text, attributes: [.font: font])
+                let style = NSMutableParagraphStyle()
+                switch column < alignments.count ? alignments[column] : nil {
+                case .center: style.alignment = .center
+                case .right: style.alignment = .right
+                case .left, nil: style.alignment = .left
+                }
+                text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+                return text
+            }
+        })
+    }
+
+    private static let indentPerLevel: CGFloat = 22
+    private static let maximumIndentLevel = 8
+
+    private static func offset(of indent: Int) -> CGFloat {
+        CGFloat(min(indent, maximumIndentLevel)) * indentPerLevel
     }
 
     /// Block literals end with a line break the paragraph supplies itself. CRLF is one `Character`.
@@ -130,9 +222,7 @@ public enum MarkdownRichTextRenderer {
         spacing: CGFloat = 8
     ) {
         let style = NSMutableParagraphStyle()
-        let indentPerLevel: CGFloat = 22
-        let maximumIndentLevel = 8
-        style.headIndent = CGFloat(min(indent, maximumIndentLevel)) * indentPerLevel
+        style.headIndent = offset(of: indent)
         style.firstLineHeadIndent = hasMarker ? style.headIndent - indentPerLevel : style.headIndent
         if hasMarker {
             style.tabStops = [NSTextTab(textAlignment: .left, location: style.headIndent)]
@@ -191,8 +281,15 @@ public enum MarkdownRichTextRenderer {
             let font = attributes[.font] as? ExportFont ?? ExportFont.systemFont(ofSize: 12)
 
             switch inline {
-            case let .text(string), let .rawHTML(string), let .image(string):
+            case let .text(string), let .rawHTML(string):
                 appendText(string)
+            case let .image(alt, source):
+                // Exports never fetch images: keep the description, linked when the source is secure.
+                if let url = safeLink(source), url.scheme?.lowercased() == "https" {
+                    nested[.link] = url
+                    nested[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                }
+                text.append(NSAttributedString(string: alt, attributes: nested))
             case .softBreak:
                 appendText(" ")
             case .lineBreak:

@@ -53,10 +53,15 @@ public enum MarkdownHTMLRenderer {
             case let .orderedList(start, items):
                 let ordinal = start == 1 ? "" : " start=\"\(start)\""
                 return "<ol\(ordinal)>\n\(renderItems(items))\n</ol>"
-            case let .codeBlock(_, code):
-                return "<pre><code>\(escape(code))</code></pre>"
+            case let .codeBlock(language, code):
+                let source = "<pre><code>\(escape(code))</code></pre>"
+                guard MarkdownExportDocument.isMermaid(language) else { return source }
+                return "<figure>\n<figcaption>Mermaid diagram source</figcaption>\n\(source)\n</figure>"
             case let .blockQuote(blocks):
                 return "<blockquote>\n\(renderBlocks(blocks))\n</blockquote>"
+            case let .alert(kind, blocks):
+                let title = "<p><strong>\(kind.displayTitle)</strong></p>"
+                return "<blockquote class=\"alert\">\n\(title)\n\(renderBlocks(blocks))\n</blockquote>"
             case .thematicBreak:
                 return "<hr>"
             case let .rawHTML(html):
@@ -128,8 +133,13 @@ public enum MarkdownHTMLRenderer {
     private static func renderInline(_ content: [MarkdownExportDocument.Inline]) -> String {
         content.map { inline in
             switch inline {
-            case let .text(text), let .rawHTML(text), let .image(text):
+            case let .text(text), let .rawHTML(text):
                 return escape(text)
+            case let .image(alt, source):
+                guard let source, source.lowercased().hasPrefix("https:"), let href = safeDestination(source) else {
+                    return escape(alt)
+                }
+                return "<a href=\"\(escape(href))\">\(escape(alt))</a>"
             case let .emphasis(children):
                 return "<em>\(renderInline(children))</em>"
             case let .strong(children):
@@ -152,7 +162,7 @@ public enum MarkdownHTMLRenderer {
 
     private static func plainText(_ inline: MarkdownExportDocument.Inline) -> String {
         switch inline {
-        case let .text(text), let .rawHTML(text), let .image(text), let .code(text):
+        case let .text(text), let .rawHTML(text), let .image(text, _), let .code(text):
             return text
         case let .emphasis(children), let .strong(children), let .strikethrough(children), let .link(_, children):
             return children.map(plainText).joined()

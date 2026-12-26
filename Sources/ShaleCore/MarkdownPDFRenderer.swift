@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 
+/// Lays the export document out as PDF pages, block by block, with selectable Core Text.
 public enum MarkdownPDFRenderer {
     public enum ConversionError: LocalizedError {
         case invalidContext
@@ -15,38 +16,158 @@ public enum MarkdownPDFRenderer {
         }
     }
 
-    public static func render(_ document: MarkdownExportDocument) throws -> Data {
-        try render(document, pageSize: CGSize(width: 612, height: 792))
+    /// US Letter where the region measures in US units, A4 everywhere else.
+    public static func pageSize(for locale: Locale = .current) -> CGSize {
+        locale.measurementSystem == .us ? CGSize(width: 612, height: 792) : CGSize(width: 595, height: 842)
     }
 
-    static func render(_ document: MarkdownExportDocument, pageSize: CGSize) throws -> Data {
-        let text = MarkdownRichTextRenderer.attributedText(document)
+    /// - Parameter figures: single-page PDFs keyed by the diagram source they draw. A diagram
+    ///   without one appears as its source.
+    public static func render(
+        _ document: MarkdownExportDocument,
+        pageSize: CGSize? = nil,
+        figures: [String: Data] = [:]
+    ) throws -> Data {
         let data = NSMutableData()
-        var page = CGRect(origin: .zero, size: pageSize)
+        var page = CGRect(origin: .zero, size: pageSize ?? Self.pageSize())
         let metadata = [kCGPDFContextTitle as String: document.title] as CFDictionary
         guard let consumer = CGDataConsumer(data: data),
               let context = CGContext(consumer: consumer, mediaBox: &page, metadata)
         else { throw ConversionError.invalidContext }
 
-        let framesetter = CTFramesetterCreateWithAttributedString(text)
-        let pagePath = CGPath(rect: page.insetBy(dx: 48, dy: 48), transform: nil)
-        var offset = 0
-        repeat {
-            context.beginPDFPage(nil)
-            if offset < text.length {
-                let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), pagePath, nil)
-                let visible = CTFrameGetVisibleStringRange(frame)
-                guard visible.location == offset, visible.length > 0, visible.length <= text.length - offset else {
-                    context.endPDFPage()
-                    context.closePDF()
-                    throw ConversionError.paginationStalled
-                }
-                CTFrameDraw(frame, context)
-                offset += visible.length
+        let writer = PDFPageWriter(context: context, content: page.insetBy(dx: 48, dy: 48))
+        context.beginPDFPage(nil)
+        for segment in MarkdownRichTextRenderer.segments(document, figures: figures) {
+            switch segment {
+            case let .text(text):
+                try writer.write(text)
+            case let .table(table, indent):
+                try writer.write(table, indent: indent)
+            case let .figure(figure, indent):
+                writer.write(figure: figure, indent: indent)
             }
-            context.endPDFPage()
-        } while offset < text.length
+        }
+        context.endPDFPage()
         context.closePDF()
         return data as Data
+    }
+}
+
+/// Fills pages from the top down, starting new ones as needed.
+final class PDFPageWriter {
+    static let blockSpacing: CGFloat = 8
+
+    let context: CGContext
+    let content: CGRect
+    /// Top of the free space on the current page.
+    var y: CGFloat
+
+    init(context: CGContext, content: CGRect) {
+        self.context = context
+        self.content = content
+        y = content.maxY
+    }
+
+    var remaining: CGFloat { y - content.minY }
+    var isEmpty: Bool { y >= content.maxY }
+
+    func newPage() {
+        context.endPDFPage()
+        context.beginPDFPage(nil)
+        y = content.maxY
+    }
+
+    func write(_ text: NSAttributedString) throws {
+        let framesetter = CTFramesetterCreateWithAttributedString(text)
+        var offset = 0
+        while offset < text.length {
+            if remaining < 1, !isEmpty { newPage() }
+            let rect = CGRect(x: content.minX, y: content.minY, width: content.width, height: remaining)
+            let frame = CTFramesetterCreateFrame(
+                framesetter, CFRange(location: offset, length: 0), CGPath(rect: rect, transform: nil), nil
+            )
+            let visible = CTFrameGetVisibleStringRange(frame)
+            guard visible.location == offset, visible.length > 0, visible.length <= text.length - offset else {
+                if isEmpty { throw MarkdownPDFRenderer.ConversionError.paginationStalled }
+                newPage()
+                continue
+            }
+            let used = draw(frame, in: rect)
+            offset += visible.length
+            if offset < text.length {
+                newPage()
+            } else {
+                y -= used + Self.blockSpacing
+            }
+        }
+    }
+
+    /// Draws a diagram whole, scaled down to fit the page if it must be.
+    func write(figure: CGPDFPage, indent: CGFloat) {
+        let box = figure.getBoxRect(.mediaBox)
+        let scale = min(1, (content.width - indent) / box.width, content.height / box.height)
+        let height = box.height * scale
+        if height > remaining, !isEmpty { newPage() }
+        context.saveGState()
+        context.translateBy(x: content.minX + indent, y: y - height)
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: -box.minX, y: -box.minY)
+        context.drawPDFPage(figure)
+        context.restoreGState()
+        y -= height + Self.blockSpacing
+    }
+
+    /// Draws a frame with the decorations Core Text leaves out, and returns the height it used.
+    @discardableResult
+    func draw(_ frame: CTFrame, in rect: CGRect) -> CGFloat {
+        let lines = CTFrameGetLines(frame) as! [CTLine]
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+
+        var shading: [CGRect] = []
+        var strikes: [CGRect] = []
+        var links: [(URL, CGRect)] = []
+        var bottom = rect.height
+        for (line, origin) in zip(lines, origins) {
+            var lineDescent: CGFloat = 0
+            _ = CTLineGetTypographicBounds(line, nil, &lineDescent, nil)
+            bottom = origin.y - lineDescent
+            for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+                var ascent: CGFloat = 0
+                var descent: CGFloat = 0
+                let width = CGFloat(CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &ascent, &descent, nil))
+                var position = CGPoint.zero
+                CTRunGetPositions(run, CFRange(location: 0, length: 1), &position)
+                let bounds = CGRect(
+                    x: rect.minX + origin.x + position.x, y: rect.minY + origin.y - descent,
+                    width: width, height: ascent + descent
+                )
+                let attributes = CTRunGetAttributes(run) as NSDictionary
+                if attributes[NSAttributedString.Key.backgroundColor.rawValue] != nil {
+                    shading.append(bounds)
+                }
+                if attributes[NSAttributedString.Key.strikethroughStyle.rawValue] != nil {
+                    strikes.append(CGRect(x: bounds.minX, y: rect.minY + origin.y + ascent * 0.3, width: width, height: 0.8))
+                }
+                if let url = attributes[NSAttributedString.Key.link.rawValue] as? URL, url.scheme != nil {
+                    links.append((url, bounds))
+                }
+            }
+        }
+
+        context.saveGState()
+        context.setFillColor(gray: 0.93, alpha: 1)
+        context.fill(shading)
+        context.restoreGState()
+        context.textMatrix = .identity
+        CTFrameDraw(frame, context)
+        context.saveGState()
+        context.setFillColor(gray: 0, alpha: 1)
+        context.fill(strikes)
+        context.restoreGState()
+        for (url, bounds) in links {
+            context.setURL(url as CFURL, for: bounds)
+        }
+        return rect.height - max(0, bottom)
     }
 }
