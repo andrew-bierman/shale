@@ -11,9 +11,15 @@ private func copyFixture(into directory: URL) throws -> URL {
 }
 
 private func makeTestDirectory() throws -> URL {
-    let directory = FileManager.default.homeDirectoryForCurrentUser
+    let base: URL
+    #if os(macOS)
+    base = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".cache/shale/e2e-tests", isDirectory: true)
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    #else
+    base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        ?? FileManager.default.temporaryDirectory
+    #endif
+    let directory = base.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     return directory
 }
