@@ -157,6 +157,8 @@ struct SerializationHardeningTests {
                     switch decision {
                     case .unchanged:
                         #expect(incoming == current || incoming == last, "\(label)")
+                    case .ownWrite:
+                        Issue.record("Unexpected .ownWrite when isOwnWrite is false (\(label))")
                     case .reload(let text):
                         #expect(text == incoming, "\(label)")
                         #expect(current == last, "\(label)")
@@ -166,8 +168,6 @@ struct SerializationHardeningTests {
                         #expect(current != last, "\(label)")
                         #expect(incoming != current, "\(label)")
                         #expect(incoming != last, "\(label)")
-                    case .ownWrite(let text):
-                        Issue.record("Unexpected .ownWrite(\(text)) when isOwnWrite is false (\(label))")
                     }
                 }
             }

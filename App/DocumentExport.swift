@@ -2,6 +2,8 @@ import CoreTransferable
 import SwiftUI
 import UniformTypeIdentifiers
 import ShaleCore
+import MermaidRender
+import PDFKit
 #if os(macOS)
 import AppKit
 #else
@@ -17,16 +19,55 @@ enum DocumentExportFormat: Sendable {
 
     func render(_ document: MarkdownExportDocument) throws -> Data {
         switch self {
-        case .pdf: try MarkdownPDFRenderer.render(document)
+        case .pdf: try MarkdownPDFRenderer.render(document, figures: Self.figures(for: document))
         case .html: MarkdownHTMLRenderer.render(document)
         }
     }
+
+    /// The document's diagrams drawn light, for white paper. One that cannot be drawn has no entry.
+    private static func figures(for document: MarkdownExportDocument) -> [String: Data] {
+        document.mermaidSources.reduce(into: [:]) { figures, source in
+            figures[source] = MermaidRenderer.pdfData(source: source, theme: DiagramTheme(prefersDark: false))
+        }
+    }
+}
+
+/// Opens the system print screen, from the window that asked, on the same pages a PDF export holds.
+@MainActor
+enum DocumentPrinter {
+    #if os(macOS)
+    static func present(_ data: Data, title: String, in window: NSWindow) throws {
+        let info = NSPrintInfo.shared
+        guard let document = PDFDocument(data: data),
+              let operation = document.printOperation(for: info, scalingMode: .pageScaleDownToFit, autoRotate: true)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        operation.jobTitle = title
+        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+    #else
+    static func present(_ data: Data, title: String, from view: UIView) {
+        let controller = UIPrintInteractionController.shared
+        let info = UIPrintInfo(dictionary: nil)
+        info.jobName = title
+        info.outputType = .general
+        controller.printInfo = info
+        controller.printingItem = data
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // iPad anchors the print screen to a place.
+            controller.present(from: view.bounds, in: view, animated: true)
+        } else {
+            controller.present(animated: true)
+        }
+    }
+    #endif
 }
 
 struct DocumentExport: Transferable {
     let data: Data
     let format: DocumentExportFormat
     let basename: String
+    /// Send these pages to the printer instead of the share sheet.
+    var isForPrinting = false
 
     var filename: String { "\(basename).\(format.fileExtension)" }
 
@@ -121,11 +162,16 @@ struct DocumentShareAnchor: NSViewRepresentable {
         private var activeTransfer: Coordinator?
 
         func present(_ export: DocumentExport, from view: NSView?) {
-            guard let view, view.window?.isVisible == true else {
+            guard let view, let window = view.window, window.isVisible else {
                 finish(nil)
                 return
             }
             do {
+                if export.isForPrinting {
+                    try DocumentPrinter.present(export.data, title: export.basename, in: window)
+                    finish(nil)
+                    return
+                }
                 let file = try DocumentShareFile(data: export.data, filename: export.filename)
                 self.file = file
                 let picker = NSSharingServicePicker(items: [file.url])
@@ -200,6 +246,12 @@ struct DocumentShareAnchor: UIViewControllerRepresentable {
             guard presentedViewController == nil else {
                 isSharing = false
                 onCompletion(CocoaError(.fileWriteUnknown))
+                return
+            }
+            if export.isForPrinting {
+                DocumentPrinter.present(export.data, title: export.basename, from: view)
+                isSharing = false
+                onCompletion(nil)
                 return
             }
             do {

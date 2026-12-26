@@ -15,6 +15,7 @@ App Store and TestFlight links coming soon. To build from source, see [CONTRIBUT
 - Mermaid flowcharts, sequence, class, ER, and state diagrams, drawn natively via [MermaidKit](https://github.com/2389-research/MermaidKit).
 - GitHub-style preview via [Textual](https://github.com/gonzalezreal/textual): tables, code blocks with a Copy button, clickable checklists, `NOTE`/`TIP`/`WARNING` alerts, collapsible headings.
 - On iPhone and iPad: unsaved text is kept until you save or discard it, a window reopens its file, and More > Open Recent lists your last ten.
+- Print (`⌘P`) and export to PDF or HTML: tables with repeating headers, shaded code, working links, titled alerts and drawn Mermaid diagrams, on A4 or US Letter by region.
 - Four views (Preview, Edit, Split, Inline editor) plus Focus, Typewriter, and Zen writing modes.
 - On macOS: pin the window above everything, adjust transparency, hide the title bar, and preview Markdown in Finder with Quick Look.
 
@@ -28,6 +29,7 @@ App Store and TestFlight links coming soon. To build from source, see [CONTRIBUT
 | `⌥⌘R` | Snap Floating Window to Top-Right |
 | `⌥⌘B` | Toggle Title Bar (Pure Canvas) |
 | `⌥⌘[` / `⌥⌘]` | Fold / Unfold Section or Code Block |
+| `⌘P` | Print |
 | `⇧⌘P` | Command Palette |
 | `⇧⌘R` | Reload `~/.config/shale/config.json` |
 | `⌘,` | Settings |

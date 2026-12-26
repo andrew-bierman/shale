@@ -162,6 +162,7 @@ extension FocusedValues {
 }
 
 enum DocumentAction: Hashable, CaseIterable {
+    case print
     case savePDF
     case saveHTML
     case sharePDF
@@ -171,6 +172,7 @@ enum DocumentAction: Hashable, CaseIterable {
 
     var title: String {
         switch self {
+        case .print: "Print…"
         case .savePDF: "Save as PDF…"
         case .saveHTML: "Save as HTML…"
         case .sharePDF: "Share PDF…"
@@ -1468,6 +1470,8 @@ struct ContentView: View {
             #else
             showSettingsSheet = true
             #endif
+        case .printDocument:
+            perform(.print)
         }
     }
 
@@ -1499,6 +1503,8 @@ struct ContentView: View {
             } catch {
                 report(error)
             }
+        case .print:
+            runAfterFind { render(snapshot, as: .pdf, share: true, printing: true) }
         case .savePDF, .sharePDF:
             runAfterFind { render(snapshot, as: .pdf, share: action == .sharePDF) }
         case .saveHTML, .shareHTML:
@@ -1506,7 +1512,9 @@ struct ContentView: View {
         }
     }
 
-    private func render(_ snapshot: MarkdownExportSnapshot, as format: DocumentExportFormat, share: Bool) {
+    private func render(
+        _ snapshot: MarkdownExportSnapshot, as format: DocumentExportFormat, share: Bool, printing: Bool = false
+    ) {
         isRendering = true
         Task {
             defer { isRendering = false }
@@ -1514,7 +1522,9 @@ struct ContentView: View {
                 let data = try await Task.detached(priority: .userInitiated) {
                     try format.render(MarkdownExportDocument(snapshot: snapshot))
                 }.value
-                let result = DocumentExport(data: data, format: format, basename: snapshot.basename)
+                let result = DocumentExport(
+                    data: data, format: format, basename: snapshot.basename, isForPrinting: printing
+                )
                 if share {
                     shareExport = result
                 } else {
