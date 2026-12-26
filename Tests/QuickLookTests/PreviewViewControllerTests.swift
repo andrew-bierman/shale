@@ -24,7 +24,7 @@ final class PreviewViewControllerTests: XCTestCase {
         return url
     }
 
-    private func window(showing controller: NSViewController) -> NSWindow {
+    private func hostWindow(showing controller: NSViewController) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 720, height: 1200),
             styleMask: [.titled], backing: .buffered, defer: false
@@ -56,7 +56,7 @@ final class PreviewViewControllerTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("docs/fixtures/e2e-fixture.md")
         let controller = PreviewViewController()
-        let window = window(showing: controller)
+        let window = hostWindow(showing: controller)
         defer { window.close() }
         // SwiftUI builds its accessibility tree only once something asks for it.
         NSApplication.shared.perform(
@@ -79,7 +79,7 @@ final class PreviewViewControllerTests: XCTestCase {
 
     func testAwkwardFilesAllFinishInTime() async throws {
         let controller = PreviewViewController()
-        let window = window(showing: controller)
+        let window = hostWindow(showing: controller)
         defer { window.close() }
         let large = String(repeating: "A line of ordinary text.\n", count: 220_000)
         let cases: [(name: String, data: Data, expected: String, notice: String?)] = [
