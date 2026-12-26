@@ -430,10 +430,12 @@ final class NativeChromeUITests: XCTestCase {
 
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(eventually { !query.exists })
+        // Closing Find leaves no particular focus, so go back to the text as a user would.
+        editor.click()
         app.typeKey("z", modifierFlags: .command)
         XCTAssertTrue(
             eventually { (editor.value as? String)?.components(separatedBy: "needle").count == 3 },
-            "One undo should restore both matches."
+            "One undo should restore both matches. Editor: \(editor.value as? String ?? "none")"
         )
     }
 
@@ -442,18 +444,14 @@ final class NativeChromeUITests: XCTestCase {
         let (app, _) = try launchChrome(config: #"{"defaultViewMode":"Edit"}"#)
         let editor = identified("shale.sourceEditor", in: app)
         XCTAssertTrue(editor.waitForExistence(timeout: 8))
-        let toggle = { (title: String) in
-            app.descendants(matching: .any).matching(
-                NSPredicate(format: "(elementType == %d OR elementType == %d) AND (label == %@ OR title == %@)",
-                            XCUIElement.ElementType.checkBox.rawValue, XCUIElement.ElementType.switch.rawValue,
-                            title, title)
-            ).firstMatch
+        let toggle = { (identifier: String) in
+            app.descendants(matching: .any).matching(identifier: identifier).firstMatch
         }
 
         app.typeKey("f", modifierFlags: .command)
         let query = app.textFields["document-find-query"]
         XCTAssertTrue(query.waitForExistence(timeout: 5))
-        toggle("Regex").click()
+        toggle("document-find-regex").click()
         query.click()
         app.typeText("(")
         let status = app.staticTexts["document-find-status"]
@@ -472,7 +470,7 @@ final class NativeChromeUITests: XCTestCase {
         XCTAssertTrue(eventually { (editor.value as? String)?.contains("needneed") == true },
                       "$1 should insert the captured text.")
 
-        toggle("Literal replacement").click()
+        toggle("document-find-literal").click()
         XCTAssertTrue(eventually { app.buttons["Replace All"].isEnabled })
         app.buttons["Replace All"].click()
         XCTAssertTrue(eventually { (editor.value as? String)?.contains("$1$1") == true },

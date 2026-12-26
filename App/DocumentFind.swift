@@ -194,12 +194,14 @@ struct DocumentFindForm: View {
             Section("Options") {
                 Toggle("Match case", isOn: $find.caseSensitive)
                 Toggle("Regex", isOn: $find.regularExpression)
+                    .accessibilityIdentifier("document-find-regex")
             }
             Section {
                 TextField("Replace with", text: $find.replacement, prompt: Text("Replace with"))
                     .labelsHidden()
                 if find.regularExpression {
                     Toggle("Literal replacement", isOn: $find.literalReplacement)
+                        .accessibilityIdentifier("document-find-literal")
                 }
                 Button("Replace") { replace(false) }
                     .disabled(!find.canReplace(for: version))
