@@ -166,6 +166,8 @@ struct SerializationHardeningTests {
                         #expect(current != last, "\(label)")
                         #expect(incoming != current, "\(label)")
                         #expect(incoming != last, "\(label)")
+                    case .ownWrite:
+                        Issue.record("Unexpected .ownWrite when isOwnWrite is false (\(label))")
                     }
                 }
             }
