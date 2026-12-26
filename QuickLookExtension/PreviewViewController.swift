@@ -5,8 +5,8 @@ import ShaleCore
 
 @MainActor
 final class PreviewViewController: NSViewController, QLPreviewingController {
-    /// How much of a file is shown. More than this would make Finder wait.
-    static let byteLimit = 2 * 1024 * 1024
+    /// How much of a file is shown. More than this would make Finder wait on synchronous SwiftUI layout.
+    static let byteLimit = 128 * 1024
 
     private var hostingController: NSHostingController<OutlinePreview>?
     /// The text behind the preview on screen, notices included.
@@ -29,6 +29,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             contentPadding: 24,
             maxReadingWidth: nil,
             isEditable: false,
+            repairStreamingMarkdown: false,
             toggleTask: { _ in },
             reveal: { _, _ in }
         )
