@@ -3,6 +3,17 @@ import Testing
 
 @Suite("ExternalFileSyncPolicy")
 struct ExternalFileSyncPolicyTests {
+    @Test("An unverified baseline never reloads over the editor")
+    func unverifiedBaselineAsks() {
+        let decision = ExternalFileSyncPolicy.evaluate(
+            lastDiskText: "unsaved edit",
+            currentText: "unsaved edit",
+            incomingDiskText: "older disk text",
+            mayReload: false
+        )
+        #expect(decision == .conflict(diskText: "older disk text"))
+    }
+
     @Test("Reloads cleanly when editor has no local edits and disk changed")
     func reloadsCleanEditor() {
         let decision = ExternalFileSyncPolicy.evaluate(
@@ -39,5 +50,27 @@ struct ExternalFileSyncPolicyTests {
             incomingDiskText: "v1-agent-edit"
         )
         #expect(decision == .conflict(diskText: "v1-agent-edit"))
+    }
+
+    @Test("Shale's own save, with newer text in the editor, moves the baseline without a conflict")
+    func ownSaveWhileTyping() {
+        let decision = ExternalFileSyncPolicy.evaluate(
+            lastDiskText: "v1",
+            currentText: "v2 and more typing",
+            incomingDiskText: "v2",
+            isOwnWrite: true
+        )
+        #expect(decision == .ownWrite("v2"))
+    }
+
+    @Test("An outside write after Shale's, with unsaved edits, still conflicts")
+    func outsideWriteAfterOwnSave() {
+        let decision = ExternalFileSyncPolicy.evaluate(
+            lastDiskText: "v2",
+            currentText: "v2 local",
+            incomingDiskText: "v2 from an agent",
+            isOwnWrite: false
+        )
+        #expect(decision == .conflict(diskText: "v2 from an agent"))
     }
 }

@@ -50,6 +50,8 @@ public struct MarkdownDocument: FileDocument, Sendable, Equatable {
     public var utf8Data: Data { Data(text.utf8) }
 
     public func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: utf8Data)
+        let data = utf8Data
+        OwnWriteLedger.shared.record(data, for: identity)
+        return FileWrapper(regularFileWithContents: data)
     }
 }

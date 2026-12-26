@@ -94,7 +94,10 @@ final class MarkdownFile: UIDocument {
     }
 
     override func contents(forType typeName: String) throws -> Any {
-        contents.withLock { $0.utf8Data }
+        let document = contents.withLock { $0 }
+        let data = document.utf8Data
+        OwnWriteLedger.shared.record(data, for: document.identity)
+        return data
     }
 }
 
