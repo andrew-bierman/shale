@@ -93,6 +93,25 @@ public enum LayoutPolicy {
     /// Smallest offered width that can show two peer regions side by side.
     public static let minimumPeerSplitWidth: CGFloat = minimumSplitWidth
 
+    /// Smallest container width that keeps the outline sidebar beside a usable detail column:
+    /// the sidebar's ideal width plus a comfortable single-pane measure.
+    public static let minimumSidebarWorkspaceWidth: CGFloat = 700
+
+    /// Whether the outline sidebar can sit beside the detail without crushing it.
+    ///
+    /// Narrow regular-width containers (an iPhone Duo pane, a slim Stage Manager or Split View
+    /// window) show the detail alone and keep the outline one tap away. Compact stays with
+    /// `NavigationSplitView`'s own collapse, so it reports `false` here and never overrides it.
+    /// Non-finite or unmeasured (zero) widths report `true` so first layout keeps the default.
+    public static func showsSidebarAlongsideDetail(
+        containerWidth: CGFloat,
+        horizontalSizeClass: LayoutSizeClass = .regular
+    ) -> Bool {
+        guard horizontalSizeClass == .regular else { return false }
+        guard containerWidth.isFinite, containerWidth > 0 else { return true }
+        return containerWidth >= minimumSidebarWorkspaceWidth
+    }
+
     /// Compact vs. split presentation for two-pane navigation or workspace content.
     public static func layoutMode(for proposal: LayoutProposal) -> LayoutMode {
         showsSplitPanes(
