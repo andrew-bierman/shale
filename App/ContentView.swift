@@ -1402,7 +1402,9 @@ struct ContentView: View {
             }
             guard showFind, sourceVersion == version else { return }
             guard editorAccess.displays(source) else {
-                replacementMessage = "Show the editor and finish typing before replacing."
+                let message = "Show the editor and finish typing before replacing."
+                replacementMessage = message
+                AccessibilityNotification.Announcement(message).post()
                 return
             }
             replace(all, in: source)
@@ -1415,7 +1417,10 @@ struct ContentView: View {
         // FileDocument registers undo for this one binding change.
         document.text = (source as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
         refreshFind(startingAt: edit.range.location + edit.replacement.utf16.count)
-        replacementReport = (sourceVersion, count == 1 ? "Replaced 1 match" : "Replaced \(count) matches")
+        let message = count == 1 ? "Replaced 1 match" : "Replaced \(count) matches"
+        replacementReport = (sourceVersion, message)
+        // Posted here, so that VoiceOver also hears a result that reads the same as the last one.
+        AccessibilityNotification.Announcement(message).post()
     }
 
     private func showEditor() {

@@ -210,7 +210,6 @@ struct DocumentFindForm: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("document-find-message")
-                        .onAppear { AccessibilityNotification.Announcement(message).post() }
                 }
             } header: {
                 Text("Replacement")
