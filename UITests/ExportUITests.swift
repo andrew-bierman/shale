@@ -160,8 +160,13 @@ final class TouchExportUITests: XCTestCase {
         let more = app.navigationBars.buttons["More"]
         XCTAssertTrue(more.waitForExistence(timeout: 10))
         more.tap()
+        // On iPhone this sits below the fold of the menu, so scroll as a user would.
+        _ = app.buttons["Find & Replace…"].waitForExistence(timeout: 5)
         let share = app.buttons["Share & Export"]
-        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        for _ in 0..<3 where !(share.exists && share.isHittable) {
+            app.collectionViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(share.waitForExistence(timeout: 5), "The More menu should offer Share & Export.")
         share.tap()
         let print = app.buttons["Print…"]
         XCTAssertTrue(print.waitForExistence(timeout: 5), "Share & Export should offer Print.")
