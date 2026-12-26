@@ -45,6 +45,10 @@ private struct ShaleFindActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+private struct ShaleFindStepActionKey: FocusedValueKey {
+    typealias Value = (Int) -> Void
+}
+
 private struct ShaleCommandPaletteActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
@@ -103,6 +107,11 @@ extension FocusedValues {
     var shaleFindAction: (() -> Void)? {
         get { self[ShaleFindActionKey.self] }
         set { self[ShaleFindActionKey.self] = newValue }
+    }
+
+    var shaleFindStepAction: ((Int) -> Void)? {
+        get { self[ShaleFindStepActionKey.self] }
+        set { self[ShaleFindStepActionKey.self] = newValue }
     }
 
     var shaleCommandPaletteAction: (() -> Void)? {
@@ -287,6 +296,8 @@ struct ContentView: View {
     @State private var editorFocusRequest: UUID?
     @State private var reveal: SourceReveal?
     @State private var replacementMessage: String?
+    /// What the last replacement changed, shown until the text changes again.
+    @State private var replacementReport: (version: DocumentSourceVersion, message: String)?
     @State private var showCommandPalette = false
     @State private var pendingCommand: (command: DocumentCommand, version: DocumentSourceVersion)?
     @State private var restoreEditorFocus = false
@@ -575,6 +586,7 @@ struct ContentView: View {
             .focusedSceneValue(\.shaleViewMode, layoutSelection)
             .focusedSceneValue(\.shaleWritingMode, viewMode == .preview ? nil : writingModeSelection)
             .focusedSceneValue(\.shaleFindAction, openFind)
+            .focusedSceneValue(\.shaleFindStepAction, showFind ? { moveFind($0) } : nil)
             #if os(iOS)
             // View-level fallback so Cmd-F reaches openFind() even when UITextView is first responder
             // before @FocusedValue propagates to the scene CommandMenu on iPadOS.
@@ -1151,7 +1163,9 @@ struct ContentView: View {
     private var findForm: some View {
         DocumentFindForm(
             find: find, version: sourceVersion, focusRequest: findFocusRequest,
-            message: replacementMessage, move: moveFind, replace: replace, close: closeFind
+            message: replacementMessage
+                ?? (replacementReport?.version == sourceVersion ? replacementReport?.message : nil),
+            move: moveFind, replace: replace, close: closeFind
         )
     }
 
@@ -1370,6 +1384,7 @@ struct ContentView: View {
         find.invalidate()
         reveal = nil
         replacementMessage = nil
+        replacementReport = nil
     }
 
     private func refreshFind(startingAt offset: Int = 0, switchToEditor: Bool = true) {
@@ -1397,15 +1412,38 @@ struct ContentView: View {
     private func replace(_ all: Bool) {
         guard showFind, find.canReplace(for: sourceVersion) else { return }
         let source = document.text
-        guard editorAccess.displays(source) else {
-            replacementMessage = "Show the editor and finish typing before replacing."
-            showEditor()
+        guard !editorAccess.displays(source) else {
+            replace(all, in: source)
             return
         }
+        showEditor()
+        let version = sourceVersion
+        Task {
+            // The editor appears on a later pass when it was hidden.
+            for _ in 0..<40 where !editorAccess.displays(source) {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard showFind, sourceVersion == version else { return }
+            guard editorAccess.displays(source) else {
+                let message = "Show the editor and finish typing before replacing."
+                replacementMessage = message
+                AccessibilityNotification.Announcement(message).post()
+                return
+            }
+            replace(all, in: source)
+        }
+    }
+
+    private func replace(_ all: Bool, in source: String) {
+        let count = all ? find.matchCount : 1
         guard let edit = find.edit(source: source, version: sourceVersion, all: all) else { return }
         // FileDocument registers undo for this one binding change.
         document.text = (source as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
         refreshFind(startingAt: edit.range.location + edit.replacement.utf16.count)
+        let message = count == 1 ? "Replaced 1 match" : "Replaced \(count) matches"
+        replacementReport = (sourceVersion, message)
+        // Posted here, so that VoiceOver also hears a result that reads the same as the last one.
+        AccessibilityNotification.Announcement(message).post()
     }
 
     private func showEditor() {

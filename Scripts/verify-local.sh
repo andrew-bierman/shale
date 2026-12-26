@@ -174,6 +174,10 @@ run_ql_smoke() {
 
   local thumb_count
   thumb_count="$(find "$ql_out" -maxdepth 1 -type f | wc -l | tr -d ' ')"
+  if [[ "$thumb_count" -eq 0 ]]; then
+    echo "error: qlmanage produced no thumbnail" >&2
+    exit 1
+  fi
   echo "ok: qlmanage smoke finished (generated $thumb_count thumbnail file(s) in $ql_out)"
 }
 

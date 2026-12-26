@@ -213,8 +213,51 @@ struct OutlinePreview: View {
         }
     }
 
+    private static let maxLinesPerMarkdownChunk = 200
+
+    private static func markdownChunks(for source: String) -> [String] {
+        var lineCount = 1
+        for byte in source.utf8 where byte == UInt8(ascii: "\n") {
+            lineCount += 1
+            if lineCount > maxLinesPerMarkdownChunk { break }
+        }
+        guard lineCount > maxLinesPerMarkdownChunk else { return [source] }
+
+        let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
+        var chunks: [String] = []
+        var current: [Substring] = []
+        current.reserveCapacity(maxLinesPerMarkdownChunk)
+
+        for line in lines {
+            current.append(line)
+            let isBlank = line.allSatisfy(\.isWhitespace)
+            if current.count >= maxLinesPerMarkdownChunk || (current.count >= 120 && isBlank) {
+                chunks.append(current.joined(separator: "\n"))
+                current.removeAll(keepingCapacity: true)
+            }
+        }
+        if !current.isEmpty {
+            chunks.append(current.joined(separator: "\n"))
+        }
+        return chunks
+    }
+
     @ViewBuilder
     private func styledMarkdown(_ source: String) -> some View {
+        let chunks = Self.markdownChunks(for: source)
+        if chunks.count == 1 {
+            styledMarkdownChunk(chunks[0])
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(chunks.enumerated()), id: \.offset) { _, chunk in
+                    styledMarkdownChunk(chunk)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func styledMarkdownChunk(_ source: String) -> some View {
         if previewStyle == .gitHub {
             StructuredText(markdown: source, syntaxExtensions: [.math])
                 .textual.codeBlockStyle(ShaleGitHubCodeBlockStyle())
