@@ -383,6 +383,11 @@ private struct IOSDocumentRootView: View {
     }
 
     private func prepareWindow() {
+        // A reset also drops what scene storage held, so a later launch does not reopen it.
+        if !session.isPrepared, ProcessInfo.processInfo.environment["SHALE_RESET_CONFIG"] == "1" {
+            windowID = ""
+            storedFile = nil
+        }
         let stored = storedFile.flatMap { try? JSONDecoder().decode(RecentFile.self, from: $0) }
         let id = session.prepare(savedID: windowID, restoresFile: stored != nil).uuidString
         if windowID != id { windowID = id }

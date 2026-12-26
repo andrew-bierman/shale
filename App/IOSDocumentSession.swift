@@ -156,8 +156,10 @@ final class IOSDocumentSession {
     private static let drafts = DraftStore(
         directory: URL.applicationSupportDirectory.appending(path: "Drafts", directoryHint: .isDirectory)
     )
-    /// Draft identifiers held by this process's windows, which no other window may adopt.
-    private static var liveWindows: Set<UUID> = []
+    private struct WindowClaim { weak var session: IOSDocumentSession? }
+    /// Which session holds each draft identifier. A closed window's session goes away, which
+    /// frees its draft for another window.
+    private static var claims: [UUID: WindowClaim] = [:]
     private static var didPrepareDrafts = false
 
     var document = MarkdownDocument() {
@@ -192,6 +194,8 @@ final class IOSDocumentSession {
     @ObservationIgnored private var activeSaveTask: Task<Bool, Never>?
     @ObservationIgnored private var isTransitioning = false
     @ObservationIgnored private var windowID: UUID?
+    @ObservationIgnored private var draftWriteFailed = false
+    var isPrepared: Bool { windowID != nil }
     @ObservationIgnored private var restoreTask: Task<Void, Never>?
 
     var suggestedFilename: String {
@@ -210,16 +214,17 @@ final class IOSDocumentSession {
                 try? Self.drafts.deleteAll()
             }
         }
-        let saved = UUID(uuidString: savedID).flatMap { Self.liveWindows.contains($0) ? nil : $0 }
+        let live = Set(Self.claims.filter { $0.value.session != nil }.keys)
+        let saved = UUID(uuidString: savedID).flatMap { live.contains($0) ? nil : $0 }
         let id = saved ?? UUID()
         var kept = saved.flatMap(Self.drafts.text(for:))
-        // Only the first window of a launch picks up a draft nobody claims: later windows are ones
-        // the person just opened, or restored ones that will ask for their own.
-        if kept == nil, !restoresFile, Self.liveWindows.isEmpty {
-            kept = Self.drafts.adoptNewestDraft(as: id)
+        // A new window picks up a draft no window holds, such as one left by a closed window. A
+        // restored window does so only when it is the first: others will ask for their own.
+        if kept == nil, !restoresFile, saved == nil || live.isEmpty {
+            kept = Self.drafts.adoptNewestDraft(as: id, excluding: live)
         }
         windowID = id
-        Self.liveWindows.insert(id)
+        Self.claims[id] = WindowClaim(session: self)
         if let kept, file == nil, document.text.isEmpty {
             document = MarkdownDocument(text: kept)
         }
@@ -398,8 +403,17 @@ final class IOSDocumentSession {
 
     private func writeDraft() {
         guard file == nil, let windowID else { return }
-        // A failed write leaves the text in the editor, and the next change tries again.
-        try? Self.drafts.write(document.text, for: windowID)
+        do {
+            try Self.drafts.write(document.text, for: windowID)
+            draftWriteFailed = false
+        } catch {
+            // The text stays in the editor and the next change tries again. Said once, not on
+            // every pause in typing.
+            if !draftWriteFailed {
+                errorMessage = "Shale couldn’t keep a copy of this text. Save it to a file so it isn’t lost."
+            }
+            draftWriteFailed = true
+        }
     }
 
     private func deleteDraft() {
