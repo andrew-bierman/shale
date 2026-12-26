@@ -145,7 +145,9 @@ struct ShaleSettingsView: View {
                     Text("Files & Window")
                 } footer: {
                     // Says why the config file is being left alone (unreadable, malformed, unwritable).
-                    if let status = ShaleConfigStore.shared.lastStatusMessage {
+                    // Routine notes ("Reloaded 10:42") are left out: iOS has no config-file row to
+                    // attach them to, so here they would read as a stray timestamp.
+                    if let status = ShaleConfigStore.shared.problemStatusMessage {
                         Text(status)
                             .accessibilityIdentifier("shale.settings.configStatus")
                     }
