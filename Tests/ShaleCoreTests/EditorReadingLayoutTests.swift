@@ -15,7 +15,10 @@ import Testing
 
 @Test func readingInsetCentersWideViewportsOnTheMeasure() {
     // iPhone Duo inner display / iPad landscape / resizable Mac window widths.
-    #expect(EditorReadingLayout.horizontalInset(viewportWidth: 1024, contentPadding: 24, maxContentWidth: 980) == 22)
+    // 1024 - 48 padding = 976, already under the 980 measure, so keep padding.
+    #expect(EditorReadingLayout.horizontalInset(viewportWidth: 1024, contentPadding: 24, maxContentWidth: 980) == 24)
+    // 1080 - 48 = 1032 > 980, so center with 50 pt on each side to land on 980.
+    #expect(EditorReadingLayout.horizontalInset(viewportWidth: 1080, contentPadding: 24, maxContentWidth: 980) == 50)
     #expect(EditorReadingLayout.horizontalInset(viewportWidth: 1200, contentPadding: 24, maxContentWidth: 680) == 260)
     #expect(EditorReadingLayout.horizontalInset(viewportWidth: 1366, contentPadding: 24, maxContentWidth: 820) == 273)
     #expect(EditorReadingLayout.horizontalInset(viewportWidth: 2000, contentPadding: 16, maxContentWidth: 680) == 660)
