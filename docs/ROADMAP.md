@@ -13,6 +13,7 @@ Shale targets OpenMark-class Markdown viewing and editing parity across **macOS*
 ### M1 — Foundation (Scaffold)
 - `MarkdownDocument` (`FileDocument` for `.md` / `.markdown`)
 - In-place saving on every platform: `DocumentGroup` on macOS; coordinated `UIDocument` autosave, `⌘S`, and Save for untitled documents on iOS / iPadOS
+- Kept drafts for untitled text, recent files, and window restore on iOS / iPadOS
 - `OutlineParser` (heading hierarchy `#`..`######` with slugs & line numbers)
 - `TaskListEditor` (non-destructive `- [ ]` / `- [x]` checkbox toggling)
 - `AlertParser` (GitHub-style `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`)
