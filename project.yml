@@ -148,7 +148,33 @@ targets:
         SWIFT_STRICT_CONCURRENCY: complete
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Shale
+  ShaleQuickLookTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Tests/QuickLookTests
+      - path: QuickLookExtension/PreviewViewController.swift
+      - path: App/OutlinePreview.swift
+      - path: App/ShaleCodeBlockStyle.swift
+    dependencies:
+      - package: ShaleCore
+      - package: Textual
+      - package: MermaidKit
+        product: MermaidRender
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.shale.quicklooktests
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
+  ShaleQuickLookTests:
+    build:
+      targets:
+        ShaleQuickLookTests: [test]
+    test:
+      targets:
+        - ShaleQuickLookTests
   Shale:
     build:
       targets:
