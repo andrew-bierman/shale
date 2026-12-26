@@ -195,6 +195,10 @@ final class ShaleUITests: XCTestCase {
         }
         XCTAssertTrue(saved, "Cmd-S should persist '## Added by E2E' to fixture.md on disk.")
 
+        // An outside write inside the watcher's 150ms debounce hides the save from it, and Shale
+        // then asks rather than guess. Let it see the save first.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+
         let updatedText = try String(contentsOf: fixtureURL, encoding: .utf8) + "\n## External Reload Heading\n"
         try Data(updatedText.utf8).write(to: fixtureURL, options: .atomic)
 

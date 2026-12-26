@@ -23,7 +23,7 @@ final class MacFileSafetyUITests: XCTestCase {
     // MARK: - Helpers
 
     @MainActor
-    private func launch() throws -> (app: XCUIApplication, file: URL, editor: XCUIElement) {
+    private func launch(watchDebounceMS: Int? = nil) throws -> (app: XCUIApplication, file: URL, editor: XCUIElement) {
         let dir = try XCTUnwrap(testDirectory)
         let file = dir.appendingPathComponent("safety.md")
         let config = dir.appendingPathComponent("config.json")
@@ -33,6 +33,7 @@ final class MacFileSafetyUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["SHALE_OPEN_FILE"] = file.path
         app.launchEnvironment["SHALE_CONFIG_PATH"] = config.path
+        if let watchDebounceMS { app.launchEnvironment["SHALE_WATCH_DEBOUNCE_MS"] = String(watchDebounceMS) }
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20), "Shale should launch into the foreground.")
 
@@ -118,15 +119,16 @@ final class MacFileSafetyUITests: XCTestCase {
 
     @MainActor
     func testSavingAndTypingOnRaisesNoConflict() throws {
-        let (app, file, editor) = try launch()
+        // The watcher looks two seconds after a save, when more typing is certainly in the editor.
+        let (app, file, editor) = try launch(watchDebounceMS: 2000)
         var typed = ""
         for round in 1...10 {
             app.typeText("s\(round) ")
             app.typeKey("s", modifierFlags: .command)
             app.typeText("t\(round) ")
             typed += "s\(round) t\(round) "
-            // Longer than the watcher's debounce, so it has looked at the save.
-            pause(0.5)
+            // Longer than the debounce above, so the watcher has looked at the save.
+            pause(2.5)
             XCTAssertFalse(keepLocalButton(in: app).exists, "Round \(round): Shale's own save is not an outside change.")
             XCTAssertFalse(app.buttons["Save Anyway"].exists, "Round \(round): no system question either.")
         }

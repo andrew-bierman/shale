@@ -19,6 +19,10 @@ final class DocumentFileWatcher {
     private var documentIDProvider: (() -> UUID)?
     private var onReload: ((String) -> Void)?
     private var alwaysAsk = false
+    /// How long the file must be quiet before it is read. UI tests lengthen it, so that typing
+    /// reliably lands between a save and the look at the disk.
+    private static let debounce: Duration = ProcessInfo.processInfo.environment["SHALE_WATCH_DEBOUNCE_MS"]
+        .flatMap { Int($0) }.map { .milliseconds($0) } ?? .milliseconds(150)
 
     func configure(
         url: URL?,
@@ -137,7 +141,7 @@ final class DocumentFileWatcher {
     private func scheduleCheck() {
         debounceTask?.cancel()
         debounceTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
+            try? await Task.sleep(for: Self.debounce)
             guard !Task.isCancelled else { return }
             await self?.checkDisk()
         }
