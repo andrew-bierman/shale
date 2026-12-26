@@ -145,8 +145,10 @@ jobs:
           STATUS=0
           xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS,arch=arm64' -jobs 3 \
             -xcconfig "$XCCONFIG" \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 120 \
-            -only-testing:ShaleUITests/MacEditorProbeUITests \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 180 \
+            -only-testing:ShaleUITests/MacEditorInputUITests \
+            -only-testing:ShaleUITests/MacConfigHoldUITests \
+            -only-testing:ShaleUITests/MacInlineUndoUITests \
             test || STATUS=$?
           kill "$SAMPLER" 2>/dev/null || true
           echo "=== samples: time, footprint, main-thread hosting-layout frames, ShaleApp.body frames"

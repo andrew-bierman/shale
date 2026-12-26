@@ -230,13 +230,8 @@ struct InlineMarkdownEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let editor = scroll.documentView as? InlineMacTextView else { return }
         access.view = editor
-        if ShaleDiagnostics.has("guardSetters") {
-            if editor.isEditable != isEditable { editor.isEditable = isEditable }
-            if !editor.isSelectable { editor.isSelectable = true }
-        } else {
-            editor.isEditable = isEditable
-            editor.isSelectable = true
-        }
+        editor.isEditable = isEditable
+        editor.isSelectable = true
         context.coordinator.text = $text
 
         let savedScrollOrigin: NSPoint?

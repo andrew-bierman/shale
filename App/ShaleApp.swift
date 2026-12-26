@@ -28,11 +28,13 @@ final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
 }
 #endif
 
-@main
-struct ShaleApp: App {
-    #if os(macOS)
-    @NSApplicationDelegateAdaptor(ShaleAppDelegate.self) private var appDelegate
-    #endif
+/// The menu commands, and the only place that reads the focused scene values.
+///
+/// These must not live on `ShaleApp`. A window publishes fresh closures for them on every body
+/// pass, and a `@FocusedValue` on the `App` makes each change re-run `ShaleApp.body`, which rebuilds
+/// the window content, which publishes fresh closures again. On macOS that loop never settles once
+/// an editor has focus and the app stops responding (issue #82).
+private struct ShaleCommands: Commands {
     @FocusedValue(\.documentActions) private var documentActions
     @FocusedValue(\.shaleViewMode) private var viewMode
     @FocusedValue(\.shaleWritingMode) private var writingMode
@@ -49,6 +51,187 @@ struct ShaleApp: App {
     @FocusedValue(\.shaleToggleSidebarAction) private var toggleSidebarAction
     @FocusedValue(\.shaleSaveAction) private var saveAction
 
+    var body: some Commands {
+        #if os(macOS)
+        CommandGroup(after: .saveItem) {
+            ForEach(DocumentAction.allCases, id: \.self) { action in
+                if action == .copyFormatted { Divider() }
+                Button(action.title) { documentActions?.run(action) }
+                    .disabled(documentActions?.canRun != true)
+            }
+            Divider()
+            Button("Reload Config") {
+                ShaleConfigStore.shared.reloadFromDisk()
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+        }
+        #else
+        CommandGroup(replacing: .saveItem) {
+            Button("Save") {
+                saveAction?()
+            }
+            .keyboardShortcut("s", modifiers: .command)
+            .disabled(saveAction == nil)
+        }
+        #endif
+
+        #if os(macOS)
+        CommandGroup(after: .textEditing) {
+            Button("Find & Replace…") {
+                findAction?()
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .disabled(findAction == nil)
+        }
+        #endif
+
+        CommandMenu("View") {
+            Button("Preview Only") {
+                viewMode?.wrappedValue = .preview
+            }
+            .keyboardShortcut("1", modifiers: .command)
+            .disabled(viewMode == nil)
+
+            Button("Edit Only") {
+                viewMode?.wrappedValue = .edit
+            }
+            .keyboardShortcut("2", modifiers: .command)
+            .disabled(viewMode == nil)
+
+            Button("Split View") {
+                viewMode?.wrappedValue = .split
+            }
+            .keyboardShortcut("3", modifiers: .command)
+            .disabled(viewMode == nil)
+
+            Button("Inline Editor") {
+                viewMode?.wrappedValue = .inline
+            }
+            .keyboardShortcut("4", modifiers: .command)
+            .disabled(viewMode == nil)
+
+            Menu("Writing Mode") {
+                ForEach(ShaleWritingMode.allCases) { mode in
+                    Button(mode.rawValue) {
+                        writingMode?.wrappedValue = mode
+                    }
+                }
+            }
+            .disabled(writingMode == nil)
+
+            Divider()
+
+            #if os(macOS)
+            Button("Float Above Windows") {
+                toggleFloatingAction?()
+            }
+            .keyboardShortcut("f", modifiers: [.command, .option])
+            .disabled(toggleFloatingAction == nil)
+
+            Button("Snap to Top-Right") {
+                snapTopRightAction?()
+            }
+            .keyboardShortcut("r", modifiers: [.command, .option])
+            .disabled(snapTopRightAction == nil)
+
+            Button("Toggle Title Bar") {
+                toggleTitleBarAction?()
+            }
+            .keyboardShortcut("b", modifiers: [.command, .option])
+            .disabled(toggleTitleBarAction == nil)
+
+            Button("Toggle Outline Sidebar") {
+                toggleSidebarAction?()
+            }
+            .keyboardShortcut("s", modifiers: [.command, .option])
+            .disabled(toggleSidebarAction == nil)
+
+            Divider()
+            #endif
+
+            #if !os(macOS)
+            Button("Find & Replace…") {
+                findAction?()
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .disabled(findAction == nil)
+            #endif
+
+            Button("Command Palette…") {
+                commandPaletteAction?()
+            }
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+            .disabled(commandPaletteAction == nil)
+
+            Divider()
+
+            Button("Fold / Collapse") {
+                toggleFoldAction?()
+            }
+            .keyboardShortcut("[", modifiers: [.command, .option])
+            .disabled(toggleFoldAction == nil)
+
+            Button("Fold All Code Blocks") {
+                foldCodeBlocksAction?()
+            }
+            .disabled(foldCodeBlocksAction == nil)
+
+            Button("Unfold / Expand All") {
+                unfoldAllAction?()
+            }
+            .keyboardShortcut("]", modifiers: [.command, .option])
+            .disabled(unfoldAllAction == nil)
+        }
+
+        CommandMenu("Format") {
+            Button("Bold") { inlineFormatAction?(.bold) }
+                .keyboardShortcut("b", modifiers: .command)
+                .disabled(inlineFormatAction == nil)
+            Button("Italic") { inlineFormatAction?(.italic) }
+                .keyboardShortcut("i", modifiers: .command)
+                .disabled(inlineFormatAction == nil)
+            Button("Strikethrough") { inlineFormatAction?(.strikethrough) }
+                .keyboardShortcut("x", modifiers: [.command, .shift])
+                .disabled(inlineFormatAction == nil)
+            Button("Inline Code") { inlineFormatAction?(.inlineCode) }
+                .keyboardShortcut("e", modifiers: .command)
+                .disabled(inlineFormatAction == nil)
+            Button("Link") { inlineFormatAction?(.link) }
+                .keyboardShortcut("k", modifiers: .command)
+                .disabled(inlineFormatAction == nil)
+            Button("Quote") { inlineFormatAction?(.blockquote) }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .disabled(inlineFormatAction == nil)
+
+            Divider()
+
+            Button("Heading 1") { inlineFormatAction?(.heading(1)) }
+                .keyboardShortcut("1", modifiers: [.command, .option])
+                .disabled(inlineFormatAction == nil)
+            Button("Heading 2") { inlineFormatAction?(.heading(2)) }
+                .keyboardShortcut("2", modifiers: [.command, .option])
+                .disabled(inlineFormatAction == nil)
+            Button("Heading 3") { inlineFormatAction?(.heading(3)) }
+                .keyboardShortcut("3", modifiers: [.command, .option])
+                .disabled(inlineFormatAction == nil)
+            Button("Plain Text") { inlineFormatAction?(.heading(0)) }
+                .keyboardShortcut("0", modifiers: [.command, .option])
+                .disabled(inlineFormatAction == nil)
+
+            Divider()
+
+            Button("Toggle Format Menu") { toggleFormattingBar?() }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(toggleFormattingBar == nil)
+        }
+    }
+}
+
+@main
+struct ShaleApp: App {
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(ShaleAppDelegate.self) private var appDelegate
+    #endif
     init() {
         ShaleConfigStore.shared.start()
     }
@@ -68,180 +251,7 @@ struct ShaleApp: App {
 
     var body: some Scene {
         primaryScene
-        .commands {
-            #if os(macOS)
-            CommandGroup(after: .saveItem) {
-                ForEach(DocumentAction.allCases, id: \.self) { action in
-                    if action == .copyFormatted { Divider() }
-                    Button(action.title) { documentActions?.run(action) }
-                        .disabled(documentActions?.canRun != true)
-                }
-                Divider()
-                Button("Reload Config") {
-                    ShaleConfigStore.shared.reloadFromDisk()
-                }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-            }
-            #else
-            CommandGroup(replacing: .saveItem) {
-                Button("Save") {
-                    saveAction?()
-                }
-                .keyboardShortcut("s", modifiers: .command)
-                .disabled(saveAction == nil)
-            }
-            #endif
-
-            #if os(macOS)
-            CommandGroup(after: .textEditing) {
-                Button("Find & Replace…") {
-                    findAction?()
-                }
-                .keyboardShortcut("f", modifiers: .command)
-                .disabled(findAction == nil)
-            }
-            #endif
-
-            CommandMenu("View") {
-                Button("Preview Only") {
-                    viewMode?.wrappedValue = .preview
-                }
-                .keyboardShortcut("1", modifiers: .command)
-                .disabled(viewMode == nil)
-
-                Button("Edit Only") {
-                    viewMode?.wrappedValue = .edit
-                }
-                .keyboardShortcut("2", modifiers: .command)
-                .disabled(viewMode == nil)
-
-                Button("Split View") {
-                    viewMode?.wrappedValue = .split
-                }
-                .keyboardShortcut("3", modifiers: .command)
-                .disabled(viewMode == nil)
-
-                Button("Inline Editor") {
-                    viewMode?.wrappedValue = .inline
-                }
-                .keyboardShortcut("4", modifiers: .command)
-                .disabled(viewMode == nil)
-
-                Menu("Writing Mode") {
-                    ForEach(ShaleWritingMode.allCases) { mode in
-                        Button(mode.rawValue) {
-                            writingMode?.wrappedValue = mode
-                        }
-                    }
-                }
-                .disabled(writingMode == nil)
-
-                Divider()
-
-                #if os(macOS)
-                Button("Float Above Windows") {
-                    toggleFloatingAction?()
-                }
-                .keyboardShortcut("f", modifiers: [.command, .option])
-                .disabled(toggleFloatingAction == nil)
-
-                Button("Snap to Top-Right") {
-                    snapTopRightAction?()
-                }
-                .keyboardShortcut("r", modifiers: [.command, .option])
-                .disabled(snapTopRightAction == nil)
-
-                Button("Toggle Title Bar") {
-                    toggleTitleBarAction?()
-                }
-                .keyboardShortcut("b", modifiers: [.command, .option])
-                .disabled(toggleTitleBarAction == nil)
-
-                Button("Toggle Outline Sidebar") {
-                    toggleSidebarAction?()
-                }
-                .keyboardShortcut("s", modifiers: [.command, .option])
-                .disabled(toggleSidebarAction == nil)
-
-                Divider()
-                #endif
-
-                #if !os(macOS)
-                Button("Find & Replace…") {
-                    findAction?()
-                }
-                .keyboardShortcut("f", modifiers: .command)
-                .disabled(findAction == nil)
-                #endif
-
-                Button("Command Palette…") {
-                    commandPaletteAction?()
-                }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
-                .disabled(commandPaletteAction == nil)
-
-                Divider()
-
-                Button("Fold / Collapse") {
-                    toggleFoldAction?()
-                }
-                .keyboardShortcut("[", modifiers: [.command, .option])
-                .disabled(toggleFoldAction == nil)
-
-                Button("Fold All Code Blocks") {
-                    foldCodeBlocksAction?()
-                }
-                .disabled(foldCodeBlocksAction == nil)
-
-                Button("Unfold / Expand All") {
-                    unfoldAllAction?()
-                }
-                .keyboardShortcut("]", modifiers: [.command, .option])
-                .disabled(unfoldAllAction == nil)
-            }
-
-            CommandMenu("Format") {
-                Button("Bold") { inlineFormatAction?(.bold) }
-                    .keyboardShortcut("b", modifiers: .command)
-                    .disabled(inlineFormatAction == nil)
-                Button("Italic") { inlineFormatAction?(.italic) }
-                    .keyboardShortcut("i", modifiers: .command)
-                    .disabled(inlineFormatAction == nil)
-                Button("Strikethrough") { inlineFormatAction?(.strikethrough) }
-                    .keyboardShortcut("x", modifiers: [.command, .shift])
-                    .disabled(inlineFormatAction == nil)
-                Button("Inline Code") { inlineFormatAction?(.inlineCode) }
-                    .keyboardShortcut("e", modifiers: .command)
-                    .disabled(inlineFormatAction == nil)
-                Button("Link") { inlineFormatAction?(.link) }
-                    .keyboardShortcut("k", modifiers: .command)
-                    .disabled(inlineFormatAction == nil)
-                Button("Quote") { inlineFormatAction?(.blockquote) }
-                    .keyboardShortcut("b", modifiers: [.command, .shift])
-                    .disabled(inlineFormatAction == nil)
-
-                Divider()
-
-                Button("Heading 1") { inlineFormatAction?(.heading(1)) }
-                    .keyboardShortcut("1", modifiers: [.command, .option])
-                    .disabled(inlineFormatAction == nil)
-                Button("Heading 2") { inlineFormatAction?(.heading(2)) }
-                    .keyboardShortcut("2", modifiers: [.command, .option])
-                    .disabled(inlineFormatAction == nil)
-                Button("Heading 3") { inlineFormatAction?(.heading(3)) }
-                    .keyboardShortcut("3", modifiers: [.command, .option])
-                    .disabled(inlineFormatAction == nil)
-                Button("Plain Text") { inlineFormatAction?(.heading(0)) }
-                    .keyboardShortcut("0", modifiers: [.command, .option])
-                    .disabled(inlineFormatAction == nil)
-
-                Divider()
-
-                Button("Toggle Format Menu") { toggleFormattingBar?() }
-                    .keyboardShortcut("t", modifiers: [.command, .option])
-                    .disabled(toggleFormattingBar == nil)
-            }
-        }
+        .commands { ShaleCommands() }
 
         #if os(macOS)
         Settings {
