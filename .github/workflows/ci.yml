@@ -138,7 +138,8 @@ jobs:
             for I in $(seq 1 60); do
               sleep 15
               PID=$(pgrep -x Shale | head -1)
-              [ -n "$PID" ] && sample "$PID" 2 -file "$SAMPLES/sample-$(printf '%02d' "$I").txt" >/dev/null 2>&1
+              # "|| true": the app quits between tests, and a failed sample must not end the loop.
+              [ -n "$PID" ] && sample "$PID" 2 -file "$SAMPLES/sample-$(printf '%02d' "$I").txt" >/dev/null 2>&1 || true
             done
           ) &
           SAMPLER=$!
