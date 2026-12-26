@@ -168,8 +168,6 @@ struct SerializationHardeningTests {
                         #expect(current != last, "\(label)")
                         #expect(incoming != current, "\(label)")
                         #expect(incoming != last, "\(label)")
-                    case .ownWrite(let text):
-                        Issue.record("Unexpected .ownWrite(\(text)) when isOwnWrite is false (\(label))")
                     }
                 }
             }
