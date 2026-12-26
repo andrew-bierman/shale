@@ -141,12 +141,12 @@ for target in "${TARGET_LIST[@]}"; do
 JSON
     xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" >/dev/null 2>&1 || true
     xcrun simctl ui "${UDID}" appearance "${appearance}" >/dev/null 2>&1 || true
-    sleep 0.5
+    sleep 1
     SIMCTL_CHILD_SHALE_RESET_CONFIG=1 \
     SIMCTL_CHILD_SHALE_CONFIG_PATH="${cfg}" \
     SIMCTL_CHILD_SHALE_OPEN_FILE="${DOC_PATH}" \
       xcrun simctl launch "${UDID}" "${BUNDLE_ID}" >/dev/null
-    sleep 3
+    sleep 5
     xcrun simctl io "${UDID}" screenshot --type=png "${OUT_DIR}/${filename}" >/dev/null
     echo "  Captured ${target}/${filename}"
   }
