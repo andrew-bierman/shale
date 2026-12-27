@@ -381,6 +381,9 @@ final class NativeChromeUITests: XCTestCase {
     func testN10MacFindStepsAndReplacesFromPreview() throws {
         let (app, file) = try launchChrome(config: #"{"defaultViewMode":"Preview"}"#)
         let editor = identified("shale.sourceEditor", in: app)
+        // The identifier lands on a wrapper with no value, so the text is read from the text view.
+        let textView = app.textViews.firstMatch
+        let editorText = { textView.exists ? textView.value as? String ?? "" : "" }
 
         app.typeKey("f", modifierFlags: .command)
         let query = app.textFields["document-find-query"]
@@ -419,7 +422,7 @@ final class NativeChromeUITests: XCTestCase {
             "One click from Preview should replace and report the count."
         )
         XCTAssertTrue(
-            eventually { (editor.value as? String)?.contains("needle") == false },
+            eventually { editorText().contains("thread") && !editorText().contains("needle") },
             "Both matches should be replaced."
         )
         app.typeKey("s", modifierFlags: .command)
@@ -431,19 +434,21 @@ final class NativeChromeUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(eventually { !query.exists })
         // Closing Find leaves no particular focus, so go back to the text as a user would.
-        editor.click()
+        textView.click()
         app.typeKey("z", modifierFlags: .command)
         XCTAssertTrue(
-            eventually { (editor.value as? String)?.components(separatedBy: "needle").count == 3 },
-            "One undo should restore both matches. Editor: \(editor.value as? String ?? "none")"
+            eventually { editorText().components(separatedBy: "needle").count == 3 },
+            "One undo should restore both matches. Editor: \(editorText())"
         )
     }
 
     @MainActor
     func testN11MacRegexTemplateAndLiteralReplacement() throws {
         let (app, _) = try launchChrome(config: #"{"defaultViewMode":"Edit"}"#)
-        let editor = identified("shale.sourceEditor", in: app)
+        // The identifier lands on a wrapper with no value, so the text is read from the text view.
+        let editor = app.textViews.firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        XCTAssertTrue(eventually(8) { (editor.value as? String)?.contains("needle") == true }, "The fixture should load.")
         let toggle = { (identifier: String) in
             app.descendants(matching: .any).matching(identifier: identifier).firstMatch
         }
