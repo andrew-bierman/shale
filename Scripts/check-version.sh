@@ -80,6 +80,13 @@ marketing_version="$(check_version_group \
   "MARKETING_VERSION" \
   "CFBundleShortVersionString")"
 
+# The merge that raises `start` tags that number, so hold it to the same policy.
+start="$(sed -nE 's/^  "start": "([^"]*)".*/\1/p' "$ROOT/.github/version.json")"
+if [[ ! "$start" =~ ^0\.[0-9]+\.[0-9]+$ ]]; then
+  echo "error: start '$start' in .github/version.json must stay below 1.0.0 (0.MINOR.PATCH)" >&2
+  exit 1
+fi
+
 build_version="$(check_version_group \
   "build version" \
   '^[1-9][0-9]*$' \

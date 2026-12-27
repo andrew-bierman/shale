@@ -18,6 +18,8 @@ This checklist covers submitting **Shale** (`com.andrewbierman.shale`, Team `666
 
 ## 2. Archive & Upload to TestFlight / App Store Connect
 
+`testflight.yml` does this on every new version tag. To archive by hand, check out the tag first (`git checkout vX.Y.Z`), because `main` holds the version `0.0.0`.
+
 Always run release preflight checks and regenerate the Xcode project from `project.yml` before archiving:
 
 ```sh
