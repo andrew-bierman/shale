@@ -100,6 +100,28 @@ struct MarkdownExportTests {
         """)
         let blocks = MarkdownExportDocument(snapshot: snapshot).blocks
         #expect(blocks.first == .rawHTML("<div>Literal</div>\n"))
-        #expect(blocks.last == .paragraph([.image(alt: "Photo caption")]))
+        #expect(blocks.last == .paragraph([.image(alt: "Photo caption", source: "https://example.com/photo.png")]))
+    }
+
+    @Test func alertsHaveATitleAndDiagramsKeepLabelledSource() {
+        let document = MarkdownExportDocument(snapshot: MarkdownExportSnapshot(markdown: """
+        > [!WARNING]
+        > Mind the gap.
+
+        > Plain quote [!NOTE]
+
+        ```mermaid
+        flowchart LR
+            A --> B
+        ```
+        """))
+        #expect(document.blocks.first == .alert(kind: .warning, content: [.paragraph([.text("Mind the gap.")])]))
+        #expect(document.blocks[1] == .blockQuote([.paragraph([.text("Plain quote [!NOTE]")])]))
+        #expect(document.mermaidSources == ["flowchart LR\n    A --> B\n"])
+
+        let html = String(decoding: MarkdownHTMLRenderer.render(document), as: UTF8.self)
+        #expect(html.contains("<strong>Warning</strong>"))
+        #expect(!html.contains("[!WARNING]"))
+        #expect(html.contains("<figcaption>Mermaid diagram source</figcaption>"))
     }
 }

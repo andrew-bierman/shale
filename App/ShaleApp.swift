@@ -54,7 +54,7 @@ private struct ShaleCommands: Commands {
     var body: some Commands {
         #if os(macOS)
         CommandGroup(after: .saveItem) {
-            ForEach(DocumentAction.allCases, id: \.self) { action in
+            ForEach(DocumentAction.allCases.filter { $0 != .print }, id: \.self) { action in
                 if action == .copyFormatted { Divider() }
                 Button(action.title) { documentActions?.run(action) }
                     .disabled(documentActions?.canRun != true)
@@ -74,6 +74,12 @@ private struct ShaleCommands: Commands {
             .disabled(saveAction == nil)
         }
         #endif
+
+        CommandGroup(replacing: .printItem) {
+            Button(DocumentAction.print.title) { documentActions?.run(.print) }
+                .keyboardShortcut("p", modifiers: .command)
+                .disabled(documentActions?.canRun != true)
+        }
 
         #if os(macOS)
         CommandGroup(after: .textEditing) {

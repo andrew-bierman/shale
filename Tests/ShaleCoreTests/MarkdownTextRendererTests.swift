@@ -55,7 +55,9 @@ struct MarkdownTextRendererTests {
         let code = String(repeating: "abcdef0123456789", count: 30) + "CODETAIL"
         let markdown = (["# Export title"] + rows + ["```\n\(code)\n```", "Unique final paragraph"]).joined(separator: "\n\n")
         let document = MarkdownExportDocument(snapshot: MarkdownExportSnapshot(markdown: markdown))
-        let pdf = try #require(PDFDocument(data: MarkdownPDFRenderer.render(document)))
+        // Letter, whatever region the machine is in.
+        let letter = CGSize(width: 612, height: 792)
+        let pdf = try #require(PDFDocument(data: MarkdownPDFRenderer.render(document, pageSize: letter)))
         #expect(pdf.pageCount > 1)
         #expect(pdf.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String == "Export title")
 
