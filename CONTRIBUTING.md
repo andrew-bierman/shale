@@ -36,7 +36,7 @@ xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform
 1. **Platform parity:** Every change must compile cleanly on both `platform=macOS` and `generic/platform=iOS Simulator` with Swift 6 strict concurrency (`SWIFT_STRICT_CONCURRENCY: complete`).
 2. **Pure native:** Do not introduce `WKWebView` or new JavaScript runtimes into the preview/editor pipeline (HighlightSwift's bundled `highlight.js` in an on-device `JSContext` is the one exception).
 3. **Project generation:** Edit `project.yml` rather than hand-editing `Shale.xcodeproj/project.pbxproj`, and run `xcodegen generate` to verify.
-4. **Pre-1.0 SemVer:** Versions stay below `1.0.0` (`0.MINOR.PATCH`); `./Scripts/check-version.sh` enforces this.
+4. **Versions:** Never edit one. Merging to `main` tags the next version, which stays below `1.0.0` (`0.MINOR.PATCH`); `./Scripts/check-version.sh` checks that the fields agree.
 5. **Testing:** Keep parsing, formatting, folding, and config logic in `Sources/ShaleCore/` with unit tests in `Tests/ShaleCoreTests/`.
 6. **UI tests:** CI runs every class in `UITests/`, on iPhone and iPad simulators and on macOS. Do not filter the list or skip a test to get a job green.
 7. **App Icons:** Edit `IconStyle` in `Scripts/generate-icons.swift` and run `swift Scripts/generate-icons.swift` to regenerate macOS and iOS icons from `assets/shale-mark.png`.

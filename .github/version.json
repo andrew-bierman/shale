@@ -1,0 +1,43 @@
+{
+  "kind": "app",
+  "start": "0.1.1",
+  "files": [
+    {
+      "file": "project.yml",
+      "match": "^ +MARKETING_VERSION: \"([^\"]+)\""
+    },
+    {
+      "file": "project.yml",
+      "match": "^ +CFBundleShortVersionString: \"([^\"]+)\""
+    },
+    {
+      "file": "App/Info.plist",
+      "match": "<key>CFBundleShortVersionString</key>\\s*<string>([^<]+)</string>"
+    }
+  ],
+  "ships": [
+    "App/**",
+    "QuickLookExtension/**",
+    "Sources/**",
+    "Package.swift",
+    "Package.resolved",
+    "project.yml",
+    "Scripts/**",
+    ".github/workflows/testflight.yml"
+  ],
+  "dispatch": [
+    {
+      "workflow": "testflight.yml",
+      "paths": [
+        "App/**",
+        "QuickLookExtension/**",
+        "Sources/**",
+        "Package.swift",
+        "Package.resolved",
+        "project.yml",
+        "Scripts/**",
+        ".github/workflows/testflight.yml"
+      ]
+    }
+  ]
+}
