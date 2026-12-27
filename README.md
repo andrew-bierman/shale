@@ -29,6 +29,8 @@ App Store and TestFlight links coming soon. To build from source, see [CONTRIBUT
 | `⌥⌘R` | Snap Floating Window to Top-Right |
 | `⌥⌘B` | Toggle Title Bar (Pure Canvas) |
 | `⌥⌘[` / `⌥⌘]` | Fold / Unfold Section or Code Block |
+| `⌘F` | Find & Replace |
+| `⌘G` / `⇧⌘G` | Next / Previous Match |
 | `⌘P` | Print |
 | `⇧⌘P` | Command Palette |
 | `⇧⌘R` | Reload `~/.config/shale/config.json` |

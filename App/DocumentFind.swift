@@ -55,6 +55,8 @@ final class DocumentFind {
         }
     }
 
+    var matchCount: Int { result.ranges.count }
+
     var range: NSRange? { result.ranges.indices.contains(index) ? result.ranges[index] : nil }
 
     func hasRequest(for version: DocumentSourceVersion) -> Bool {
@@ -171,6 +173,10 @@ struct DocumentFindForm: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("document-find-status")
+                    // VoiceOver does not read a changing label by itself.
+                    .onChange(of: find.status(for: version)) { _, status in
+                        AccessibilityNotification.Announcement(status).post()
+                    }
                     Spacer(minLength: 4)
                     Group {
                         Button("Previous match", systemImage: "chevron.up") { move(-1) }
@@ -190,12 +196,14 @@ struct DocumentFindForm: View {
             Section("Options") {
                 Toggle("Match case", isOn: $find.caseSensitive)
                 Toggle("Regex", isOn: $find.regularExpression)
+                    .accessibilityIdentifier("document-find-regex")
             }
             Section {
                 TextField("Replace with", text: $find.replacement, prompt: Text("Replace with"))
                     .labelsHidden()
                 if find.regularExpression {
                     Toggle("Literal replacement", isOn: $find.literalReplacement)
+                        .accessibilityIdentifier("document-find-literal")
                 }
                 Button("Replace") { replace(false) }
                     .disabled(!find.canReplace(for: version))
@@ -205,6 +213,7 @@ struct DocumentFindForm: View {
                     Text(message)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("document-find-message")
                 }
             } header: {
                 Text("Replacement")

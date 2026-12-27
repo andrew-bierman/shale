@@ -14,6 +14,8 @@ struct OutlinePreview: View {
     var isEditable = true
     var showsCollapseChevrons = true
     var repairStreamingMarkdown = true
+    /// Lays long sections out in pieces. Only Quick Look, which must answer Finder quickly, asks.
+    var chunksLongMarkdown = false
     var titleBarStyle: TitleBarStyle = .softBlur
     var collapseAllToken: UUID? = nil
     var expandAllToken: UUID? = nil
@@ -223,6 +225,20 @@ struct OutlinePreview: View {
 
     @ViewBuilder
     private func styledMarkdown(_ source: String) -> some View {
+        let chunks = chunksLongMarkdown ? MarkdownChunker.chunks(for: source) : [source]
+        if chunks.count == 1 {
+            styledMarkdownChunk(chunks[0])
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(chunks.enumerated()), id: \.offset) { _, chunk in
+                    styledMarkdownChunk(chunk)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func styledMarkdownChunk(_ source: String) -> some View {
         if previewStyle == .gitHub {
             StructuredText(markdown: source, syntaxExtensions: [.math])
                 .textual.codeBlockStyle(ShaleGitHubCodeBlockStyle())
