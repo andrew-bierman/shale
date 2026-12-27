@@ -3,6 +3,8 @@ import UniformTypeIdentifiers
 import ShaleCore
 #if os(macOS)
 import AppKit
+#else
+import UIKit
 #endif
 
 #if os(macOS)
@@ -51,6 +53,7 @@ private struct ShaleCommands: Commands {
     @FocusedValue(\.shaleToggleTitleBarAction) private var toggleTitleBarAction
     @FocusedValue(\.shaleToggleSidebarAction) private var toggleSidebarAction
     @FocusedValue(\.shaleSaveAction) private var saveAction
+    @FocusedValue(\.shaleOpenAction) private var openAction
 
     @ViewBuilder
     private var findStepButtons: some View {
@@ -77,6 +80,13 @@ private struct ShaleCommands: Commands {
             .keyboardShortcut("r", modifiers: [.command, .shift])
         }
         #else
+        CommandGroup(after: .newItem) {
+            Button("Open…") {
+                openAction?()
+            }
+            .keyboardShortcut("o", modifiers: .command)
+            .disabled(openAction == nil)
+        }
         CommandGroup(replacing: .saveItem) {
             Button("Save") {
                 saveAction?()
@@ -157,6 +167,7 @@ private struct ShaleCommands: Commands {
             }
             .keyboardShortcut("b", modifiers: [.command, .option])
             .disabled(toggleTitleBarAction == nil)
+            #endif
 
             Button("Toggle Outline Sidebar") {
                 toggleSidebarAction?()
@@ -165,7 +176,6 @@ private struct ShaleCommands: Commands {
             .disabled(toggleSidebarAction == nil)
 
             Divider()
-            #endif
 
             #if !os(macOS)
             Button("Find & Replace…") {
@@ -281,6 +291,25 @@ struct ShaleApp: App {
 }
 
 #if !os(macOS)
+/// Extra running time after the app leaves the foreground. The system ends an app that still holds
+/// it when the time is up, so it is also given back then.
+@MainActor
+private final class BackgroundTime {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+
+    init(named name: String) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
+    }
+}
+
 private struct IOSDocumentRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var session = IOSDocumentSession()
@@ -377,10 +406,10 @@ private struct IOSDocumentRootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
                 // UIDocument's own background save is off, so ask for the time to finish this one.
-                let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Save document")
+                let backgroundTime = BackgroundTime(named: "Save document")
                 Task { @MainActor in
                     await session.save()
-                    UIApplication.shared.endBackgroundTask(backgroundTask)
+                    backgroundTime.end()
                 }
             }
         }

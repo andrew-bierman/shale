@@ -15,6 +15,18 @@ final class DocumentFileWatcher {
     private var fileSource: DispatchSourceFileSystemObject?
     private var directorySource: DispatchSourceFileSystemObject?
     private var debounceTask: Task<Void, Never>?
+    @ObservationIgnored private var debounce = ChangeDebounce(
+        quiet: DocumentFileWatcher.quietPeriod,
+        maximumWait: max(.seconds(1), DocumentFileWatcher.quietPeriod * 4)
+    )
+    /// Changes whenever watching starts or stops, so a read begun before that is ignored.
+    @ObservationIgnored private var watchID = UUID()
+    /// Reads run one at a time: two at once could finish out of order and put old text back.
+    @ObservationIgnored private var isReading = false
+    @ObservationIgnored private var needsAnotherLook = false
+    /// Changes whenever `lastDiskText` is set from outside a read. A read that was under way then
+    /// may hold the bytes from before a save, so it must not be compared with the new baseline.
+    @ObservationIgnored private var baselineID = UUID()
     private var currentTextProvider: (() -> String)?
     private var documentIDProvider: (() -> UUID)?
     private var onReload: ((String) -> Void)?
@@ -24,7 +36,7 @@ final class DocumentFileWatcher {
     private var baselineIsUnverified = false
     /// How long the file must be quiet before it is read. UI tests lengthen it, so that typing
     /// reliably lands between a save and the look at the disk.
-    private static let debounce: Duration = ProcessInfo.processInfo.environment["SHALE_WATCH_DEBOUNCE_MS"]
+    private static let quietPeriod: Duration = ProcessInfo.processInfo.environment["SHALE_WATCH_DEBOUNCE_MS"]
         .flatMap { Int($0) }.map { .milliseconds($0) } ?? .milliseconds(150)
 
     func configure(
@@ -63,19 +75,25 @@ final class DocumentFileWatcher {
     }
 
     func recordSavedOrLoaded(text: String) {
+        baselineID = UUID()
         lastDiskText = text
         conflictDiskText = nil
     }
 
-    func isClean(currentText: String) -> Bool {
-        if watchedURL != nil {
-            return currentText.utf8.elementsEqual(lastDiskText.utf8)
-        }
-        return currentText.isEmpty
+    /// `hasFile` is separate from being watched: with watching turned off, emptying a file's text is
+    /// still an edit to save.
+    func isClean(currentText: String, hasFile: Bool) -> Bool {
+        let isVerified = watchedURL != nil && !baselineIsUnverified && conflictDiskText == nil
+        return ExternalFileSyncPolicy.isClean(
+            currentText: currentText,
+            verifiedDiskText: isVerified ? lastDiskText : nil,
+            hasFile: hasFile
+        )
     }
 
     func acceptDiskReload() {
         guard let diskText = conflictDiskText else { return }
+        baselineID = UUID()
         lastDiskText = diskText
         conflictDiskText = nil
         onReload?(diskText)
@@ -83,6 +101,7 @@ final class DocumentFileWatcher {
 
     func keepLocalEdits() {
         if let diskText = conflictDiskText {
+            baselineID = UUID()
             lastDiskText = diskText
         }
         conflictDiskText = nil
@@ -95,11 +114,24 @@ final class DocumentFileWatcher {
     func stop() {
         debounceTask?.cancel()
         debounceTask = nil
+        debounce.reset()
+        watchID = UUID()
+        isReading = false
+        needsAnotherLook = false
         fileSource?.cancel()
         fileSource = nil
         directorySource?.cancel()
         directorySource = nil
         watchedURL = nil
+    }
+
+    /// Stops for good, when the window goes away. The callbacks capture the view that owns this
+    /// watcher, so keeping them would keep the closed document in memory.
+    func disconnect() {
+        stop()
+        currentTextProvider = nil
+        documentIDProvider = nil
+        onReload = nil
     }
 
     private func startWatching(url: URL) {
@@ -143,23 +175,48 @@ final class DocumentFileWatcher {
 
     private func scheduleCheck() {
         debounceTask?.cancel()
+        let delay = debounce.delay(forChangeAt: .now)
         debounceTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.debounce)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
+            self?.debounce.reset()
             await self?.checkDisk()
         }
     }
 
     private func checkDisk() async {
-        guard let url = watchedURL else { return }
-        // Reattach the file descriptor in case an atomic rename replaced the inode.
-        attachFileSource(at: url)
+        guard !isReading else {
+            needsAnotherLook = true
+            return
+        }
+        isReading = true
+        let watch = watchID
+        repeat {
+            needsAnotherLook = false
+            guard let url = watchedURL else { break }
+            // Reattach the file descriptor in case an atomic rename replaced the inode.
+            attachFileSource(at: url)
 
-        let data: Data? = await Task.detached(priority: .utility) {
-            try? Data(contentsOf: url)
-        }.value
+            let baseline = baselineID
+            let data: Data? = await Task.detached(priority: .utility) {
+                try? Data(contentsOf: url)
+            }.value
 
-        guard watchedURL == url, let data, let incoming = String(data: data, encoding: .utf8),
+            // `stop()` already reset the flags, and another read may be using them by now.
+            guard watch == watchID else { return }
+            if baseline != baselineID {
+                needsAnotherLook = true
+            } else if let data {
+                compare(data)
+                // Reloading can run code that stops watching.
+                guard watch == watchID else { return }
+            }
+        } while needsAnotherLook
+        isReading = false
+    }
+
+    private func compare(_ data: Data) {
+        guard let incoming = MarkdownText.decode(data),
               let currentText = currentTextProvider?(), let documentID = documentIDProvider?() else { return }
         // Consumed on every look, so a write vouches for itself only the first time it is seen.
         let isOwnWrite = OwnWriteLedger.shared.consume(data, for: documentID)
@@ -176,6 +233,8 @@ final class DocumentFileWatcher {
             if incoming.utf8.elementsEqual(currentText.utf8), !incoming.utf8.elementsEqual(lastDiskText.utf8) {
                 lastDiskText = incoming
             }
+            // The outside change is gone again, or matches the editor: nothing is left to resolve.
+            conflictDiskText = nil
         case .ownWrite(let savedText):
             lastDiskText = savedText
             conflictDiskText = nil

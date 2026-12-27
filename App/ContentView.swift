@@ -93,6 +93,10 @@ private struct ShaleSaveActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+private struct ShaleOpenActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 extension FocusedValues {
     var shaleWritingMode: Binding<ShaleWritingMode>? {
         get { self[ShaleWritingModeKey.self] }
@@ -167,6 +171,11 @@ extension FocusedValues {
     var shaleSaveAction: (() -> Void)? {
         get { self[ShaleSaveActionKey.self] }
         set { self[ShaleSaveActionKey.self] = newValue }
+    }
+
+    var shaleOpenAction: (() -> Void)? {
+        get { self[ShaleOpenActionKey.self] }
+        set { self[ShaleOpenActionKey.self] = newValue }
     }
 }
 
@@ -447,14 +456,33 @@ struct ContentView: View {
         #endif
     }
 
+    /// The inline editor folds on macOS only, so elsewhere its menu items stay disabled.
+    private var canFoldInline: Bool {
+        #if os(macOS)
+        return viewMode == .inline
+        #else
+        return false
+        #endif
+    }
+
+    private var foldCodeBlocksAction: (() -> Void)? {
+        guard canFoldInline else { return nil }
+        return { inlineEditorAccess.foldAllCodeBlocks() }
+    }
+
+    private var openAction: (() -> Void)? {
+        guard let onOpenDocument else { return nil }
+        return { runAfterFind(onOpenDocument) }
+    }
+
     private var toggleFoldAction: (() -> Void)? {
-        if viewMode == .inline { return { inlineEditorAccess.toggleFoldAtSelection() } }
+        if canFoldInline { return { inlineEditorAccess.toggleFoldAtSelection() } }
         if viewMode == .preview || viewMode == .split { return { collapseAllPreviewToken = UUID() } }
         return nil
     }
 
     private var unfoldAllAction: (() -> Void)? {
-        if viewMode == .inline { return { inlineEditorAccess.unfoldAll() } }
+        if canFoldInline { return { inlineEditorAccess.unfoldAll() } }
         if viewMode == .preview || viewMode == .split { return { expandAllPreviewToken = UUID() } }
         return nil
     }
@@ -554,7 +582,8 @@ struct ContentView: View {
     #endif
 
     private func setWritingMode(_ mode: ShaleWritingMode) {
-        guard mode != writingMode, viewMode != .preview else { return }
+        // Leaving a mode always works: Preview must not trap a window in Zen.
+        guard mode != writingMode, mode == .normal || viewMode != .preview else { return }
         if mode == .zen {
             preZenColumns = columnVisibility
             columnVisibility = .detailOnly
@@ -580,7 +609,7 @@ struct ContentView: View {
                 isTransparent: isWindowTransparent,
                 hideTitleBar: hideTitleBar,
                 titleBarStyle: titleBarStyle,
-                isCleanRelativeToDisk: fileWatcher.isClean(currentText: document.text),
+                isCleanRelativeToDisk: fileWatcher.isClean(currentText: document.text, hasFile: fileURL != nil),
                 snapTopRightRequest: snapTopRightRequest
             )
     }
@@ -624,11 +653,12 @@ struct ContentView: View {
             .focusedSceneValue(\.shaleToggleFloatingAction, { isFloating.toggle() })
             .focusedSceneValue(\.shaleSnapTopRightAction, snapTopRightAction)
             .focusedSceneValue(\.shaleToggleFoldAction, toggleFoldAction)
-            .focusedSceneValue(\.shaleFoldCodeBlocksAction, viewMode == .inline ? { inlineEditorAccess.foldAllCodeBlocks() } : nil)
+            .focusedSceneValue(\.shaleFoldCodeBlocksAction, foldCodeBlocksAction)
             .focusedSceneValue(\.shaleUnfoldAllAction, unfoldAllAction)
             .focusedSceneValue(\.shaleToggleTitleBarAction, { hideTitleBar.toggle() })
             .focusedSceneValue(\.shaleToggleSidebarAction, toggleSidebarAction)
             .focusedSceneValue(\.shaleSaveAction, onSaveDocument == nil ? nil : { saveDocument() })
+            .focusedSceneValue(\.shaleOpenAction, openAction)
             .onChange(of: savedText) {
                 // Our own write is not an external change; keep it from raising a conflict.
                 if let savedText { fileWatcher.recordSavedOrLoaded(text: savedText) }
@@ -655,11 +685,36 @@ struct ContentView: View {
     }
 
     private func toggleSidebarAction() {
+        #if os(iOS)
+        // Per window here, like the toolbar buttons, so other windows keep their own layout.
+        if horizontalSizeClass == .compact {
+            presentCompactOutline()
+        } else if writingMode != .zen {
+            toggleSidebarColumn()
+        }
+        #else
         withAnimation {
             showOutlineByDefault.toggle()
             applyDefaultColumnVisibility()
         }
+        #endif
     }
+
+    #if os(iOS)
+    private func presentCompactOutline() {
+        guard !isPresentingModal else { return }
+        runAfterFind {
+            waitForOutlineDismissal = true
+            showCompactOutline = true
+        }
+    }
+
+    private func toggleSidebarColumn() {
+        withAnimation {
+            columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+        }
+    }
+    #endif
 
     @ViewBuilder
     private var workspaceCore: some View {
@@ -741,7 +796,7 @@ struct ContentView: View {
                 configureFileWatcher()
             }
             .onDisappear {
-                fileWatcher.stop()
+                fileWatcher.disconnect()
                 OwnWriteLedger.shared.forget(document.identity)
             }
             .onChange(of: externalReloadBehaviorRaw) {
@@ -752,7 +807,7 @@ struct ContentView: View {
             }
             .onChange(of: defaultViewModeRaw) {
                 if let mode = ShaleViewMode(rawValue: defaultViewModeRaw) {
-                    viewMode = mode
+                    layoutSelection.wrappedValue = mode
                 }
             }
             .onChange(of: showFormattingBarByDefault) {
@@ -770,7 +825,9 @@ struct ContentView: View {
             .onChange(of: find.options) {
                 if showFind { refreshFind() }
             }
-            .onChange(of: sourceVersion) {
+            .onChange(of: sourceVersion) { old, new in
+                // A window can move on to another document without closing.
+                if old.documentID != new.documentID { OwnWriteLedger.shared.forget(old.documentID) }
                 replacementMessage = nil
                 outlineSourceRevision &+= 1
                 navigation.sourceDidChange(to: outlineSourceVersion)
@@ -898,6 +955,10 @@ struct ContentView: View {
         .navigationSplitViewStyle(.balanced)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
         .onChange(of: sidebarFitsAlongsideDetail) { applyDefaultColumnVisibility() }
+        .onChange(of: horizontalSizeClass) { _, sizeClass in
+            // Unfolding iPhone Duo or widening a window brings the sidebar, which replaces the sheet.
+            if sizeClass != .compact { showCompactOutline = false }
+        }
         .sheet(isPresented: $showCompactOutline, onDismiss: {
             waitForOutlineDismissal = false
             revealOutlineInEditorIfNeeded()
@@ -977,10 +1038,7 @@ struct ContentView: View {
                     if showsOutline, horizontalSizeClass == .compact {
                         ToolbarItem(placement: .topBarLeading) {
                             Button("Outline", systemImage: "list.bullet.indent") {
-                                runAfterFind {
-                                    waitForOutlineDismissal = true
-                                    showCompactOutline = true
-                                }
+                                presentCompactOutline()
                             }
                             .accessibilityIdentifier("shale.outlineButton")
                         }
@@ -991,9 +1049,7 @@ struct ContentView: View {
                                 columnVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar",
                                 systemImage: "sidebar.leading"
                             ) {
-                                withAnimation {
-                                    columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
-                                }
+                                toggleSidebarColumn()
                             }
                             .accessibilityIdentifier("shale.sidebarButton")
                         }

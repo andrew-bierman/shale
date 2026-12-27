@@ -276,9 +276,16 @@ public enum MarkdownFormatter {
         let lineRange = ns.lineRange(for: selection)
         let raw = ns.substring(with: lineRange)
         let lines = splitPreservingNewlines(raw)
-        let allTasks = lines.allSatisfy { taskPrefixLength($0.content) > 0 }
+        // As with the other lists, blank lines inside a multi-line selection are left alone.
+        let skipsBlankLines = lines.contains { !isBlank($0.content) }
+        let allTasks = lines.allSatisfy {
+            (skipsBlankLines && isBlank($0.content)) || taskPrefixLength($0.content) > 0
+        }
 
         let updated = lines.map { item -> String in
+            if skipsBlankLines && isBlank(item.content) {
+                return item.content + item.newline
+            }
             let existing = taskPrefixLength(item.content)
             if allTasks {
                 return String(item.content.dropFirst(existing)) + item.newline
@@ -286,8 +293,8 @@ public enum MarkdownFormatter {
             if existing > 0 {
                 return item.content + item.newline
             }
-            // A plain bullet becomes a task instead of gaining a second marker (`- [ ] - Item`).
-            let body = item.content.hasPrefix("- ") ? String(item.content.dropFirst(2)) : item.content
+            // A bullet or number becomes a task instead of gaining a second marker (`- [ ] - Item`).
+            let body = String(item.content.dropFirst(listMarkerLength(item.content)))
             return "- [ ] " + body + item.newline
         }.joined()
 
@@ -300,8 +307,10 @@ public enum MarkdownFormatter {
 
     /// Length in Characters of an unchecked or checked task marker at the start of `line`, or 0.
     private static func taskPrefixLength(_ line: String) -> Int {
-        for prefix in ["- [ ] ", "- [x] ", "- [X] "] where line.hasPrefix(prefix) {
-            return prefix.count
+        for bullet in ["- ", "* ", "+ "] {
+            for box in ["[ ] ", "[x] ", "[X] "] where line.hasPrefix(bullet + box) {
+                return bullet.count + box.count
+            }
         }
         return 0
     }

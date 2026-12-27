@@ -195,6 +195,8 @@ final class IOSDocumentSession {
     @ObservationIgnored private var scope: FileAccessScope?
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var activeSaveTask: Task<Bool, Never>?
+    /// Whether the current run of failed autosaves has been reported.
+    @ObservationIgnored private var didReportSaveFailure = false
     @ObservationIgnored private var isTransitioning = false
     @ObservationIgnored private var windowID: UUID?
     @ObservationIgnored private var draftWriteFailed = false
@@ -366,6 +368,7 @@ final class IOSDocumentSession {
         fileURL = url
         hasExternalConflict = false
         detectedConflictDiskText = nil
+        didReportSaveFailure = false
         savedText = opened.markdown.text
         document = opened.markdown
         remember(url)
@@ -436,22 +439,32 @@ final class IOSDocumentSession {
         pendingSave?.cancel()
         pendingSave = nil
 
+        while let running = activeSaveTask {
+            let succeeded = await running.value
+            let outcome = ExternalFileSyncPolicy.afterJoinedSave(
+                succeeded: succeeded,
+                hasUnsavedChanges: file?.hasUnsavedChanges == true,
+                isAutosave: isAutosave,
+                keepingLocalEdits: keepingLocalEdits
+            )
+            if case .finished(let result) = outcome { return result }
+            // The save that just ended may have scheduled another; this one replaces it.
+            pendingSave?.cancel()
+            pendingSave = nil
+        }
+
         guard file != nil else {
             writeDraft()
             return false
         }
 
-        if let activeSaveTask {
-            return await activeSaveTask.value
-        }
-
         let task = Task { @MainActor in
-            await performSave(isAutosave: isAutosave, keepingLocalEdits: keepingLocalEdits)
+            // Cleared here, before anyone waiting resumes, so that they never wait on a finished save.
+            defer { activeSaveTask = nil }
+            return await performSave(isAutosave: isAutosave, keepingLocalEdits: keepingLocalEdits)
         }
         activeSaveTask = task
-        let result = await task.value
-        activeSaveTask = nil
-        return result
+        return await task.value
     }
 
     /// Updates conflict state from the file watcher and cancels any pending autosave on conflict.
@@ -462,6 +475,8 @@ final class IOSDocumentSession {
             pendingSave = nil
         } else {
             detectedConflictDiskText = nil
+            // Autosave was held back during the conflict, so edits made then are still waiting.
+            if file?.hasUnsavedChanges == true { scheduleSave() }
         }
     }
 
@@ -510,6 +525,7 @@ final class IOSDocumentSession {
             case .write:
                 break
             case .skip:
+                adoptMovedLocation(of: file)
                 return true
             case .adoptDisk(let diskText):
                 // The editor holds no edits of its own (say, typed then undone) and the file is
@@ -528,13 +544,16 @@ final class IOSDocumentSession {
 
         let savedTextBeforeWrite = savedText
         guard await file.saveNow() else {
-            if !isAutosave {
+            // A failing autosave is reported once, not on every pause in typing.
+            if !isAutosave || !didReportSaveFailure {
+                didReportSaveFailure = true
                 errorMessage = "Shale couldn’t save “\(file.fileURL.lastPathComponent)”. Your changes are still in the editor."
             }
             return false
         }
 
         if self.file === file {
+            didReportSaveFailure = false
             let revisionChanged = file.markdown.sourceRevision != revisionBeforeSave
             if !revisionChanged || savedText == savedTextBeforeWrite {
                 // `textBeforeSave` is on disk now, even if the user typed while it was being
@@ -544,9 +563,23 @@ final class IOSDocumentSession {
             if revisionChanged {
                 // User typed while the coordinated write was in flight; ensure the newer edit saves.
                 scheduleSave()
+            } else {
+                adoptMovedLocation(of: file)
             }
         }
         return true
+    }
+
+    /// `UIDocument` follows a file that is renamed or moved while open. The title, the file watcher
+    /// and the recents list follow here, once the editor and the file are known to agree.
+    private func adoptMovedLocation(of file: MarkdownFile) {
+        guard self.file === file, let fileURL,
+              fileURL.standardizedFileURL != file.fileURL.standardizedFileURL,
+              !file.fileURL.pathComponents.contains(".Trash") else { return }
+        let oldPath = fileURL.standardizedFileURL.path
+        self.fileURL = file.fileURL
+        remember(file.fileURL)
+        RecentFilesStore.shared.remove(oldPath)
     }
 
     /// Whether the user lets newer disk text replace an unedited editor without being asked.

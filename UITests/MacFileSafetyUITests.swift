@@ -115,6 +115,24 @@ final class MacFileSafetyUITests: XCTestCase {
         return (local, external)
     }
 
+    // MARK: - Settings
+
+    /// The file wins at launch, so a setting changed from a menu has to reach it without Settings open.
+    @MainActor
+    func testMenuSettingChangeReachesConfigFile() throws {
+        let (app, _, _) = try launch()
+        let config = try XCTUnwrap(testDirectory).appendingPathComponent("config.json")
+        XCTAssertFalse(diskText(config).contains("showOutlineByDefault"), "Launching must not rewrite the config file.")
+
+        app.typeKey("s", modifierFlags: [.command, .option])
+        XCTAssertTrue(
+            eventually { diskText(config).contains(#""showOutlineByDefault" : false"#) },
+            "Hiding the outline should be saved: \(diskText(config))"
+        )
+        app.typeKey("s", modifierFlags: [.command, .option])
+        XCTAssertTrue(eventually { diskText(config).contains(#""showOutlineByDefault" : true"#) })
+    }
+
     // MARK: - Own saves
 
     @MainActor

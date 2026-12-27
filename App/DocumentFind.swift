@@ -180,8 +180,10 @@ struct DocumentFindForm: View {
                     Spacer(minLength: 4)
                     Group {
                         Button("Previous match", systemImage: "chevron.up") { move(-1) }
+                            .keyboardShortcut("g", modifiers: [.command, .shift])
                             .disabled(!canMove)
                         Button("Next match", systemImage: "chevron.down") { move(1) }
+                            .keyboardShortcut("g", modifiers: .command)
                             .disabled(!canMove)
                         Button("Close Find", systemImage: "xmark", action: close)
                             .keyboardShortcut(.cancelAction)

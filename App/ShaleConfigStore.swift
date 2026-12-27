@@ -33,6 +33,8 @@ final class ShaleConfigStore {
     private var fileSource: DispatchSourceFileSystemObject?
     private var dirSource: DispatchSourceFileSystemObject?
     private var debounceTask: Task<Void, Never>?
+    private var defaultsObserver: (any NSObjectProtocol)?
+    private var isSyncScheduled = false
 
     private init() {
         self.configURL = Self.resolveConfigURL()
@@ -313,6 +315,30 @@ final class ShaleConfigStore {
     private func startWatching() {
         attachDirSource()
         attachFileSource()
+        observeDefaults()
+    }
+
+    /// Settings also change outside the Settings screen (the More menu's theme, `⌥⌘B`, `⌥⌘S`). The
+    /// file wins at launch, so a change that never reached it would be undone by the next launch.
+    private func observeDefaults() {
+        guard defaultsObserver == nil else { return }
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { ShaleConfigStore.shared.scheduleSyncFromDefaults() }
+        }
+    }
+
+    /// Joins the changes made in one pass, and ignores defaults that are not settings, such as window
+    /// frames, so that they never touch the file.
+    private func scheduleSyncFromDefaults() {
+        guard !isSyncScheduled, !isApplyingFromFile else { return }
+        isSyncScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            isSyncScheduled = false
+            if currentSettings() != lastSyncedConfig { syncFromDefaults() }
+        }
     }
 
     private func attachDirSource() {

@@ -65,17 +65,12 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             notices.append("Only the first part of this large file is shown.")
         }
 
-        var text: String
-        switch SaveDiskState.decoding(data) {
-        case .text(let decoded):
-            text = decoded
-        case .undecodable(let lossy):
-            text = lossy
+        let text = MarkdownText.decodeForDisplay(data)
+        // A UTF-16 file says so with its byte order mark and reads correctly.
+        let isUTF16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+        if !isUTF16, MarkdownText.decode(data) == nil {
             notices.append("This file is not valid UTF-8, so some characters may look wrong.")
-        case .missing, .unverifiable:
-            text = ""
         }
-        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
         guard !notices.isEmpty else { return text }
         return "*\(notices.joined(separator: " "))*\n\n" + text
     }

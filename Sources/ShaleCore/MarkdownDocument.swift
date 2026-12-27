@@ -41,7 +41,7 @@ public struct MarkdownDocument: FileDocument, Sendable, Equatable {
     }
 
     public init(utf8Data: Data) throws {
-        guard let string = String(data: utf8Data, encoding: .utf8) else {
+        guard let string = MarkdownText.decode(utf8Data) else {
             throw CocoaError(.fileReadInapplicableStringEncoding)
         }
         self.text = string
