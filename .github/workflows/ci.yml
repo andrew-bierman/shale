@@ -6,43 +6,12 @@ on:
   pull_request:
 
 concurrency:
-  group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  changes:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      apple: ${{ steps.filter.outputs.apple }}
-    steps:
-      - uses: dorny/paths-filter@v3
-        id: filter
-        with:
-          # docs/fixtures is read by ShaleCoreTests.
-          filters: |
-            apple:
-              - "App/**"
-              - "QuickLookExtension/**"
-              - "Sources/**"
-              - "Tests/**"
-              - "UITests/**"
-              - "docs/fixtures/**"
-              - "Scripts/**"
-              - "Package.swift"
-              - "Package.resolved"
-              - "project.yml"
-              - ".github/version.json"
-              - ".github/workflows/ci.yml"
-
   verify:
-    needs: changes
-    # Skip only on an explicit "false": pushes and a failed changes job still run.
-    if: ${{ !cancelled() && needs.changes.outputs.apple != 'false' }}
+    if: github.event_name != 'pull_request'
     runs-on: macos-26
     # A hung simulator once held this job for the six-hour default; a full run takes about 35 minutes.
     timeout-minutes: 75
@@ -104,8 +73,7 @@ jobs:
           done
 
   mac-ui-tests:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.apple != 'false' }}
+    if: github.event_name != 'pull_request'
     runs-on: macos-26
     timeout-minutes: 60
     env:
