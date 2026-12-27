@@ -45,6 +45,33 @@ struct MarkdownChunkerTests {
         #expect(MarkdownChunker.chunks(for: source).count > 1)
     }
 
+    @Test("A fence-like line inside a block does not close it", arguments: ["    ```", "> ```", "\t```"])
+    func ignoresDeeperFences(content: String) {
+        let block = "```\n" + lines(5) + "\n" + content + "\n" + lines(250) + "\n\n" + lines(250) + "\n```"
+        let chunks = MarkdownChunker.chunks(for: "intro\n\n" + block + "\n\nafter")
+        #expect(chunks.contains { $0.contains(block) })
+    }
+
+    @Test("Backticks in an indented code block open nothing")
+    func ignoresIndentedCode() {
+        let opening = "text\n\n    ```\n\n"
+        #expect(MarkdownChunker.chunks(for: opening + lines(500)).count > 1)
+
+        let block = "```\n" + lines(150) + "\n\n" + lines(150) + "\n```"
+        let chunks = MarkdownChunker.chunks(for: opening + "text\n\n" + block)
+        #expect(chunks.contains { $0.contains(block) })
+    }
+
+    @Test("A fence opened on a list line stays in one piece", arguments: ["- ", "12. "])
+    func keepsListLineFences(marker: String) {
+        let indent = String(repeating: " ", count: marker.count)
+        let inside = (Array(repeating: "code", count: 250) + [""] + Array(repeating: "code", count: 250) + ["```"])
+            .map { indent + $0 }.joined(separator: "\n")
+        let block = marker + "```\n" + inside
+        let chunks = MarkdownChunker.chunks(for: "intro\n\n" + block + "\n\nafter")
+        #expect(chunks.contains { $0.contains(block) })
+    }
+
     @Test("A long table is not cut")
     func keepsTables() {
         let table = "| a | b |\n| - | - |\n" + lines(500, "| 1 | 2 |")

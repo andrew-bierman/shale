@@ -12,28 +12,28 @@ public enum MarkdownChunker {
 
         var chunks: [String] = []
         var current: [Substring] = []
-        var fence: Substring?
-        var fenceIsQuoted = false
+        var fence: Fence?
         for line in lines {
             current.append(line)
-            let marker = fenceMarker(line)
-            // A fence inside a quote also ends where the quote ends.
-            if fenceIsQuoted, !isQuoted(line) {
-                fence = nil
-                fenceIsQuoted = false
-            }
             if let open = fence {
-                // A fence closes on the same character, at least as long, with nothing after it.
-                if let marker, marker.hasPrefix(open),
-                   unprefixed(line).drop(while: { $0 == open.first }).allSatisfy(\.isWhitespace) {
-                    fence = nil
-                    fenceIsQuoted = false
+                let at = start(of: line)
+                // A quoted fence ends with its quote. One indented four or more may be text in an
+                // indented code block, so it also ends where the text moves back out.
+                let movedOut = open.indent >= 4 && !at.body.allSatisfy(\.isWhitespace) && at.indent < open.indent - 3
+                if at.quotes >= open.quotes, !movedOut {
+                    // It closes on the same character, at least as long, with nothing after it, and
+                    // is neither quoted deeper nor indented much further than the opener.
+                    if at.quotes == open.quotes, at.indent <= open.indent + 3,
+                       let run = fenceRun(at.body), run.hasPrefix(open.run),
+                       at.body.drop(while: { $0 == open.run.first }).allSatisfy(\.isWhitespace) {
+                        fence = nil
+                    }
+                    continue
                 }
-                continue
+                fence = nil
             }
-            if let marker {
-                fence = marker
-                fenceIsQuoted = isQuoted(line)
+            if let opened = openedFence(line) {
+                fence = opened
                 continue
             }
             let isBlank = line.allSatisfy(\.isWhitespace)
@@ -47,21 +47,47 @@ public enum MarkdownChunker {
         return chunks
     }
 
+    private struct Fence {
+        let run: Substring
+        let indent: Int
+        let quotes: Int
+    }
+
+    /// A line's quote markers, how far the text after them is indented, and that text.
+    private static func start(of line: Substring) -> (quotes: Int, indent: Int, body: Substring) {
+        var body = line
+        var quotes = 0
+        while case let rest = body.drop(while: { $0 == " " }), rest.first == ">" {
+            body = rest.dropFirst()
+            if body.first == " " { body = body.dropFirst() }
+            quotes += 1
+        }
+        var indent = 0
+        while let character = body.first, character == " " || character == "\t" {
+            indent += character == "\t" ? 4 : 1
+            body = body.dropFirst()
+        }
+        return (quotes, indent, body)
+    }
+
+    /// The fence this line opens, which may follow a list marker.
+    private static func openedFence(_ line: Substring) -> Fence? {
+        var (quotes, indent, body) = start(of: line)
+        let number = body.prefix(while: \.isNumber)
+        let marker = body.dropFirst(number.count)
+        if let mark = marker.first, (number.isEmpty ? "-*+" : ".)").contains(mark), marker.dropFirst().first == " " {
+            let text = marker.dropFirst().drop(while: { $0 == " " })
+            indent += body.count - text.count
+            body = text
+        }
+        return fenceRun(body).map { Fence(run: $0, indent: indent, quotes: quotes) }
+    }
+
     /// The run of backticks or tildes that opens or closes a fenced code block.
-    private static func fenceMarker(_ line: Substring) -> Substring? {
-        let body = unprefixed(line)
+    private static func fenceRun(_ body: Substring) -> Substring? {
         guard let first = body.first, first == "`" || first == "~" else { return nil }
         let run = body.prefix(while: { $0 == first })
         return run.count >= 3 ? run : nil
-    }
-
-    /// The line without list indentation or quote markers. Reading too much as a fence only costs a split.
-    private static func unprefixed(_ line: Substring) -> Substring {
-        line.drop(while: { $0 == " " || $0 == "\t" || $0 == ">" })
-    }
-
-    private static func isQuoted(_ line: Substring) -> Bool {
-        line.drop(while: { $0 == " " }).first == ">"
     }
 
     private static func isDefinition(_ line: Substring) -> Bool {
