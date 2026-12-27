@@ -130,9 +130,6 @@ struct ShaleSettingsView: View {
     var body: some View {
         #if os(macOS)
         settingsTabs
-            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-                ShaleConfigStore.shared.syncFromDefaults()
-            }
         #else
         NavigationStack {
             Form {
@@ -160,9 +157,6 @@ struct ShaleSettingsView: View {
                         .accessibilityIdentifier("shale.settings.done")
                 }
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-            ShaleConfigStore.shared.syncFromDefaults()
         }
         #endif
     }

@@ -35,8 +35,50 @@ public enum ExternalFileSyncPolicy {
         return .conflict(diskText: incomingDiskText)
     }
 
+    /// Whether the document holds nothing that still has to be written.
+    ///
+    /// - Parameters:
+    ///   - verifiedDiskText: What the file is known to hold, or nil while that is not known: it has
+    ///     not been read yet, nothing is watching it, or a conflict is unresolved.
+    ///   - hasFile: Whether the document has a file. Without one, only an empty document is clean.
+    public static func isClean(currentText: String, verifiedDiskText: String?, hasFile: Bool) -> Bool {
+        guard hasFile else { return currentText.isEmpty }
+        guard let verifiedDiskText else { return false }
+        return sameBytes(currentText, verifiedDiskText)
+    }
+
     private static func sameBytes(_ lhs: String, _ rhs: String) -> Bool {
         lhs.utf8.elementsEqual(rhs.utf8)
+    }
+}
+
+/// What a save request does after waiting for a save that was already running.
+public enum JoinedSaveOutcome: Equatable, Sendable {
+    /// The running save covered this request; report whether it succeeded.
+    case finished(Bool)
+    /// The running save did not cover this request, so it must save as well.
+    case saveAgain
+}
+
+extension ExternalFileSyncPolicy {
+    /// A running save holds the text as it was when that save started, so a request made meanwhile
+    /// is covered only if nothing is left to write.
+    ///
+    /// - Parameters:
+    ///   - succeeded: Whether the running save succeeded.
+    ///   - hasUnsavedChanges: Whether edits remain after it.
+    ///   - isAutosave: Whether the waiting request is an autosave. One that a person asked for is
+    ///     tried again after a failure, so that the failure is reported.
+    ///   - keepingLocalEdits: Whether the waiting request carries out "Keep Local Edits".
+    public static func afterJoinedSave(
+        succeeded: Bool,
+        hasUnsavedChanges: Bool,
+        isAutosave: Bool,
+        keepingLocalEdits: Bool
+    ) -> JoinedSaveOutcome {
+        if keepingLocalEdits { return .saveAgain }
+        if succeeded { return hasUnsavedChanges ? .saveAgain : .finished(true) }
+        return isAutosave ? .finished(false) : .saveAgain
     }
 }
 
@@ -54,7 +96,7 @@ public enum SaveDiskState: Equatable, Sendable {
 
     /// Classifies the bytes read from the file.
     public static func decoding(_ data: Data) -> SaveDiskState {
-        if let text = String(data: data, encoding: .utf8) {
+        if let text = MarkdownText.decode(data) {
             return SaveDiskState.text(text)
         }
         return SaveDiskState.undecodable(lossyText: String(decoding: data, as: UTF8.self))
