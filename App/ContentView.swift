@@ -969,47 +969,176 @@ struct ContentView: View {
                     .navigationTitle("Outline")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
+                        #if compiler(>=6.4)
+                        if #available(iOS 27.1, *) {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done", systemImage: "checkmark") { showCompactOutline = false }
+                            }
+                        } else {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showCompactOutline = false }
+                            }
+                        }
+                        #else
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { showCompactOutline = false }
                         }
+                        #endif
                     }
+                    .disablingVerticalToolbar()
             }
             .presentationDragIndicator(.visible)
         }
         #endif
     }
 
+    private var conflictMenu: some View {
+        Menu {
+            Button("Keep Local Edits", action: keepLocalEdits)
+            Button("Reload from Disk", role: .destructive, action: reloadFromDisk)
+        } label: {
+            Label("File Changed on Disk", systemImage: "exclamationmark.triangle.fill")
+        }
+        .accessibilityIdentifier("shale.conflictMenu")
+        .help("This file changed on disk while it was open")
+    }
+
+    private var exitZenButton: some View {
+        Button("Exit Zen", systemImage: "arrow.down.right.and.arrow.up.left") {
+            setWritingMode(.normal)
+        }
+        .help("Exit Zen (Esc)")
+    }
+
     /// Toolbar items shared by both platforms: leaving Zen, resolving a conflict, and formatting.
     @ToolbarContentBuilder
     private var contextToolbarItems: some ToolbarContent {
         if hasConflict {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("Keep Local Edits", action: keepLocalEdits)
-                    Button("Reload from Disk", role: .destructive, action: reloadFromDisk)
-                } label: {
-                    Label("File Changed on Disk", systemImage: "exclamationmark.triangle.fill")
+            #if os(iOS) && compiler(>=6.4)
+            if #available(iOS 27, *) {
+                ToolbarItem(placement: .topBarPinnedTrailing) {
+                    conflictMenu
                 }
-                .accessibilityIdentifier("shale.conflictMenu")
-                .help("This file changed on disk while it was open")
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    conflictMenu
+                }
             }
+            #else
+            ToolbarItem(placement: .primaryAction) {
+                conflictMenu
+            }
+            #endif
         }
         if writingMode == .zen {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Exit Zen", systemImage: "arrow.down.right.and.arrow.up.left") {
-                    setWritingMode(.normal)
+            #if os(iOS) && compiler(>=6.4)
+            if #available(iOS 27, *) {
+                ToolbarItem(placement: .topBarPinnedTrailing) {
+                    exitZenButton
                 }
-                .help("Exit Zen (Esc)")
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    exitZenButton
+                }
             }
+            #else
+            ToolbarItem(placement: .primaryAction) {
+                exitZenButton
+            }
+            #endif
         } else if viewMode == .inline, showFormattingBar, isEditable {
+            #if os(iOS) && compiler(>=6.4)
+            if #available(iOS 27, *) {
+                ToolbarItem(placement: .primaryAction) {
+                    InlineFormatMenu(access: inlineEditorAccess)
+                        .disabled(showFind)
+                }
+                .visibilityPriority(.high)
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    InlineFormatMenu(access: inlineEditorAccess)
+                        .disabled(showFind)
+                }
+            }
+            #else
             ToolbarItem(placement: .primaryAction) {
                 InlineFormatMenu(access: inlineEditorAccess)
                     .disabled(showFind)
             }
+            #endif
         }
     }
 
     #if os(iOS)
+    private var outlineToolbarButton: some View {
+        Button("Outline", systemImage: "list.bullet.indent") {
+            presentCompactOutline()
+        }
+        .accessibilityIdentifier("shale.outlineButton")
+    }
+
+    private var sidebarToolbarButton: some View {
+        Button(
+            columnVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar",
+            systemImage: "sidebar.leading"
+        ) {
+            toggleSidebarColumn()
+        }
+        .accessibilityIdentifier("shale.sidebarButton")
+    }
+
+    private var iosModePickerView: some View {
+        iosModePicker(
+            canSplit: canShowBothPanes,
+            modes: canShowBothPanes ? ShaleViewMode.allCases : [.preview, .inline, .edit]
+        )
+    }
+
+    /// Only the single-symbol `.toggle` button fits cleanly in a fixed-width vertical bar.
+    private var modePickerRequiresHorizontalBar: Bool {
+        toolbarModeStyle != .toggle
+    }
+
+    @ToolbarContentBuilder
+    private var iosOutlineToggleToolbarItem: some ToolbarContent {
+        if showsOutline, horizontalSizeClass == .compact {
+            #if compiler(>=6.4)
+            if #available(iOS 27, *) {
+                ToolbarItem(placement: .topBarLeading) {
+                    outlineToolbarButton
+                }
+                .visibilityPriority(.high)
+            } else {
+                ToolbarItem(placement: .topBarLeading) {
+                    outlineToolbarButton
+                }
+            }
+            #else
+            ToolbarItem(placement: .topBarLeading) {
+                outlineToolbarButton
+            }
+            #endif
+        }
+        if showsOutline, horizontalSizeClass != .compact {
+            #if compiler(>=6.4)
+            if #available(iOS 27, *) {
+                ToolbarItem(placement: .topBarLeading) {
+                    sidebarToolbarButton
+                }
+                .visibilityPriority(.high)
+            } else {
+                ToolbarItem(placement: .topBarLeading) {
+                    sidebarToolbarButton
+                }
+            }
+            #else
+            ToolbarItem(placement: .topBarLeading) {
+                sidebarToolbarButton
+            }
+            #endif
+        }
+    }
+
     private var iosDetailContent: some View {
         Group {
             if showsOutline {
@@ -1035,95 +1164,110 @@ struct ContentView: View {
             .toolbarBackgroundVisibility(writingMode == .zen ? .hidden : .automatic, for: .navigationBar)
             .toolbar {
                 if writingMode != .zen {
-                    if showsOutline, horizontalSizeClass == .compact {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("Outline", systemImage: "list.bullet.indent") {
-                                presentCompactOutline()
-                            }
-                            .accessibilityIdentifier("shale.outlineButton")
-                        }
-                    }
-                    if showsOutline, horizontalSizeClass != .compact {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button(
-                                columnVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar",
-                                systemImage: "sidebar.leading"
-                            ) {
-                                toggleSidebarColumn()
-                            }
-                            .accessibilityIdentifier("shale.sidebarButton")
-                        }
-                    }
+                    iosOutlineToggleToolbarItem
                     if toolbarModeStyle != .hidden {
-                        ToolbarItem(placement: .principal) {
-                            iosModePicker(
-                                canSplit: canShowBothPanes,
-                                modes: canShowBothPanes ? ShaleViewMode.allCases : [.preview, .inline, .edit]
-                            )
+                        #if compiler(>=6.4)
+                        if #available(iOS 27.1, *) {
+                            if modePickerRequiresHorizontalBar {
+                                ToolbarItem(placement: .principal) {
+                                    iosModePickerView
+                                }
+                                .axisBehavior(.horizontalOnly)
+                            } else {
+                                ToolbarItem(placement: .principal) {
+                                    iosModePickerView
+                                }
+                            }
+                        } else {
+                            ToolbarItem(placement: .principal) {
+                                iosModePickerView
+                            }
                         }
+                        #else
+                        ToolbarItem(placement: .principal) {
+                            iosModePickerView
+                        }
+                        #endif
                     }
                 }
                 contextToolbarItems
                 if writingMode != .zen {
+                    #if compiler(>=6.4)
+                    if #available(iOS 27, *) {
+                        ToolbarOverflowMenu {
+                            moreActionsMenuContent
+                        }
+                    } else {
+                        ToolbarItem(placement: .primaryAction) {
+                            moreActionsMenu
+                        }
+                    }
+                    #else
                     ToolbarItem(placement: .primaryAction) {
                         moreActionsMenu
                     }
+                    #endif
                 }
             }
     }
 
     private var moreActionsMenu: some View {
         Menu {
-            Button("Find & Replace…", systemImage: "magnifyingglass", action: openFind)
-            Button("Command Palette…", systemImage: "command", action: openPalette)
-            Divider()
-            if viewMode != .preview {
-                Picker("Writing Mode", selection: writingModeSelection) {
-                    ForEach(ShaleWritingMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .disabled(isWritingModePickerDisabled)
-            }
-            Picker("Theme", selection: themeSelection) {
-                ForEach(ShaleTheme.allCases) { theme in
-                    Text(theme.rawValue).tag(theme)
-                }
-            }
-            if onNewDocument != nil || onOpenDocument != nil || onSaveDocument != nil {
-                Divider()
-                if onSaveDocument != nil {
-                    Button(fileURL == nil ? "Save…" : "Save", systemImage: "square.and.arrow.down", action: saveDocument)
-                }
-                if let onNewDocument {
-                    Button("New Document", systemImage: "doc.badge.plus") { runAfterFind(onNewDocument) }
-                }
-                if let onOpenDocument {
-                    Button("Open File…", systemImage: "folder") { runAfterFind(onOpenDocument) }
-                }
-                if let recentFiles, !recentFiles.files.entries.isEmpty {
-                    Menu("Open Recent", systemImage: "clock") {
-                        ForEach(recentFiles.files.entries) { recent in
-                            Button(recentFiles.files.title(for: recent)) {
-                                runAfterFind { recentFiles.open(recent) }
-                            }
-                        }
-                        Divider()
-                        Button("Clear Recents", systemImage: "trash", role: .destructive, action: recentFiles.clear)
-                    }
-                }
-            }
-            Divider()
-            Menu("Share & Export") {
-                documentActionButtons
-            }
-            .disabled(!canRunDocumentAction)
-            Divider()
-            Button("Settings…", systemImage: "gearshape") {
-                runAfterFind { showSettingsSheet = true }
-            }
+            moreActionsMenuContent
         } label: {
             Label("More", systemImage: "ellipsis.circle")
+        }
+    }
+
+    @ViewBuilder
+    private var moreActionsMenuContent: some View {
+        Button("Find & Replace…", systemImage: "magnifyingglass", action: openFind)
+        Button("Command Palette…", systemImage: "command", action: openPalette)
+        Divider()
+        if viewMode != .preview {
+            Picker("Writing Mode", selection: writingModeSelection) {
+                ForEach(ShaleWritingMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .disabled(isWritingModePickerDisabled)
+        }
+        Picker("Theme", selection: themeSelection) {
+            ForEach(ShaleTheme.allCases) { theme in
+                Text(theme.rawValue).tag(theme)
+            }
+        }
+        if onNewDocument != nil || onOpenDocument != nil || onSaveDocument != nil {
+            Divider()
+            if onSaveDocument != nil {
+                Button(fileURL == nil ? "Save…" : "Save", systemImage: "square.and.arrow.down", action: saveDocument)
+            }
+            if let onNewDocument {
+                Button("New Document", systemImage: "doc.badge.plus") { runAfterFind(onNewDocument) }
+            }
+            if let onOpenDocument {
+                Button("Open File…", systemImage: "folder") { runAfterFind(onOpenDocument) }
+            }
+            if let recentFiles, !recentFiles.files.entries.isEmpty {
+                Menu("Open Recent", systemImage: "clock") {
+                    ForEach(recentFiles.files.entries) { recent in
+                        Button(recentFiles.files.title(for: recent)) {
+                            runAfterFind { recentFiles.open(recent) }
+                        }
+                    }
+                    Divider()
+                    Button("Clear Recents", systemImage: "trash", role: .destructive, action: recentFiles.clear)
+                }
+            }
+        }
+        Divider()
+        Menu("Share & Export") {
+            documentActionButtons
+        }
+        .disabled(!canRunDocumentAction)
+        Divider()
+        Button("Settings…", systemImage: "gearshape") {
+            runAfterFind { showSettingsSheet = true }
         }
     }
     #endif
@@ -1873,6 +2017,22 @@ private struct InlineRichDrawer: View {
 }
 
 #if os(iOS)
+extension View {
+    /// Disables the vertical bar on iOS 27.1+ for sheets with a lone action or horizontal search field.
+    @ViewBuilder
+    func disablingVerticalToolbar() -> some View {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) {
+            toolbarVerticalBehavior(.disabled)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+
 private extension View {
     /// Hides the visual title while keeping the navigation title for back-button identity.
     @ViewBuilder

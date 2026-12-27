@@ -84,15 +84,45 @@ struct DocumentCommandPalette: View {
             .toolbar {
                 #if os(iOS)
                 // In the navigation bar the field cannot be recycled, so it keeps focus as results scroll.
+                #if compiler(>=6.4)
+                if #available(iOS 27.1, *) {
+                    ToolbarItem(placement: .principal) {
+                        queryField.frame(minWidth: 160, idealWidth: 260, maxWidth: 400)
+                    }
+                    .axisBehavior(.horizontalOnly)
+                } else {
+                    ToolbarItem(placement: .principal) {
+                        queryField.frame(minWidth: 160, idealWidth: 260, maxWidth: 400)
+                    }
+                }
+                #else
                 ToolbarItem(placement: .principal) {
                     queryField.frame(minWidth: 160, idealWidth: 260, maxWidth: 400)
                 }
                 #endif
+                #endif
+                #if os(iOS) && compiler(>=6.4)
+                if #available(iOS 27.1, *) {
+                    ToolbarItem(placement: Self.donePlacement) {
+                        Button("Done", systemImage: "checkmark", action: dismiss)
+                            .keyboardShortcut(.cancelAction)
+                    }
+                } else {
+                    ToolbarItem(placement: Self.donePlacement) {
+                        Button("Done", action: dismiss)
+                            .keyboardShortcut(.cancelAction)
+                    }
+                }
+                #else
                 ToolbarItem(placement: Self.donePlacement) {
                     Button("Done", action: dismiss)
                         .keyboardShortcut(.cancelAction)
                 }
+                #endif
             }
+            #if os(iOS)
+            .disablingVerticalToolbar()
+            #endif
         }
         #if os(macOS)
         .frame(minWidth: 450, idealWidth: 450, minHeight: 380, idealHeight: 380)
