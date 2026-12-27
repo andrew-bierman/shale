@@ -241,10 +241,24 @@ private struct SiblingWorkspace: View {
             .navigationTitle(sibling.file.fileURL.lastPathComponent)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                #if compiler(>=6.4)
+                if #available(iOS 27.1, *) {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done", systemImage: "checkmark", action: saveAndClose)
+                            .disabled(closing)
+                    }
+                } else {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done", action: saveAndClose)
+                            .disabled(closing)
+                    }
+                }
+                #else
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done", action: saveAndClose)
                         .disabled(closing)
                 }
+                #endif
             }
         }
         .alert("Couldn’t Save", isPresented: $saveFailed) {

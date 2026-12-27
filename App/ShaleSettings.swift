@@ -152,11 +152,26 @@ struct ShaleSettingsView: View {
             }
             .navigationTitle("Settings")
             .toolbar {
+                #if compiler(>=6.4)
+                if #available(iOS 27.1, *) {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done", systemImage: "checkmark") { dismiss() }
+                            .accessibilityIdentifier("shale.settings.done")
+                    }
+                } else {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                            .accessibilityIdentifier("shale.settings.done")
+                    }
+                }
+                #else
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .accessibilityIdentifier("shale.settings.done")
                 }
+                #endif
             }
+            .disablingVerticalToolbar()
         }
         #endif
     }
