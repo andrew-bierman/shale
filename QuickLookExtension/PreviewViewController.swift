@@ -12,7 +12,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
     }
 
     func preparePreviewOfFile(at url: URL) async throws {
-        let markdown = try String(contentsOf: url, encoding: .utf8)
+        let markdown = MarkdownText.decodeForDisplay(try Data(contentsOf: url))
         let headings = OutlineParser.parse(markdown)
         let preview = OutlinePreview(
             markdown: markdown,

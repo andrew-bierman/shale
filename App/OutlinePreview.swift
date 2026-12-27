@@ -69,6 +69,8 @@ struct OutlinePreview: View {
                                         }
                                         .buttonStyle(.plain)
                                         .help(isCollapsed ? "Expand section" : "Collapse section")
+                                        // Names the section, so the buttons differ in VoiceOver's rotor.
+                                        .accessibilityLabel(toggleLabel(for: section, isCollapsed: isCollapsed))
                                         .accessibilityIdentifier("shale.sectionToggle.\(section.heading?.slug ?? section.id)")
 
                                         styledMarkdown(headingMarkdown)
@@ -116,6 +118,11 @@ struct OutlinePreview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func toggleLabel(for section: PreviewSection, isCollapsed: Bool) -> String {
+        let title = section.heading?.title ?? "section"
+        return isCollapsed ? "Expand \(title)" : "Collapse \(title)"
+    }
+
     @ViewBuilder
     private func segmentView(_ segment: PreviewSegment) -> some View {
         switch segment {
@@ -140,6 +147,7 @@ struct OutlinePreview: View {
                         .disabled(!isEditable)
                         .accessibilityIdentifier("shale.taskCheckbox.\(row.index)")
                         .accessibilityLabel(row.isChecked ? "Completed task" : "Incomplete task")
+                        .accessibilityValue(row.text)
 
                         InlineText(markdown: row.text, syntaxExtensions: [.math])
                             .font(.system(size: fontSize))

@@ -17,7 +17,7 @@ public struct DraftStore: Sendable {
     /// The draft kept for `window`, or nil when there is none or it cannot be read.
     public func text(for window: UUID) -> String? {
         guard let data = try? Data(contentsOf: url(for: window)) else { return nil }
-        return String(data: data, encoding: .utf8)
+        return MarkdownText.decode(data)
     }
 
     /// Replaces the draft for `window`. Empty text removes it: there is nothing to keep.

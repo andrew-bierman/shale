@@ -492,6 +492,10 @@ final class InlineMacTextView: NSTextView {
         isApplyingStyling = true
         defer { isApplyingStyling = false }
 
+        if source != lastStyledSource {
+            // Folds are kept by line number, so an edit above one has to carry it along.
+            foldedStartLines = EditorFolding.remapStartLines(foldedStartLines, from: lastStyledSource, to: source)
+        }
         lastStyledSource = source
         lastStyledSelection = selection
         lastStyledPalette = palette
@@ -802,7 +806,6 @@ final class InlineMobileTextView: UITextView {
     private var lastStyledOptions: InlineEditorOptions?
     private var highlightTask: Task<Void, Never>?
     private let highlighter = CodeFenceHighlighter()
-    private var foldedStartLines: Set<Int> = []
     private var lastLayoutWidth: CGFloat = 0
 
     var onCompositionEnd: (() -> Void)?
@@ -855,7 +858,21 @@ final class InlineMobileTextView: UITextView {
 
     func applyFormat(_ action: MarkdownFormatAction) {
         guard isEditable, markedTextRange == nil else { return }
-        let edit = MarkdownFormatter.apply(action, to: text, selection: selectedRange)
+        applyMarkdownEdit(MarkdownFormatter.apply(action, to: text, selection: selectedRange))
+    }
+
+    override func paste(_ sender: Any?) {
+        // The pasteboard is read only when a link could result.
+        guard isEditable, markedTextRange == nil, options.autoLinkPastedURLs, selectedRange.length > 0,
+              let pasted = UIPasteboard.general.string ?? UIPasteboard.general.url?.absoluteString,
+              let edit = MarkdownFormatter.pasteURL(pasted, into: text, selection: selectedRange) else {
+            super.paste(sender)
+            return
+        }
+        applyMarkdownEdit(edit)
+    }
+
+    private func applyMarkdownEdit(_ edit: MarkdownEdit) {
         let ns = text as NSString
         guard edit.range.location >= 0, NSMaxRange(edit.range) <= ns.length else { return }
         // Edit through UITextInput so UIKit registers undo; writing to the text storage

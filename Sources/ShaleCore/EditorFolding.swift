@@ -148,6 +148,31 @@ public enum EditorFolding {
         }
     }
 
+    /// Moves folded header lines (1-based) along with their text after an edit.
+    ///
+    /// Lines before the edit keep their number and lines after it shift by the change in line count.
+    /// A header on an edited line stays folded when no line was added or removed, and is otherwise
+    /// dropped, because it can no longer be told apart.
+    public static func remapStartLines(_ folded: Set<Int>, from old: String, to new: String) -> Set<Int> {
+        guard !folded.isEmpty else { return folded }
+        let oldLines = utf16LineInfos(in: old)
+        let newLines = utf16LineInfos(in: new)
+        let shared = min(oldLines.count, newLines.count)
+        var prefix = 0
+        while prefix < shared, oldLines[prefix].text == newLines[prefix].text { prefix += 1 }
+        var suffix = 0
+        while suffix < shared - prefix,
+              oldLines[oldLines.count - 1 - suffix].text == newLines[newLines.count - 1 - suffix].text {
+            suffix += 1
+        }
+        let shift = newLines.count - oldLines.count
+        return Set(folded.compactMap { line -> Int? in
+            if line <= prefix { return line }
+            if line > oldLines.count - suffix { return line + shift }
+            return shift == 0 ? line : nil
+        })
+    }
+
     private struct LineInfo {
         let text: String
         let range: NSRange
