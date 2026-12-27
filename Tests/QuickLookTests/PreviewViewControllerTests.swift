@@ -106,6 +106,21 @@ final class PreviewViewControllerTests: XCTestCase {
         XCTAssertTrue(controller.shownMarkdown.hasSuffix("A line of ordinary text.\n"), "Cut at a line break.")
     }
 
+    func testALargeFileIsNeverCutInsideACharacter() async throws {
+        let controller = PreviewViewController()
+        let oneLine = "a" + String(repeating: "é", count: 100_000)
+        try await controller.preparePreviewOfFile(at: try file("oneline.md", Data(oneLine.utf8)))
+        XCTAssertTrue(controller.shownMarkdown.hasSuffix("éé"), "The text is still read as UTF-8.")
+        XCTAssertFalse(controller.shownMarkdown.contains("not valid UTF-8"))
+
+        // The byte order mark and "a" put each surrogate pair across the limit.
+        let wide = "a" + String(repeating: "🪶", count: 40_000)
+        let data = Data([0xFF, 0xFE]) + (try XCTUnwrap(wide.data(using: .utf16LittleEndian)))
+        try await controller.preparePreviewOfFile(at: try file("wide.md", data))
+        XCTAssertTrue(controller.shownMarkdown.hasSuffix("🪶🪶"), "The text is still read as UTF-16.")
+        XCTAssertFalse(controller.shownMarkdown.contains("not valid UTF-8"))
+    }
+
     func testASecondFileReplacesTheFirstPreview() async throws {
         let controller = PreviewViewController()
         try await controller.preparePreviewOfFile(at: try file("first.md", Data("# First".utf8)))

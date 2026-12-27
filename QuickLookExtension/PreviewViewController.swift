@@ -57,21 +57,36 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         defer { try? handle.close() }
         var data = try handle.read(upToCount: byteLimit + 1) ?? Data()
         var notices: [String] = []
+        // A UTF-16 file says so with its byte order mark and reads correctly.
+        let isUTF16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
         if data.count > byteLimit {
-            data = data.prefix(byteLimit)
-            if let lineBreak = data.lastIndex(of: UInt8(ascii: "\n")) {
-                data = data.prefix(through: lineBreak)
-            }
+            data = cut(data, isUTF16: isUTF16)
             notices.append("Only the first part of this large file is shown.")
         }
 
         let text = MarkdownText.decodeForDisplay(data)
-        // A UTF-16 file says so with its byte order mark and reads correctly.
-        let isUTF16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
         if !isUTF16, MarkdownText.decode(data) == nil {
             notices.append("This file is not valid UTF-8, so some characters may look wrong.")
         }
         guard !notices.isEmpty else { return text }
         return "*\(notices.joined(separator: " "))*\n\n" + text
+    }
+
+    /// The first `byteLimit` bytes, cut so that no character is left in halves.
+    private static func cut(_ data: Data, isUTF16: Bool) -> Data {
+        let head = Data(data.prefix(byteLimit))
+        if isUTF16 {
+            // The limit is even, so only a surrogate pair can be split.
+            let highByte = head[head.count - (head[0] == 0xFE ? 2 : 1)]
+            return (0xD8...0xDB).contains(highByte) ? Data(head.dropLast(2)) : head
+        }
+        if let lineBreak = head.lastIndex(of: UInt8(ascii: "\n")) {
+            return Data(head.prefix(through: lineBreak))
+        }
+        // One very long line: drop the bytes of a character the limit fell inside.
+        for count in 0...3 where MarkdownText.decode(Data(head.dropLast(count))) != nil {
+            return Data(head.dropLast(count))
+        }
+        return head
     }
 }
