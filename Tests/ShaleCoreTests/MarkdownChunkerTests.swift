@@ -72,6 +72,25 @@ struct MarkdownChunkerTests {
         #expect(chunks.contains { $0.contains(block) })
     }
 
+    @Test("Inline triple backticks open nothing", arguments: ["- ```npm i``` installs", "```npm i``` installs"])
+    func ignoresInlineBackticks(line: String) {
+        #expect(MarkdownChunker.chunks(for: line + "\n\n" + lines(500)).count > 1)
+    }
+
+    @Test("A fence on a list line ends with its list item")
+    func endsListFence() {
+        let block = "```\n" + lines(150) + "\n\n" + lines(150) + "\n```"
+        let chunks = MarkdownChunker.chunks(for: "- ```\n  code\n" + block + "\n\nafter")
+        #expect(chunks.contains { $0.contains(block) })
+    }
+
+    @Test("Content indented four cannot close a slightly indented fence")
+    func keepsIndentedFence() {
+        let block = " ```\n    ```\n" + lines(250) + "\n\n" + lines(250) + "\n ```"
+        let chunks = MarkdownChunker.chunks(for: "intro\n\n" + block + "\n\nafter")
+        #expect(chunks.contains { $0.contains(block) })
+    }
+
     @Test("A long table is not cut")
     func keepsTables() {
         let table = "| a | b |\n| - | - |\n" + lines(500, "| 1 | 2 |")

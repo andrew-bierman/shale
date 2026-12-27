@@ -17,13 +17,16 @@ public enum MarkdownChunker {
             current.append(line)
             if let open = fence {
                 let at = start(of: line)
-                // A quoted fence ends with its quote. One indented four or more may be text in an
-                // indented code block, so it also ends where the text moves back out.
-                let movedOut = open.indent >= 4 && !at.body.allSatisfy(\.isWhitespace) && at.indent < open.indent - 3
+                // A quoted fence ends with its quote, and one on a list line with its list item. Any
+                // other indented four or more may be text in an indented code block, so it also ends
+                // where the text moves back out.
+                let outside = open.listColumn.map { at.indent < $0 } ?? (open.indent >= 4 && at.indent < open.indent - 3)
+                let movedOut = outside && !at.body.allSatisfy(\.isWhitespace)
                 if at.quotes >= open.quotes, !movedOut {
                     // It closes on the same character, at least as long, with nothing after it, and
                     // is neither quoted deeper nor indented much further than the opener.
-                    if at.quotes == open.quotes, at.indent <= open.indent + 3,
+                    let deepest = open.listColumn.map { $0 + 3 } ?? max(3, open.indent)
+                    if at.quotes == open.quotes, at.indent <= deepest,
                        let run = fenceRun(at.body), run.hasPrefix(open.run),
                        at.body.drop(while: { $0 == open.run.first }).allSatisfy(\.isWhitespace) {
                         fence = nil
@@ -51,6 +54,8 @@ public enum MarkdownChunker {
         let run: Substring
         let indent: Int
         let quotes: Int
+        /// Where the list item's text starts, for a fence opened on the list line itself.
+        let listColumn: Int?
     }
 
     /// A line's quote markers, how far the text after them is indented, and that text.
@@ -72,22 +77,28 @@ public enum MarkdownChunker {
 
     /// The fence this line opens, which may follow a list marker.
     private static func openedFence(_ line: Substring) -> Fence? {
-        var (quotes, indent, body) = start(of: line)
+        let at = start(of: line)
+        var body = at.body
+        var listColumn: Int?
         let number = body.prefix(while: \.isNumber)
         let marker = body.dropFirst(number.count)
         if let mark = marker.first, (number.isEmpty ? "-*+" : ".)").contains(mark), marker.dropFirst().first == " " {
             let text = marker.dropFirst().drop(while: { $0 == " " })
-            indent += body.count - text.count
+            listColumn = at.indent + body.count - text.count
             body = text
         }
-        return fenceRun(body).map { Fence(run: $0, indent: indent, quotes: quotes) }
+        return fenceRun(body).map {
+            Fence(run: $0, indent: listColumn ?? at.indent, quotes: at.quotes, listColumn: listColumn)
+        }
     }
 
     /// The run of backticks or tildes that opens or closes a fenced code block.
     private static func fenceRun(_ body: Substring) -> Substring? {
         guard let first = body.first, first == "`" || first == "~" else { return nil }
         let run = body.prefix(while: { $0 == first })
-        return run.count >= 3 ? run : nil
+        // Backticks again on the same line make it inline code, not a fence.
+        guard run.count >= 3, first != "`" || !body.dropFirst(run.count).contains("`") else { return nil }
+        return run
     }
 
     private static func isDefinition(_ line: Substring) -> Bool {
