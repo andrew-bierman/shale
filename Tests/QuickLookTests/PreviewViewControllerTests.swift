@@ -113,12 +113,14 @@ final class PreviewViewControllerTests: XCTestCase {
         XCTAssertTrue(controller.shownMarkdown.hasSuffix("éé"), "The text is still read as UTF-8.")
         XCTAssertFalse(controller.shownMarkdown.contains("not valid UTF-8"))
 
-        // The byte order mark and "a" put each surrogate pair across the limit.
-        let wide = "a" + String(repeating: "🪶", count: 40_000)
-        let data = Data([0xFF, 0xFE]) + (try XCTUnwrap(wide.data(using: .utf16LittleEndian)))
-        try await controller.preparePreviewOfFile(at: try file("wide.md", data))
-        XCTAssertTrue(controller.shownMarkdown.hasSuffix("🪶🪶"), "The text is still read as UTF-16.")
-        XCTAssertFalse(controller.shownMarkdown.contains("not valid UTF-8"))
+        // Two bytes of byte order mark, then four to a character: the limit falls inside a pair.
+        let wide = String(repeating: "🪶", count: 40_000)
+        for (mark, encoding) in [([0xFF, 0xFE], String.Encoding.utf16LittleEndian), ([0xFE, 0xFF], .utf16BigEndian)] {
+            let data = Data(mark.map { UInt8($0) }) + (try XCTUnwrap(wide.data(using: encoding)))
+            try await controller.preparePreviewOfFile(at: try file("wide.md", data))
+            XCTAssertTrue(controller.shownMarkdown.hasSuffix("🪶🪶"), "The text is still read as UTF-16.")
+            XCTAssertFalse(controller.shownMarkdown.contains("not valid UTF-8"))
+        }
     }
 
     func testASecondFileReplacesTheFirstPreview() async throws {
