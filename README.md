@@ -1,6 +1,6 @@
 # Shale
 
-A native Markdown viewer and editor for macOS, iPadOS, and iOS. Open any `.md` file from Finder, Files, or iCloud Drive and start reading or editing. No vault, no database, no web views. Free and MIT-licensed.
+A fast, native Markdown viewer and editor for Mac, iPad, and iPhone. Open any `.md` file directly from Finder, Files, or iCloud Drive and start reading or writing immediately—with GitHub-style tables, syntax-highlighted code, native diagrams, and live file reload. No vaults, no accounts, and free under MIT.
 
 ![Shale for macOS](docs/screenshots/hero-macos.png)
 
