@@ -12,11 +12,27 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  qa-lint:
+    name: Release Config & Script QA
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate shell scripts, ASC config, AppIcon catalog, and ExportOptions
+        run: |
+          for s in Scripts/*.sh ci_scripts/*.sh; do bash -n "$s"; done
+          python3 -m unittest discover -s Scripts -p 'test_*.py' -v
+          python3 Scripts/validate-release-config.py
+
   verify:
     if: github.event_name != 'pull_request'
     runs-on: macos-26
@@ -48,7 +64,7 @@ jobs:
       - name: Generate Xcode project and build macOS + iOS Simulator
         id: generate
         run: |
-          brew install xcodegen
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen generate
           xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build
           xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build
@@ -90,7 +106,7 @@ jobs:
 
       - name: Generate Xcode project
         run: |
-          brew install xcodegen
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen generate
 
       - name: Run Quick Look tests
