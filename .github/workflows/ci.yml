@@ -27,32 +27,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate shell scripts, ASC config, AppIcon catalog, and ExportOptions
+      - name: Validate shell scripts, config schema, ASC config, AppIcon catalog, and ExportOptions
         run: |
           for s in Scripts/*.sh ci_scripts/*.sh; do bash -n "$s"; done
+          python3 Scripts/validate-config-schema.py
           python3 -m unittest discover -s Scripts -p 'test_*.py' -v
           python3 Scripts/validate-release-config.py
 
   core-tests:
-    if: github.event_name == 'pull_request'
     runs-on: macos-26
     timeout-minutes: 15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Check pre-1.0 SemVer
-        run: ./Scripts/check-version.sh
-
-      - name: Run ShaleCore tests
-        run: swift test
-
-  verify:
-    if: github.event_name != 'pull_request'
-    runs-on: macos-26
-    # A hung simulator once held this job for the six-hour default; a full run takes about 35 minutes.
-    timeout-minutes: 75
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     steps:
@@ -76,18 +60,34 @@ jobs:
             head -c 60000 "$REPORT"
           done
 
-      - name: Generate Xcode project and build macOS + iOS Simulator
+  verify:
+    name: verify (${{ matrix.family }})
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project and build app targets
         id: generate
         run: |
           command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen generate
-          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build
-          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+          if [ "${{ matrix.family }}" = "iPhone" ]; then
+            xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build
+          fi
 
-      - name: Run iPhone and iPad Simulator XCUITests
+      - name: Run ${{ matrix.family }} Simulator XCUITests
+        env:
+          FAMILY: ${{ matrix.family }}
         run: |
-          for FAMILY in iPhone iPad; do
-            SIM_ID=$(FAMILY="$FAMILY" python3 - <<'EOF'
+          SIM_ID=$(python3 - <<'EOF'
           import json, os, subprocess, sys
           family = os.environ["FAMILY"]
           data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
@@ -103,12 +103,11 @@ jobs:
           booted = [d for d in devs if d.get("state") == "Booted"]
           print((booted[0] if booted else devs[0])["udid"])
           EOF
-            )
-            xcrun simctl boot "$SIM_ID" 2>/dev/null || true
-            xcrun simctl bootstatus "$SIM_ID" -b
-            xcodebuild -project Shale.xcodeproj -scheme Shale -destination "platform=iOS Simulator,id=$SIM_ID" -jobs 3 CODE_SIGNING_ALLOWED=NO test
-            xcrun simctl shutdown "$SIM_ID" || true
-          done
+          )
+          xcrun simctl boot "$SIM_ID" 2>/dev/null || true
+          xcrun simctl bootstatus "$SIM_ID" -b
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination "platform=iOS Simulator,id=$SIM_ID" -jobs 3 CODE_SIGNING_ALLOWED=NO test
+          xcrun simctl shutdown "$SIM_ID" || true
 
   mac-ui-tests:
     if: github.event_name != 'pull_request'
