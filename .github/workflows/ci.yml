@@ -33,6 +33,21 @@ jobs:
           python3 -m unittest discover -s Scripts -p 'test_*.py' -v
           python3 Scripts/validate-release-config.py
 
+  core-tests:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check pre-1.0 SemVer
+        run: ./Scripts/check-version.sh
+
+      - name: Run ShaleCore tests
+        run: swift test
+
   verify:
     if: github.event_name != 'pull_request'
     runs-on: macos-26

@@ -61,6 +61,9 @@ public enum AlertParser {
         var isInsideQuote = false
         var bodyLines: [String] = []
         var startLine = 0
+        var activeFence: Character?
+        var activeFenceLength = 0
+        var comment = HTMLCommentBlock()
 
         func flush(endLine: Int) {
             if let kind = activeKind {
@@ -80,10 +83,36 @@ public enum AlertParser {
         }
 
         for (index, rawLine) in lines.enumerated() {
-            let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : String(rawLine)
-            let trimmed = line.drop(while: { $0 == " " })
+            let line: Substring = rawLine.hasSuffix("\r") ? rawLine.dropLast() : rawLine
+            let leadingSpaces = line.prefix(while: { $0 == " " }).count
+            let trimmed = line.dropFirst(leadingSpaces)
 
-            guard trimmed.hasPrefix(">") else {
+            if activeFence == nil, comment.consume(line) {
+                flush(endLine: index)
+                isInsideQuote = false
+                continue
+            }
+
+            if leadingSpaces < 4, let fence = parseFence(trimmed) {
+                if let current = activeFence {
+                    if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
+                        activeFence = nil
+                        activeFenceLength = 0
+                    }
+                } else {
+                    flush(endLine: index)
+                    isInsideQuote = false
+                    activeFence = fence.char
+                    activeFenceLength = fence.length
+                }
+                continue
+            }
+
+            if activeFence != nil {
+                continue
+            }
+
+            guard leadingSpaces < 4, trimmed.hasPrefix(">") else {
                 flush(endLine: index)
                 isInsideQuote = false
                 continue
@@ -110,6 +139,24 @@ public enum AlertParser {
 
         flush(endLine: lines.count)
         return alerts
+    }
+
+    private static func parseFence(_ trimmed: Substring) -> (char: Character, length: Int, isClosing: Bool)? {
+        guard let first = trimmed.first, first == "`" || first == "~" else {
+            return nil
+        }
+        var count = 0
+        var idx = trimmed.startIndex
+        while idx < trimmed.endIndex && trimmed[idx] == first {
+            count += 1
+            idx = trimmed.index(after: idx)
+        }
+        guard count >= 3 else { return nil }
+        let rest = trimmed[idx...].trimmingCharacters(in: .whitespaces)
+        if first == "`" && rest.contains("`") {
+            return nil
+        }
+        return (first, count, rest.isEmpty)
     }
 
     static func matchAlertHeader(_ content: String) -> AlertKind? {
