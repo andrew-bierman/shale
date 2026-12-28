@@ -11,13 +11,13 @@
   },
   "metadata": {
     "subtitle": {
-      "field": "Subtitle (≤30 chars)"
+      "field": "Subtitle (\u226430 chars)"
     },
     "promotional_text": {
-      "section": "Promotional Text (≤170 chars)"
+      "section": "Promotional Text (\u2264170 chars)"
     },
     "keywords": {
-      "section": "Keywords (≤100 chars)"
+      "section": "Keywords (\u2264100 chars)"
     },
     "description": {
       "section": "Description"
@@ -36,7 +36,8 @@
     },
     "review_notes": {
       "section": "App Review Notes"
-    }
+    },
+    "whats_new": "Xcode 27.3 / iOS 27 iPhone Duo compatibility, stability improvements, and polish."
   },
   "platforms": {
     "ios": {
