@@ -24,6 +24,7 @@ struct OutlinePreview: View {
     let reveal: (UUID, (String) -> Bool) -> Void
 
     @State private var localCollapsedSectionIDs: Set<String> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var activeCollapsedSectionIDs: Binding<Set<String>> {
         collapsedSectionIDs ?? $localCollapsedSectionIDs
@@ -47,7 +48,7 @@ struct OutlinePreview: View {
                                     #endif
                                     HStack(alignment: headingAlignment, spacing: 6) {
                                         Button {
-                                            withAnimation(.easeInOut(duration: 0.15)) {
+                                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
                                                 if isCollapsed {
                                                     activeCollapsedSectionIDs.wrappedValue.remove(section.id)
                                                 } else {
