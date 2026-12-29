@@ -38,7 +38,7 @@ struct IOSMoreActionsMenuContent<DocumentActions: View>: View {
     let onSaveDocument: (() -> Void)?
     let onNewDocument: (() -> Void)?
     let onOpenDocument: (() -> Void)?
-    let recentFiles: RecentFilesStore?
+    let recentFiles: RecentFilesMenu?
     let openFind: () -> Void
     let openPalette: () -> Void
     let runAfterFind: (@escaping () -> Void) -> Void

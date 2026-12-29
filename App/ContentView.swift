@@ -1019,7 +1019,7 @@ struct ContentView: View {
             writingModeSelection: writingModeSelection,
             themeSelection: themeSelection,
             hasDocumentLifecycleActions: onNewDocument != nil || onOpenDocument != nil || onSaveDocument != nil,
-            onSaveDocument: onSaveDocument != nil ? saveDocument : nil,
+            onSaveDocument: onSaveDocument != nil ? { saveDocument() } : nil,
             onNewDocument: onNewDocument,
             onOpenDocument: onOpenDocument,
             recentFiles: recentFiles,
