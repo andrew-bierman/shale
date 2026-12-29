@@ -53,73 +53,139 @@ public struct PreviewSection: Identifiable, Equatable, Sendable {
 /// Splits Markdown into heading-anchored sections and separates inline task lists, GitHub alerts,
 /// and Mermaid diagrams so SwiftUI can render all elements natively in document order.
 public enum PreviewSegmenter {
+    private static let maxCachedBytes = 2 * 1024 * 1024
+
+    private final class SectionCacheKey: NSObject {
+        let markdown: String
+        let headings: [OutlineHeading]
+        private let cachedHash: Int
+
+        init(markdown: String, headings: [OutlineHeading]) {
+            self.markdown = markdown
+            self.headings = headings
+            var hasher = Hasher()
+            hasher.combine(markdown)
+            hasher.combine(headings)
+            self.cachedHash = hasher.finalize()
+        }
+
+        override var hash: Int { cachedHash }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? SectionCacheKey else { return false }
+            if self === other { return true }
+            return cachedHash == other.cachedHash
+                && headings == other.headings
+                && markdown == other.markdown
+        }
+    }
+
+    private final class CachedSections: NSObject {
+        let sections: [PreviewSection]
+        init(_ sections: [PreviewSection]) {
+            self.sections = sections
+        }
+    }
+
+    private final class CacheBox: @unchecked Sendable {
+        let cache: NSCache<SectionCacheKey, CachedSections> = {
+            let cache = NSCache<SectionCacheKey, CachedSections>()
+            cache.countLimit = 32
+            cache.totalCostLimit = 8 * 1024 * 1024
+            return cache
+        }()
+    }
+
+    private static let sharedCache = CacheBox()
+
     public static func sections(markdown: String, headings: [OutlineHeading]) -> [PreviewSection] {
-        let tasksByLine = Dictionary(
-            uniqueKeysWithValues: TaskListEditor.parse(markdown).map { ($0.lineNumber, $0) }
-        )
-        let alertsByStartLine = Dictionary(
-            uniqueKeysWithValues: AlertParser.parse(markdown).map { ($0.startLine, $0) }
-        )
+        let byteCount = markdown.utf8.count
+        let cacheKey = byteCount <= maxCachedBytes ? SectionCacheKey(markdown: markdown, headings: headings) : nil
+        if let cacheKey, let cached = sharedCache.cache.object(forKey: cacheKey) {
+            return cached.sections
+        }
+
+        let hasOpenBracket = markdown.utf8.contains(UInt8(ascii: "["))
+        let tasksByLine = hasOpenBracket
+            ? Dictionary(uniqueKeysWithValues: TaskListEditor.parse(markdown).map { ($0.lineNumber, $0) })
+            : [:]
+        let alertsByStartLine = (hasOpenBracket && markdown.utf8.contains(UInt8(ascii: ">")))
+            ? Dictionary(uniqueKeysWithValues: AlertParser.parse(markdown).map { ($0.startLine, $0) })
+            : [:]
         let lines = markdown.components(separatedBy: "\n")
 
-        guard !headings.isEmpty else {
+        let computed: [PreviewSection]
+        if headings.isEmpty {
             let segs = segmentLines(
-                lines,
+                lines[...],
                 startLineNumber: 1,
                 tasksByLine: tasksByLine,
                 alertsByStartLine: alertsByStartLine
             )
-            return [PreviewSection(id: "root", anchorID: "root", segments: segs)]
-        }
+            computed = [PreviewSection(id: "root", anchorID: "root", segments: segs)]
+        } else {
+            let sorted = isSortedByLineNumber(headings)
+                ? headings
+                : headings.sorted { $0.lineNumber < $1.lineNumber }
+            var result: [PreviewSection] = []
+            result.reserveCapacity(sorted.count + 1)
 
-        let sorted = headings.sorted { $0.lineNumber < $1.lineNumber }
-        var result: [PreviewSection] = []
-
-        let firstLine = max(0, min(sorted[0].lineNumber - 1, lines.count))
-        if firstLine > 0 {
-            let preamble = Array(lines[0..<firstLine])
-            let segs = segmentLines(
-                preamble,
-                startLineNumber: 1,
-                tasksByLine: tasksByLine,
-                alertsByStartLine: alertsByStartLine
-            )
-            if !segs.isEmpty {
-                result.append(PreviewSection(id: "preamble", anchorID: "preamble", segments: segs))
-            }
-        }
-
-        for idx in sorted.indices {
-            let heading = sorted[idx]
-            let start = max(0, min(heading.lineNumber - 1, lines.count))
-            let end = idx + 1 < sorted.count
-                ? max(start, min(sorted[idx + 1].lineNumber - 1, lines.count))
-                : lines.count
-            let headingLine = start < end ? lines[start] : nil
-            let bodyStart = min(start + 1, end)
-            let bodySlice = Array(lines[bodyStart..<end])
-            let segs = segmentLines(
-                bodySlice,
-                startLineNumber: bodyStart + 1,
-                tasksByLine: tasksByLine,
-                alertsByStartLine: alertsByStartLine
-            )
-            result.append(
-                PreviewSection(
-                    id: heading.id,
-                    anchorID: heading.id,
-                    heading: heading,
-                    headingMarkdown: headingLine,
-                    segments: segs
+            let firstLine = max(0, min(sorted[0].lineNumber - 1, lines.count))
+            if firstLine > 0 {
+                let segs = segmentLines(
+                    lines[0..<firstLine],
+                    startLineNumber: 1,
+                    tasksByLine: tasksByLine,
+                    alertsByStartLine: alertsByStartLine
                 )
-            )
+                if !segs.isEmpty {
+                    result.append(PreviewSection(id: "preamble", anchorID: "preamble", segments: segs))
+                }
+            }
+
+            for idx in sorted.indices {
+                let heading = sorted[idx]
+                let start = max(0, min(heading.lineNumber - 1, lines.count))
+                let end = idx + 1 < sorted.count
+                    ? max(start, min(sorted[idx + 1].lineNumber - 1, lines.count))
+                    : lines.count
+                let headingLine = start < end ? lines[start] : nil
+                let bodyStart = min(start + 1, end)
+                let segs = segmentLines(
+                    lines[bodyStart..<end],
+                    startLineNumber: bodyStart + 1,
+                    tasksByLine: tasksByLine,
+                    alertsByStartLine: alertsByStartLine
+                )
+                result.append(
+                    PreviewSection(
+                        id: heading.id,
+                        anchorID: heading.id,
+                        heading: heading,
+                        headingMarkdown: headingLine,
+                        segments: segs
+                    )
+                )
+            }
+            computed = result
         }
 
-        return result
+        if let cacheKey {
+            sharedCache.cache.setObject(CachedSections(computed), forKey: cacheKey, cost: byteCount)
+        }
+        return computed
+    }
+
+    private static func isSortedByLineNumber(_ headings: [OutlineHeading]) -> Bool {
+        guard headings.count > 1 else { return true }
+        for index in 1..<headings.count where headings[index - 1].lineNumber > headings[index].lineNumber {
+            return false
+        }
+        return true
     }
 
     private static func segmentLines(
-        _ lines: [String],
+        _ lines: ArraySlice<String>,
         startLineNumber: Int,
         tasksByLine: [Int: TaskListItem],
         alertsByStartLine: [Int: GitHubAlert]
@@ -149,9 +215,11 @@ public enum PreviewSegmenter {
             taskBuffer.removeAll()
         }
 
+        let baseIndex = lines.startIndex
+        let count = lines.count
         var offset = 0
-        while offset < lines.count {
-            let line = lines[offset]
+        while offset < count {
+            let line = lines[baseIndex + offset]
             let lineNumber = startLineNumber + offset
             let trimmedLeading = line.drop(while: { $0 == " " || $0 == "\t" })
 

@@ -169,7 +169,11 @@ struct OutlinePreview: View {
             MermaidView(body)
                 .padding(12)
                 .frame(maxWidth: .infinity)
-                .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                .shaleGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(.separator.opacity(0.35), lineWidth: 1)
+                )
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("shale.mermaidDiagram")
         }
@@ -186,6 +190,7 @@ struct OutlinePreview: View {
 
     private func alertCard(_ alert: GitHubAlert) -> some View {
         let tint = alertTint(for: alert.kind)
+        let cardShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return HStack(alignment: .top, spacing: 10) {
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(tint)
@@ -209,7 +214,11 @@ struct OutlinePreview: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .shaleGlassSurface(in: cardShape, tint: tint.opacity(0.18))
+        .overlay(
+            cardShape
+                .strokeBorder(tint.opacity(0.25), lineWidth: 1)
+        )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shale.alert.\(alert.kind.rawValue)")
     }

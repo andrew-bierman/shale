@@ -5,20 +5,54 @@ import Foundation
 public enum MarkdownStreamRepair {
     /// Upper bound on repair passes; real inputs settle after one or two.
     private static let maxRepairPasses = 6
+    private static let maxCachedBytes = 2 * 1024 * 1024
+
+    private final class CachedRepair: NSObject {
+        let value: String
+        init(_ value: String) {
+            self.value = value
+        }
+    }
+
+    private final class CacheBox: @unchecked Sendable {
+        let cache: NSCache<NSString, CachedRepair> = {
+            let cache = NSCache<NSString, CachedRepair>()
+            cache.countLimit = 64
+            cache.totalCostLimit = 8 * 1024 * 1024
+            return cache
+        }()
+    }
+
+    private static let sharedCache = CacheBox()
 
     public static func repair(_ markdown: String) -> String {
         guard !markdown.isEmpty else { return markdown }
+
+        let byteCount = markdown.utf8.count
+        let canCache = byteCount <= maxCachedBytes
+        let cacheKey = markdown as NSString
+        if canCache, let cached = sharedCache.cache.object(forKey: cacheKey) {
+            return cached.value
+        }
 
         // A closer appended by one pass can change how the text re-parses (closing a fence exposes
         // an unclosed `$$`, a closer lands behind a trailing backslash escape). Run to a fixed
         // point so `repair(repair(x)) == repair(x)`; if the passes never settle, leave the text alone.
         var current = markdown
+        var settled: String?
         for _ in 0..<maxRepairPasses {
             let next = repairOnce(current)
-            if next == current { return current }
+            if next == current {
+                settled = current
+                break
+            }
             current = next
         }
-        return markdown
+        let result = settled ?? markdown
+        if canCache {
+            sharedCache.cache.setObject(CachedRepair(result), forKey: cacheKey, cost: byteCount)
+        }
+        return result
     }
 
     private static func repairOnce(_ markdown: String) -> String {
@@ -33,13 +67,30 @@ public enum MarkdownStreamRepair {
         return repairTrailingLineInlineSyntax(markdown)
     }
 
+    /// Iterates LF-delimited lines as zero-copy `Substring` slices without allocating a `[String]` array.
+    private static func forEachLine(in markdown: String, _ body: (Substring) -> Void) {
+        let scalars = markdown.unicodeScalars
+        var lineStart = scalars.startIndex
+        var cursor = lineStart
+        while cursor < scalars.endIndex {
+            if scalars[cursor] == "\n" {
+                body(markdown[lineStart..<cursor])
+                lineStart = scalars.index(after: cursor)
+            }
+            cursor = scalars.index(after: cursor)
+        }
+        body(markdown[lineStart..<scalars.endIndex])
+    }
+
     private static func closeTrailingCodeFenceIfNeeded(_ markdown: String) -> String? {
-        let lines = markdown.components(separatedBy: "\n")
+        guard markdown.utf8.contains(where: { $0 == UInt8(ascii: "`") || $0 == UInt8(ascii: "~") }) else {
+            return nil
+        }
         var activeFence: Character?
         var activeFenceLength = 0
 
-        for line in lines {
-            if let fence = parseFence(line[...]) {
+        forEachLine(in: markdown) { line in
+            if let fence = parseFence(line) {
                 if let current = activeFence {
                     if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
                         activeFence = nil
@@ -58,26 +109,28 @@ public enum MarkdownStreamRepair {
     }
 
     private static func closeTrailingDisplayMathIfNeeded(_ markdown: String) -> String? {
-        let lines = markdown.components(separatedBy: "\n")
+        guard markdown.utf8.contains(UInt8(ascii: "$")) else {
+            return nil
+        }
         var activeFence: Character?
         var activeFenceLength = 0
         var dollarPairCount = 0
 
-        for line in lines {
-            if let fence = parseFence(line[...]) {
+        forEachLine(in: markdown) { line in
+            if let fence = parseFence(line) {
                 if let current = activeFence {
                     if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
                         activeFence = nil
                         activeFenceLength = 0
                     }
-                    continue
+                    return
                 } else {
                     activeFence = fence.char
                     activeFenceLength = fence.length
-                    continue
+                    return
                 }
             }
-            if activeFence != nil { continue }
+            guard activeFence == nil, line.utf8.contains(UInt8(ascii: "$")) else { return }
 
             let chars = Array(line)
             var idx = 0

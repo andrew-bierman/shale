@@ -50,4 +50,42 @@ struct PreviewSegmenterTests {
             source: "```mermaid\nflowchart LR\n    A --> B\n```"
         ))
     }
+
+    @Test("Handles bracket-free prose fast path, unsorted headings, and concurrent cached lookups")
+    func handlesFastPathsAndConcurrentCaching() async {
+        let proseOnly = """
+        Opening paragraph without tasks or alerts.
+
+        # Overview
+
+        Pure prose body line one.
+        Pure prose body line two.
+
+        ## Details
+
+        More prose content here.
+        """
+        let sortedHeadings = OutlineParser.parse(proseOnly)
+        let reversedHeadings = Array(sortedHeadings.reversed())
+
+        let expected = PreviewSegmenter.sections(markdown: proseOnly, headings: sortedHeadings)
+        #expect(expected.count == 3)
+        #expect(expected[0].anchorID == "preamble")
+        #expect(expected[1].heading?.title == "Overview")
+        #expect(expected[2].heading?.title == "Details")
+
+        // Unsorted heading input must produce the exact same section list.
+        #expect(PreviewSegmenter.sections(markdown: proseOnly, headings: reversedHeadings) == expected)
+
+        await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<16 {
+                group.addTask {
+                    PreviewSegmenter.sections(markdown: proseOnly, headings: sortedHeadings) == expected
+                }
+            }
+            for await matched in group {
+                #expect(matched)
+            }
+        }
+    }
 }
