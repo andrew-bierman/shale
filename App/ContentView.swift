@@ -1416,64 +1416,30 @@ struct ContentView: View {
     }
 
     private var documentActionButtons: some View {
-        ForEach(DocumentAction.allCases, id: \.self) { action in
-            if action == .copyFormatted { Divider() }
-            Button(action.title) { perform(action) }
-        }
+        DocumentActionButtonsView { perform($0) }
     }
 
     private func perform(_ action: DocumentAction) {
         guard canRunDocumentAction else { return }
-        let snapshot = MarkdownExportSnapshot(markdown: document.text, fileURL: fileURL)
-        switch action {
-        case .copyMarkdown:
-            DocumentClipboard.write(text: snapshot.markdown)
-        case .copyFormatted:
-            do {
-                let text = try MarkdownRichTextRenderer.render(MarkdownExportDocument(snapshot: snapshot))
-                DocumentClipboard.write(text: text.plainText, rtf: text.rtf)
-            } catch {
-                report(error)
-            }
-        case .print:
-            runAfterFind { render(snapshot, as: .pdf, share: true, printing: true) }
-        case .savePDF, .sharePDF:
-            runAfterFind { render(snapshot, as: .pdf, share: action == .sharePDF) }
-        case .saveHTML, .shareHTML:
-            runAfterFind { render(snapshot, as: .html, share: action == .shareHTML) }
-        }
-    }
-
-    private func render(
-        _ snapshot: MarkdownExportSnapshot, as format: DocumentExportFormat, share: Bool, printing: Bool = false
-    ) {
-        isRendering = true
-        Task {
-            defer { isRendering = false }
-            do {
-                let data = try await Task.detached(priority: .userInitiated) {
-                    try format.render(MarkdownExportDocument(snapshot: snapshot))
-                }.value
-                let result = DocumentExport(
-                    data: data, format: format, basename: snapshot.basename, isForPrinting: printing
-                )
-                if share {
-                    shareExport = result
-                } else {
-                    export = result
-                    isExporting = true
-                }
-            } catch {
-                report(error)
-            }
-        }
+        DocumentExportCoordinator.perform(
+            action,
+            markdown: document.text,
+            fileURL: fileURL,
+            runAfterFind: runAfterFind,
+            setRendering: { isRendering = $0 },
+            onShare: { shareExport = $0 },
+            onExport: {
+                export = $0
+                isExporting = true
+            },
+            onError: report
+        )
     }
 
     private func report(_ error: Error) {
-        if (error as NSError).code == NSUserCancelledError, (error as NSError).domain == NSCocoaErrorDomain {
-            return
+        if let message = DocumentExportCoordinator.userFacingErrorMessage(for: error) {
+            actionError = message
         }
-        actionError = error.localizedDescription
     }
 
     @ViewBuilder
