@@ -35,7 +35,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.shale
         DEVELOPMENT_TEAM: 666HGMV2LU
-        MARKETING_VERSION: "0.0.0"
+        MARKETING_VERSION: "0.6.8"
         CURRENT_PROJECT_VERSION: "5"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "6.0"
@@ -56,7 +56,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleShortVersionString: "0.0.0"
+        CFBundleShortVersionString: "0.6.8"
         CFBundleVersion: "5"
         ITSAppUsesNonExemptEncryption: false
         LSApplicationCategoryType: public.app-category.productivity
@@ -105,7 +105,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.shale.quicklook
         DEVELOPMENT_TEAM: 666HGMV2LU
-        MARKETING_VERSION: "0.0.0"
+        MARKETING_VERSION: "0.6.8"
         CURRENT_PROJECT_VERSION: "5"
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
@@ -118,7 +118,7 @@ targets:
     info:
       path: QuickLookExtension/Info.plist
       properties:
-        CFBundleShortVersionString: "0.0.0"
+        CFBundleShortVersionString: "0.6.8"
         CFBundleVersion: "5"
         NSExtension:
           NSExtensionAttributes:
@@ -142,7 +142,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.shale.uitests
         DEVELOPMENT_TEAM: 666HGMV2LU
-        MARKETING_VERSION: "0.0.0"
+        MARKETING_VERSION: "0.6.8"
         CURRENT_PROJECT_VERSION: "5"
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
