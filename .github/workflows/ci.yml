@@ -78,12 +78,24 @@ jobs:
       - name: Check whether the pull request can break the app build
         id: filter
         run: |
-          # HEAD is the merge commit and HEAD^1 the base branch, so this is the pull request's diff.
-          # --no-renames also lists the old path of a file moved out of a watched folder.
-          git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed-files"
-          cat "$RUNNER_TEMP/changed-files"
-          APP=$(./Scripts/needs-app-build.sh < "$RUNNER_TEMP/changed-files")
-          echo "app=$APP" >> "$GITHUB_OUTPUT"
+          # HEAD is the merge commit and HEAD^1 the base branch, so this is the pull request's diff,
+          # limited to the paths the app build reads. Sources is listed because a ShaleCore API change
+          # can break App, which `swift test` never compiles. ci.yml is listed so that a change to
+          # this workflow is tried by app-build. A file moved out of a listed folder still counts:
+          # its old path is a deletion there.
+          # The rule lives here and not in Scripts/: .github/version.json counts a change under
+          # Scripts/ as an app change, so a script there would tag a version and start TestFlight.
+          CHANGED=$(git diff --name-only HEAD^1 HEAD -- \
+            App QuickLookExtension UITests Tests/QuickLookTests Sources \
+            project.yml Package.swift Package.resolved .github/workflows/ci.yml)
+          if [ -n "$CHANGED" ]; then
+            APP=true
+            # The prefix keeps a file name from being read as a workflow command.
+            printf '%s\n' "$CHANGED" | sed 's/^/changed: /'
+          else
+            APP=false
+          fi
+          echo "app=$APP" | tee -a "$GITHUB_OUTPUT"
 
   # Compiles the app and its test targets for pull requests. The tests themselves run on main.
   app-build:
