@@ -80,6 +80,7 @@ struct WikiPreview: View {
     @State private var requestedFolderFor: String?
     @State private var pickingFolder = false
     #endif
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var opening = false
     @State private var error: String?
 
@@ -88,6 +89,27 @@ struct WikiPreview: View {
         Text(preview.text)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("shale.wikiPreview.content")
+            .accessibilityLabel("Wiki preview")
+            .accessibilityHint("Activate wiki links to open sibling Markdown documents")
+            .overlay(alignment: .bottom) {
+                if opening {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Opening…")
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .shaleGlassSurface(in: Capsule())
+                    .padding(.bottom, 8)
+                    .transition(reduceMotion ? .identity : .opacity)
+                    .accessibilityIdentifier("shale.wikiPreview.openingIndicator")
+                    .accessibilityLabel("Opening linked document")
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: opening)
             .environment(\.openURL, OpenURLAction { url in
                 guard let target = preview.links[url] else { return .systemAction }
                 beginOpening(target)
@@ -97,6 +119,7 @@ struct WikiPreview: View {
                 #if os(iOS)
                 if requestedFolderFor != nil {
                     Button("Choose Containing Folder") { pickingFolder = true }
+                        .accessibilityIdentifier("shale.wikiPreview.chooseFolderButton")
                 }
                 #endif
                 Button("OK", role: .cancel) {
@@ -224,6 +247,7 @@ private struct SiblingWorkspace: View {
     let sibling: OpenMarkdownSibling
     let didClose: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var closing = false
     @State private var saveFailed = false
     @State private var conflictUnresolved = false
@@ -246,21 +270,32 @@ private struct SiblingWorkspace: View {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done", systemImage: "checkmark", action: saveAndClose)
                             .disabled(closing)
+                            .accessibilityIdentifier("shale.wikiPreview.doneButton")
+                            .accessibilityLabel("Done")
+                            .accessibilityHint("Save changes and close this sibling document")
                     }
                 } else {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done", action: saveAndClose)
                             .disabled(closing)
+                            .accessibilityIdentifier("shale.wikiPreview.doneButton")
+                            .accessibilityLabel("Done")
+                            .accessibilityHint("Save changes and close this sibling document")
                     }
                 }
                 #else
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done", action: saveAndClose)
                         .disabled(closing)
+                        .accessibilityIdentifier("shale.wikiPreview.doneButton")
+                        .accessibilityLabel("Done")
+                        .accessibilityHint("Save changes and close this sibling document")
                 }
                 #endif
             }
         }
+        .accessibilityIdentifier("shale.wikiPreview.siblingWorkspace")
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: closing)
         .alert("Couldn’t Save", isPresented: $saveFailed) {
             Button("OK", role: .cancel) {}
         } message: {
