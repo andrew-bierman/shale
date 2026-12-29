@@ -55,11 +55,35 @@ public struct PreviewTaskLocation: Equatable, Sendable {
 }
 
 public enum PreviewParser {
+    private final class CachedBlocks: NSObject {
+        let blocks: [PreviewBlock]
+        init(_ blocks: [PreviewBlock]) {
+            self.blocks = blocks
+        }
+    }
+
+    private final class CacheBox: @unchecked Sendable {
+        let cache: NSCache<NSString, CachedBlocks> = {
+            let cache = NSCache<NSString, CachedBlocks>()
+            cache.countLimit = 64
+            cache.totalCostLimit = 8 * 1024 * 1024
+            return cache
+        }()
+    }
+
+    private static let sharedCache = CacheBox()
+
     public static func parse(_ markdown: String) -> [PreviewBlock] {
+        let key = markdown as NSString
+        if let cached = sharedCache.cache.object(forKey: key) {
+            return cached.blocks
+        }
         let document = Document(parsing: markdown)
         let math = PreviewMathSource(markdown, document: document)
         let adapter = Adapter(math)
-        return adapter.blocks(in: math.edits.isEmpty ? document : Document(parsing: math.markdown))
+        let blocks = adapter.blocks(in: math.edits.isEmpty ? document : Document(parsing: math.markdown))
+        sharedCache.cache.setObject(CachedBlocks(blocks), forKey: key, cost: markdown.utf8.count)
+        return blocks
     }
 }
 
@@ -68,10 +92,20 @@ private struct Adapter: Sendable {
     let source: SourceLines
     let linkDetector: NSDataDetector?
 
+    private static let threadDetectorKey = "ShaleCore.PreviewParser.linkDetector"
+
     init(_ math: PreviewMathSource) {
         self.math = math
         source = SourceLines(math.markdown)
-        linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        if let existing = Thread.current.threadDictionary[Self.threadDetectorKey] as? NSDataDetector {
+            linkDetector = existing
+        } else {
+            let created = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+            if let created {
+                Thread.current.threadDictionary[Self.threadDetectorKey] = created
+            }
+            linkDetector = created
+        }
     }
 
     func blocks(in markup: any Markup) -> [PreviewBlock] {
