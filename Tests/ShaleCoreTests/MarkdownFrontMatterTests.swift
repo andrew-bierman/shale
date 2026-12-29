@@ -195,6 +195,18 @@ struct MarkdownFrontMatterTests {
         #expect(result.first?.segments == [.markdown("---\ntitle: Not front matter\n---")])
     }
 
+    @Test("Stale headings that cut the block short leave it as Markdown")
+    func staleHeadingInsideBlockStaysMarkdown() {
+        let markdown = "---\ntitle: Stale\n# Comment\n---\nBody"
+        // What the outline held before it skipped front matter: a heading on the YAML comment.
+        let stale = [OutlineHeading(level: 1, title: "Comment", slug: "comment", lineNumber: 3)]
+        let result = PreviewSegmenter.sections(markdown: markdown, headings: stale)
+        #expect(result.count == 2)
+        #expect(result.first?.segments == [.markdown("---\ntitle: Stale")])
+        #expect(result.last?.headingMarkdown == "# Comment")
+        #expect(result.last?.segments == [.markdown("---\nBody")])
+    }
+
     // MARK: Outline
 
     @Test("A YAML comment is not a heading, and later headings keep line numbers and slugs")
