@@ -33,22 +33,120 @@ enum DocumentCommand: Hashable, Identifiable {
     }
 }
 
+enum DocumentEditingCommand: Hashable, CaseIterable, Identifiable {
+    case indentList
+    case outdentList
+    case toggleTask
+    case insertTable
+    case insertTableRowBelow
+    case insertTableRowAbove
+    case insertTableColumn
+    case deleteTableRow
+    case insertCallout(AlertKind)
+
+    static let allCases: [DocumentEditingCommand] = [
+        .indentList,
+        .outdentList,
+        .toggleTask,
+        .insertTable,
+        .insertTableRowBelow,
+        .insertTableRowAbove,
+        .insertTableColumn,
+        .deleteTableRow,
+    ] + AlertKind.allCases.map(Self.insertCallout)
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .indentList: "Indent List Item"
+        case .outdentList: "Outdent List Item"
+        case .toggleTask: "Toggle Task Checkbox"
+        case .insertTable: "Insert Table"
+        case .insertTableRowBelow: "Insert Table Row Below"
+        case .insertTableRowAbove: "Insert Table Row Above"
+        case .insertTableColumn: "Insert Table Column"
+        case .deleteTableRow: "Delete Table Row"
+        case .insertCallout(let kind): "Insert \(kind.rawValue.capitalized) Callout"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .indentList, .outdentList, .toggleTask:
+            return "Editor · List"
+        case .insertTable, .insertTableRowBelow, .insertTableRowAbove, .insertTableColumn, .deleteTableRow:
+            return "Editor · Table"
+        case .insertCallout:
+            return "Editor · Callout"
+        }
+    }
+
+    func edit(in source: String, selection: NSRange) -> MarkdownEdit? {
+        switch self {
+        case .indentList:
+            MarkdownWritingTools.indentList(in: source, selection: selection)
+        case .outdentList:
+            MarkdownWritingTools.outdentList(in: source, selection: selection)
+        case .toggleTask:
+            MarkdownWritingTools.toggleTask(in: source, selection: selection)
+        case .insertTable:
+            MarkdownWritingTools.insertTable(in: source, selection: selection)
+        case .insertTableRowBelow:
+            MarkdownWritingTools.insertTableRow(in: source, selection: selection, above: false)
+        case .insertTableRowAbove:
+            MarkdownWritingTools.insertTableRow(in: source, selection: selection, above: true)
+        case .insertTableColumn:
+            MarkdownWritingTools.insertTableColumn(in: source, selection: selection)
+        case .deleteTableRow:
+            MarkdownWritingTools.deleteTableRow(in: source, selection: selection)
+        case .insertCallout(let kind):
+            MarkdownWritingTools.insertCallout(kind, in: source, selection: selection)
+        }
+    }
+}
+
+private enum PaletteItem: Hashable, Identifiable {
+    case document(DocumentCommand)
+    case editing(DocumentEditingCommand)
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .document(let command): command.title
+        case .editing(let command): command.title
+        }
+    }
+
+    var subtitle: String? {
+        switch self {
+        case .document(let command): command.subtitle
+        case .editing(let command): command.subtitle
+        }
+    }
+}
+
 struct DocumentCommandPalette: View {
     let headings: [OutlineHeading]
     let sourceVersion: DocumentSourceVersion
     let choose: (DocumentCommand) -> Void
     let dismiss: () -> Void
+    var onEditingCommand: ((DocumentEditingCommand) -> Void)? = nil
     @State private var query = ""
-    @State private var selected: DocumentCommand?
+    @State private var selected: PaletteItem?
     @FocusState private var queryFocused: Bool
 
-    private var commands: [DocumentCommand] {
-        var base: [DocumentCommand] = ShaleViewMode.allCases.map(DocumentCommand.mode)
-            + [.focusEditor, .find, .printDocument, .openSettings]
+    private var items: [PaletteItem] {
+        var base: [PaletteItem] = ShaleViewMode.allCases.map { .document(.mode($0)) }
+            + [.document(.focusEditor), .document(.find), .document(.printDocument), .document(.openSettings)]
         #if os(macOS)
-        base.append(.toggleFloating)
+        base.append(.document(.toggleFloating))
         #endif
-        let all = base + headings.map { .heading($0, sourceVersion) }
+        if onEditingCommand != nil {
+            base += DocumentEditingCommand.allCases.map(PaletteItem.editing)
+        }
+        let all = base + headings.map { .document(.heading($0, sourceVersion)) }
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !search.isEmpty else { return all }
         return all.filter {
@@ -66,10 +164,10 @@ struct DocumentCommandPalette: View {
                     Section { queryField }
                     #endif
                     Section {
-                        if commands.isEmpty {
+                        if items.isEmpty {
                             ContentUnavailableView("No commands", systemImage: "magnifyingglass")
                         } else {
-                            ForEach(commands) { command in row(command) }
+                            ForEach(items) { item in row(item) }
                         }
                     }
                 }
@@ -127,8 +225,8 @@ struct DocumentCommandPalette: View {
         #if os(macOS)
         .frame(minWidth: 450, idealWidth: 450, minHeight: 380, idealHeight: 380)
         #endif
-        .onChange(of: commands, initial: true) { _, matches in
-            if case .heading(_, let version)? = selected, version != sourceVersion {
+        .onChange(of: items, initial: true) { _, matches in
+            if case .document(.heading(_, let version))? = selected, version != sourceVersion {
                 selected = nil
             } else if selected.map(matches.contains) != true {
                 selected = matches.first
@@ -156,17 +254,26 @@ struct DocumentCommandPalette: View {
             .focused($queryFocused)
             .accessibilityIdentifier("command-palette-query")
             .onSubmit {
-                if let command = selected, commands.contains(command) { choose(command) }
+                if let item = selected, items.contains(item) { trigger(item) }
             }
             .onKeyPress(.upArrow) { move(-1); return .handled }
             .onKeyPress(.downArrow) { move(1); return .handled }
     }
 
-    private func row(_ command: DocumentCommand) -> some View {
-        Button { choose(command) } label: {
+    private func trigger(_ item: PaletteItem) {
+        switch item {
+        case .document(let command):
+            choose(command)
+        case .editing(let command):
+            onEditingCommand?(command)
+        }
+    }
+
+    private func row(_ item: PaletteItem) -> some View {
+        Button { trigger(item) } label: {
             VStack(alignment: .leading) {
-                Text(command.title)
-                if let subtitle = command.subtitle {
+                Text(item.title)
+                if let subtitle = item.subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -174,13 +281,13 @@ struct DocumentCommandPalette: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .listRowBackground(selected == command ? Color.accentColor.opacity(0.16) : nil)
-        .accessibilityAddTraits(selected == command ? .isSelected : [])
-        .id(command)
+        .listRowBackground(selected == item ? Color.accentColor.opacity(0.16) : nil)
+        .accessibilityAddTraits(selected == item ? .isSelected : [])
+        .id(item)
     }
 
     private func move(_ offset: Int) {
-        let choices = commands
+        let choices = items
         guard !choices.isEmpty else { return }
         let index = selected.flatMap { choices.firstIndex(of: $0) } ?? (offset > 0 ? -1 : 0)
         selected = choices[(index + offset + choices.count) % choices.count]

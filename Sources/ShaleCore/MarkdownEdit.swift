@@ -116,6 +116,162 @@ public enum MarkdownWritingTools {
                             replacement: corrected.substring(with: NSRange(location: start, length: finish + shift - start)),
                             caret: caret)
     }
+
+    /// Indents list items overlapping `selection` by `spaces` spaces.
+    public static func indentList(in source: String, selection: NSRange, spaces: Int = 2) -> MarkdownEdit? {
+        guard spaces > 0, let lines = overlappingLines(in: source, selection: selection),
+              lines.contains(where: isListLine) else { return nil }
+        let pad = String(repeating: " ", count: spaces)
+        let firstLoc = lines[0].location
+        let lastEnd = lines[lines.count - 1].end
+        var replacement = ""
+        for (idx, line) in lines.enumerated() {
+            replacement += line.text.isEmpty ? "" : (pad + line.text)
+            if idx < lines.count - 1 { replacement += line.ending }
+        }
+        let caret: Int
+        if selection.length == 0 {
+            caret = lines[0].text.isEmpty ? selection.location : selection.location + spaces
+        } else {
+            caret = firstLoc + replacement.utf16.count
+        }
+        return MarkdownEdit(range: NSRange(location: firstLoc, length: lastEnd - firstLoc),
+                            replacement: replacement, caret: caret)
+    }
+
+    /// Outdents list items overlapping `selection` by up to `spaces` spaces (or one tab).
+    public static func outdentList(in source: String, selection: NSRange, spaces: Int = 2) -> MarkdownEdit? {
+        guard spaces > 0, let lines = overlappingLines(in: source, selection: selection),
+              lines.contains(where: isListLine) else { return nil }
+        let firstLoc = lines[0].location
+        let lastEnd = lines[lines.count - 1].end
+        var replacement = ""
+        var changed = false
+        var firstRemoved = 0
+        for (idx, line) in lines.enumerated() {
+            let removed = leadingIndentCount(line.text, maxSpaces: spaces)
+            if removed > 0 { changed = true }
+            if idx == 0 { firstRemoved = removed }
+            replacement += String(line.text.dropFirst(removed))
+            if idx < lines.count - 1 { replacement += line.ending }
+        }
+        guard changed else { return nil }
+        let caret: Int
+        if selection.length == 0 {
+            caret = max(firstLoc, selection.location - firstRemoved)
+        } else {
+            caret = firstLoc + replacement.utf16.count
+        }
+        return MarkdownEdit(range: NSRange(location: firstLoc, length: lastEnd - firstLoc),
+                            replacement: replacement, caret: caret)
+    }
+
+    /// Toggles GFM task list checkboxes (`[ ]` <-> `[x]`) on lines overlapping `selection`.
+    public static func toggleTask(in source: String, selection: NSRange) -> MarkdownEdit? {
+        guard let lines = overlappingLines(in: source, selection: selection) else { return nil }
+        let firstLoc = lines[0].location
+        let lastEnd = lines[lines.count - 1].end
+        var replacement = ""
+        var toggled = false
+        for (idx, line) in lines.enumerated() {
+            if let updated = togglingTaskLine(line) {
+                replacement += updated
+                toggled = true
+            } else {
+                replacement += line.text
+            }
+            if idx < lines.count - 1 { replacement += line.ending }
+        }
+        guard toggled else { return nil }
+        let caret = selection.length == 0 ? selection.location : firstLoc + replacement.utf16.count
+        return MarkdownEdit(range: NSRange(location: firstLoc, length: lastEnd - firstLoc),
+                            replacement: replacement, caret: caret)
+    }
+
+    /// Inserts a GitHub-style alert callout (`> [!NOTE]`, etc.) at `selection`, wrapping any selected text.
+    public static func insertCallout(_ kind: AlertKind, in source: String, selection: NSRange) -> MarkdownEdit? {
+        guard let range = source.editorRange(selection) else { return nil }
+        let nl = source.contains("\r\n") ? "\r\n" : "\n"
+        let header = "> [!\(kind.rawValue)]"
+        if selection.length > 0 {
+            let selected = String(source[range])
+            let bodyLines = selected.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                .map { "> \($0)" }
+                .joined(separator: nl)
+            let replacement = header + nl + bodyLines
+            return MarkdownEdit(range: selection, replacement: replacement,
+                                caret: selection.location + replacement.utf16.count)
+        }
+        let needsLeadingNewline = selection.location > 0 && {
+            let prev = source.index(before: range.lowerBound)
+            return !source[prev].isNewline
+        }()
+        let prefix = needsLeadingNewline ? nl : ""
+        let replacement = prefix + header + nl + "> "
+        return MarkdownEdit(range: selection, replacement: replacement,
+                            caret: selection.location + replacement.utf16.count)
+    }
+}
+
+private func overlappingLines(in source: String, selection: NSRange) -> [WritingSourceLine]? {
+    guard source.editorRange(selection) != nil else { return nil }
+    let all = WritingSourceLine.read(source)
+    guard !all.isEmpty else { return nil }
+    let selStart = selection.location
+    let selEnd = NSMaxRange(selection)
+    let matched = all.filter { line in
+        if selection.length == 0 {
+            return line.location <= selStart && selStart <= line.end
+        }
+        return line.end >= selStart && line.location < selEnd
+    }
+    return matched.isEmpty ? nil : matched
+}
+
+private func isListLine(_ line: WritingSourceLine) -> Bool {
+    guard !line.isFenced else { return false }
+    let trimmed = line.text.drop(while: { $0 == " " || $0 == "\t" })
+    if let first = trimmed.first, first == "-" || first == "*" || first == "+" {
+        let after = trimmed.dropFirst()
+        return after.first == " " || after.first == "\t"
+    }
+    let digits = trimmed.prefix(while: { $0.isASCII && $0.isNumber })
+    guard (1...9).contains(digits.count) else { return false }
+    let afterDigits = trimmed.dropFirst(digits.count)
+    guard let delim = afterDigits.first, delim == "." || delim == ")" else { return false }
+    let afterDelim = afterDigits.dropFirst()
+    return afterDelim.first == " " || afterDelim.first == "\t"
+}
+
+private func leadingIndentCount(_ text: String, maxSpaces: Int) -> Int {
+    if text.first == "\t" { return 1 }
+    var count = 0
+    for ch in text {
+        if ch == " " && count < maxSpaces { count += 1 }
+        else { break }
+    }
+    return count
+}
+
+private func togglingTaskLine(_ line: WritingSourceLine) -> String? {
+    guard !line.isFenced else { return nil }
+    let indent = line.text.prefix(while: { $0 == " " || $0 == "\t" })
+    let afterIndent = line.text.dropFirst(indent.count)
+    guard let bullet = afterIndent.first, bullet == "-" || bullet == "*" || bullet == "+" else { return nil }
+    let afterBullet = afterIndent.dropFirst()
+    guard afterBullet.first == " " || afterBullet.first == "\t" else { return nil }
+    let afterSpace = afterBullet.dropFirst()
+    guard afterSpace.hasPrefix("[") else { return nil }
+    let boxStart = afterSpace.index(after: afterSpace.startIndex)
+    guard boxStart < afterSpace.endIndex else { return nil }
+    let state = afterSpace[boxStart]
+    guard state == " " || state == "x" || state == "X" else { return nil }
+    let closeBracket = afterSpace.index(after: boxStart)
+    guard closeBracket < afterSpace.endIndex, afterSpace[closeBracket] == "]" else { return nil }
+    let afterBox = afterSpace.index(after: closeBracket)
+    guard afterBox < afterSpace.endIndex, afterSpace[afterBox] == " " || afterSpace[afterBox] == "\t" else { return nil }
+    let nextState = state == " " ? "x" : " "
+    return String(line.text[..<boxStart]) + nextState + String(line.text[closeBracket...])
 }
 
 private struct OrderedMarker {

@@ -210,4 +210,128 @@ struct ShaleCoreTests {
         #expect(TitleExtractor.extractTitle(from: "No heading here", fileURL: url) == "notes-draft")
         #expect(TitleExtractor.extractTitle(from: "No heading here", fileURL: nil) == "Untitled")
     }
+
+    @Test("indentList and outdentList adjust list indentation and preserve CRLF")
+    func listIndentAndOutdent() throws {
+        let md = "- First\r\n- Second\r\n1. Third\r\n"
+        let indented = try #require(
+            MarkdownWritingTools.indentList(in: md, selection: NSRange(location: 0, length: 16))
+        )
+        #expect(indented.applying(to: md) == "  - First\r\n  - Second\r\n1. Third\r\n")
+
+        let singleIndent = try #require(
+            MarkdownWritingTools.indentList(in: "- Item", selection: NSRange(location: 3, length: 0))
+        )
+        #expect(singleIndent.applying(to: "- Item") == "  - Item")
+        #expect(singleIndent.selection == NSRange(location: 5, length: 0))
+
+        let outdented = try #require(
+            MarkdownWritingTools.outdentList(in: "  - Item", selection: NSRange(location: 5, length: 0))
+        )
+        #expect(outdented.applying(to: "  - Item") == "- Item")
+        #expect(outdented.selection == NSRange(location: 3, length: 0))
+
+        let tabOutdent = try #require(
+            MarkdownWritingTools.outdentList(in: "\t- Tabbed", selection: NSRange(location: 1, length: 0))
+        )
+        #expect(tabOutdent.applying(to: "\t- Tabbed") == "- Tabbed")
+        #expect(tabOutdent.selection == NSRange(location: 0, length: 0))
+
+        #expect(MarkdownWritingTools.indentList(in: "Plain paragraph", selection: NSRange(location: 0, length: 0)) == nil)
+        #expect(MarkdownWritingTools.outdentList(in: "- No indent", selection: NSRange(location: 0, length: 0)) == nil)
+        #expect(MarkdownWritingTools.indentList(in: "```\n- Fenced\n```", selection: NSRange(location: 4, length: 8)) == nil)
+    }
+
+    @Test("toggleTask toggles single and multi-line checkboxes and skips fenced blocks")
+    func toggleTaskSelection() throws {
+        let single = "- [ ] Buy milk"
+        let checked = try #require(MarkdownWritingTools.toggleTask(in: single, selection: NSRange(location: 6, length: 0)))
+        #expect(checked.applying(to: single) == "- [x] Buy milk")
+        #expect(checked.selection == NSRange(location: 6, length: 0))
+
+        let multi = "* [X] Done\n+ [ ] Todo\nPlain\n"
+        let toggled = try #require(
+            MarkdownWritingTools.toggleTask(in: multi, selection: NSRange(location: 0, length: multi.utf16.count))
+        )
+        #expect(toggled.applying(to: multi) == "* [ ] Done\n+ [x] Todo\nPlain\n")
+
+        #expect(MarkdownWritingTools.toggleTask(in: "```\n- [ ] Fenced\n```", selection: NSRange(location: 4, length: 10)) == nil)
+        #expect(MarkdownWritingTools.toggleTask(in: "- Regular bullet", selection: NSRange(location: 0, length: 0)) == nil)
+    }
+
+    @Test("insertCallout inserts GitHub alerts at caret and wraps selections")
+    func insertCalloutVariants() throws {
+        let empty = ""
+        let note = try #require(MarkdownWritingTools.insertCallout(.note, in: empty, selection: NSRange(location: 0, length: 0)))
+        #expect(note.applying(to: empty) == "> [!NOTE]\n> ")
+        #expect(note.selection == NSRange(location: 12, length: 0))
+
+        let midLine = "Intro"
+        let tip = try #require(MarkdownWritingTools.insertCallout(.tip, in: midLine, selection: NSRange(location: 5, length: 0)))
+        #expect(tip.applying(to: midLine) == "Intro\n> [!TIP]\n> ")
+
+        let body = "Line one\r\nLine two"
+        let warning = try #require(
+            MarkdownWritingTools.insertCallout(.warning, in: body, selection: NSRange(location: 0, length: body.utf16.count))
+        )
+        #expect(warning.applying(to: body) == "> [!WARNING]\r\n> Line one\r\n> Line two")
+    }
+
+    @Test("Table editing helpers insert tables, rows, columns, and delete body rows")
+    func tableEditingHelpers() throws {
+        let inserted = try #require(
+            MarkdownWritingTools.insertTable(columns: 2, rows: 1, in: "Intro", selection: NSRange(location: 5, length: 0))
+        )
+        let table = try #require(inserted.applying(to: "Intro"))
+        #expect(table == "Intro\n| Header 1 | Header 2 |\n| -------- | -------- |\n|          |          |")
+
+        let base = """
+        | Name | Role |
+        | :--- | ---: |
+        | Ada  | Eng  |
+        """
+        let caretInBody = (base as NSString).range(of: "Ada").location
+        let withRowBelow = try #require(
+            MarkdownWritingTools.insertTableRow(in: base, selection: NSRange(location: caretInBody, length: 0), above: false)
+        )
+        let afterRowBelow = try #require(withRowBelow.applying(to: base))
+        #expect(afterRowBelow == """
+        | Name | Role |
+        | :--- | ---: |
+        | Ada  | Eng  |
+        |      |      |
+        """)
+
+        let withRowAbove = try #require(
+            MarkdownWritingTools.insertTableRow(in: base, selection: NSRange(location: caretInBody, length: 0), above: true)
+        )
+        #expect(withRowAbove.applying(to: base) == """
+        | Name | Role |
+        | :--- | ---: |
+        |      |      |
+        | Ada  | Eng  |
+        """)
+
+        let withCol = try #require(
+            MarkdownWritingTools.insertTableColumn(in: base, selection: NSRange(location: caretInBody, length: 0), after: true)
+        )
+        #expect(withCol.applying(to: base) == """
+        | Name | Header | Role |
+        | :--- | ------ | ---: |
+        | Ada  |        | Eng  |
+        """)
+
+        let deleted = try #require(
+            MarkdownWritingTools.deleteTableRow(in: afterRowBelow, selection: NSRange(location: caretInBody, length: 0))
+        )
+        #expect(deleted.applying(to: afterRowBelow) == """
+        | Name | Role |
+        | :--- | ---: |
+        |      |      |
+        """)
+
+        // Header and delimiter rows cannot be deleted.
+        #expect(MarkdownWritingTools.deleteTableRow(in: base, selection: NSRange(location: 2, length: 0)) == nil)
+        #expect(MarkdownWritingTools.insertTable(columns: 0, rows: 1, in: "", selection: NSRange(location: 0, length: 0)) == nil)
+    }
 }
