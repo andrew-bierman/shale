@@ -118,4 +118,39 @@ struct MarkdownStreamRepairTests {
             )
         }
     }
+
+    @Test("Repairs large multi-section streaming documents consistently across cached and concurrent calls")
+    func repairsLargeStreamingDocumentConcurrently() async {
+        let proseChunk = Array(repeating: "Plain paragraph without fences or math delimiters.", count: 250)
+            .joined(separator: "\n")
+        let streamingCode = proseChunk + "\n\n```swift\nstruct Streamed {\n    let count = 42"
+        let streamingMath = proseChunk + "\n\n$$\n\\sum_{i=1}^{n} x_i"
+        let streamingInline = proseChunk + "\n- [ ] **Finish streaming optimization"
+
+        let expectedCode = streamingCode + "\n```"
+        let expectedMath = streamingMath + "\n$$"
+        let expectedInline = streamingInline + "**"
+
+        #expect(MarkdownStreamRepair.repair(streamingCode) == expectedCode)
+        #expect(MarkdownStreamRepair.repair(streamingMath) == expectedMath)
+        #expect(MarkdownStreamRepair.repair(streamingInline) == expectedInline)
+
+        await withTaskGroup(of: Bool.self) { group in
+            for idx in 0..<16 {
+                group.addTask {
+                    switch idx % 3 {
+                    case 0:
+                        return MarkdownStreamRepair.repair(streamingCode) == expectedCode
+                    case 1:
+                        return MarkdownStreamRepair.repair(streamingMath) == expectedMath
+                    default:
+                        return MarkdownStreamRepair.repair(streamingInline) == expectedInline
+                    }
+                }
+            }
+            for await matched in group {
+                #expect(matched)
+            }
+        }
+    }
 }

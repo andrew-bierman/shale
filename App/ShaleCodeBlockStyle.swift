@@ -1,8 +1,15 @@
 import SwiftUI
+import ShaleCore
 import Textual
 
 struct ShaleGitHubCodeBlockStyle: StructuredText.CodeBlockStyle {
     @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -17,10 +24,16 @@ struct ShaleGitHubCodeBlockStyle: StructuredText.CodeBlockStyle {
                 Spacer()
                 Button {
                     configuration.codeBlock.copyToPasteboard()
-                    copied = true
-                    Task { @MainActor in
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                        copied = true
+                    }
+                    resetTask?.cancel()
+                    resetTask = Task { @MainActor in
                         try? await Task.sleep(for: .seconds(1.5))
-                        copied = false
+                        guard !Task.isCancelled else { return }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                            copied = false
+                        }
                     }
                 } label: {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -52,10 +65,9 @@ struct ShaleGitHubCodeBlockStyle: StructuredText.CodeBlockStyle {
                     .padding(14)
             }
         }
-        .background(.quaternary.opacity(0.35))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .shaleGlassSurface(in: cardShape)
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
+            cardShape
                 .strokeBorder(.separator.opacity(0.45), lineWidth: 1)
         )
         .textual.blockSpacing(.init(top: 0, bottom: 16))
