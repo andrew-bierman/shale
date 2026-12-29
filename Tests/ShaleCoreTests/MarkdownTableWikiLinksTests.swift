@@ -106,7 +106,7 @@ struct MarkdownTableWikiLinksTests {
 
         // Final cell of final body row falls through and preserves relative caret offset after formatting
         let unformatted = "| A | B |\n| - | - |\n| 1 | hello |"
-        let caretInHello = (unformatted as NSString).length - 3 // after "hel"
+        let caretInHello = (unformatted as NSString).length - 4 // after "hel"
         let finalEdit = try #require(MarkdownWritingTools.tabInTable(unformatted, selection: NSRange(location: caretInHello, length: 0)))
         #expect(finalEdit.fallsThrough)
         #expect(finalEdit.replacement == "| A   | B     |\n| --- | ----- |\n| 1   | hello |")
@@ -201,8 +201,8 @@ struct MarkdownTableWikiLinksTests {
         try "# Topic".write(to: mdFile, atomically: true, encoding: .utf8)
         try "# Topic".write(to: markdownFile, atomically: true, encoding: .utf8)
         #expect(WikiLinkResolver.resolve("Topic", from: source) == .ambiguous)
-        #expect(WikiLinkResolver.resolve("Topic.md", from: source) == .found(mdFile))
-        #expect(WikiLinkResolver.resolve("Topic.markdown", from: source) == .found(markdownFile))
+        #expect(foundPath("Topic.md", from: source) == mdFile.resolvingSymlinksInPath().path)
+        #expect(foundPath("Topic.markdown", from: source) == markdownFile.resolvingSymlinksInPath().path)
 
         // Read-only candidate -> .inaccessible (unless running as root)
         if geteuid() != 0 {
@@ -313,9 +313,16 @@ struct MarkdownTableWikiLinksTests {
 
         #expect(html.contains("<title>Links &#39;Test&#39; &quot;Quote&quot;</title>"))
         #expect(html.contains("<a href=\"https://example.com/a?x=1&amp;y=2\">OK</a>"))
-        #expect(html.contains("LeadingSpace Backslash NoHost EmptyMail Relative EmptyDest"))
+        // cmark trims the space inside angle brackets, so this destination is a safe link.
+        #expect(html.contains("<a href=\"http://example.com\">LeadingSpace</a> Backslash NoHost EmptyMail Relative EmptyDest"))
         #expect(!html.contains("href=\" http"))
         #expect(!html.contains("href=\"relative"))
+    }
+
+    /// The temporary folder is behind a symlink, so compare resolved paths.
+    private func foundPath(_ token: String, from source: URL) -> String? {
+        guard case .found(let url) = WikiLinkResolver.resolve(token, from: source) else { return nil }
+        return url.resolvingSymlinksInPath().path
     }
 
     private func renderHTML(title: String, markdown: String) throws -> String {
