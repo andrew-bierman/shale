@@ -34,7 +34,6 @@ App Store and TestFlight links coming soon. To build from source, see [CONTRIBUT
 | `⌘P` | Print |
 | `⇧⌘P` | Command Palette |
 | `⇧⌘R` | Reload `~/.config/shale/config.json` |
-| `⌘F`, then `⌘G` / `⇧⌘G` | Find & Replace, then next / previous match |
 | `⌘,` | Settings |
 
 On iPad with a hardware keyboard, `⌘O` opens a file, `⌥⌘S` shows or hides the outline, and the view mode, find and formatting shortcuts match macOS.
