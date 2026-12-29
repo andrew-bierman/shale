@@ -52,6 +52,7 @@ public struct PreviewSection: Identifiable, Equatable, Sendable {
 
 /// Splits Markdown into heading-anchored sections and separates inline task lists, GitHub alerts,
 /// and Mermaid diagrams so SwiftUI can render all elements natively in document order.
+/// YAML front matter becomes a fenced `yaml` code block.
 public enum PreviewSegmenter {
     private static let maxCachedBytes = 2 * 1024 * 1024
 
@@ -218,6 +219,10 @@ public enum PreviewSegmenter {
         let baseIndex = lines.startIndex
         let count = lines.count
         var offset = 0
+        if startLineNumber == 1, let frontMatter = MarkdownFrontMatter.detect(in: lines.lazy.map { $0[...] }) {
+            segments.append(.markdown(frontMatter.fencedMarkdown))
+            offset = frontMatter.lineCount
+        }
         while offset < count {
             let line = lines[baseIndex + offset]
             let lineNumber = startLineNumber + offset
