@@ -193,20 +193,20 @@ public enum MarkdownWritingTools {
         guard let range = source.editorRange(selection) else { return nil }
         let nl = source.contains("\r\n") ? "\r\n" : "\n"
         let header = "> [!\(kind.rawValue)]"
-        if selection.length > 0 {
-            let selected = String(source[range])
-            let bodyLines = selected.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-                .map { "> \($0)" }
-                .joined(separator: nl)
-            let replacement = header + nl + bodyLines
-            return MarkdownEdit(range: selection, replacement: replacement,
-                                caret: selection.location + replacement.utf16.count)
-        }
         let needsLeadingNewline = selection.location > 0 && {
             let prev = source.index(before: range.lowerBound)
             return !source[prev].isNewline
         }()
         let prefix = needsLeadingNewline ? nl : ""
+        if selection.length > 0 {
+            let selected = String(source[range])
+            let bodyLines = selected.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                .map { "> \($0)" }
+                .joined(separator: nl)
+            let replacement = prefix + header + nl + bodyLines
+            return MarkdownEdit(range: selection, replacement: replacement,
+                                caret: selection.location + replacement.utf16.count)
+        }
         let replacement = prefix + header + nl + "> "
         return MarkdownEdit(range: selection, replacement: replacement,
                             caret: selection.location + replacement.utf16.count)

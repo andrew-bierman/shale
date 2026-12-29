@@ -275,6 +275,11 @@ struct ShaleCoreTests {
             MarkdownWritingTools.insertCallout(.warning, in: body, selection: NSRange(location: 0, length: body.utf16.count))
         )
         #expect(warning.applying(to: body) == "> [!WARNING]\r\n> Line one\r\n> Line two")
+
+        let midSelection = try #require(
+            MarkdownWritingTools.insertCallout(.note, in: "Say hello", selection: NSRange(location: 4, length: 5))
+        )
+        #expect(midSelection.applying(to: "Say hello") == "Say \n> [!NOTE]\n> hello")
     }
 
     @Test("Table editing helpers insert tables, rows, columns, and delete body rows")
