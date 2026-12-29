@@ -178,8 +178,6 @@ struct DocumentFindForm: View {
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                             .accessibilityIdentifier("document-find-status")
-                            .accessibilityLabel("Search status")
-                            .accessibilityValue(find.status(for: version))
                         // VoiceOver does not read a changing label by itself.
                         .onChange(of: find.status(for: version)) { _, status in
                             AccessibilityNotification.Announcement(status).post()
@@ -244,8 +242,6 @@ struct DocumentFindForm: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("document-find-message")
-                        .accessibilityLabel("Replacement result")
-                        .accessibilityValue(message)
                 }
             } header: {
                 Text("Replacement")

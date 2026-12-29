@@ -89,9 +89,6 @@ struct WikiPreview: View {
         Text(preview.text)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("shale.wikiPreview.content")
-            .accessibilityLabel("Wiki preview")
-            .accessibilityHint("Activate wiki links to open sibling Markdown documents")
             .overlay(alignment: .bottom) {
                 if opening {
                     HStack(spacing: 8) {
@@ -294,7 +291,6 @@ private struct SiblingWorkspace: View {
                 #endif
             }
         }
-        .accessibilityIdentifier("shale.wikiPreview.siblingWorkspace")
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: closing)
         .alert("Couldn’t Save", isPresented: $saveFailed) {
             Button("OK", role: .cancel) {}
