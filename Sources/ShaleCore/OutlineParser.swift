@@ -20,9 +20,33 @@ public struct OutlineHeading: Identifiable, Hashable, Sendable {
 
 /// Parses ATX headings (`#` through `######`) into a flat outline list with GitHub-compatible slugs.
 public enum OutlineParser {
+    private final class CachedHeadings: NSObject {
+        let headings: [OutlineHeading]
+        init(_ headings: [OutlineHeading]) {
+            self.headings = headings
+        }
+    }
+
+    private final class CacheBox: @unchecked Sendable {
+        let cache: NSCache<NSString, CachedHeadings> = {
+            let cache = NSCache<NSString, CachedHeadings>()
+            cache.countLimit = 64
+            cache.totalCostLimit = 4 * 1024 * 1024
+            return cache
+        }()
+    }
+
+    private static let sharedCache = CacheBox()
+
     /// Extracts headings from Markdown text, ignoring lines inside fenced code blocks.
     public static func parse(_ markdown: String) -> [OutlineHeading] {
-        parse(lines: MarkdownSourceLine.split(markdown))
+        let key = markdown as NSString
+        if let cached = sharedCache.cache.object(forKey: key) {
+            return cached.headings
+        }
+        let headings = parse(lines: MarkdownSourceLine.split(markdown))
+        sharedCache.cache.setObject(CachedHeadings(headings), forKey: key, cost: markdown.utf8.count)
+        return headings
     }
 
     /// Resolves an exact line and slug against the current Markdown text.

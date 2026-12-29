@@ -51,6 +51,23 @@ public struct CodeFenceHighlighter: Sendable {
         public let backgroundColor: Color?
     }
 
+    private final class CachedResult: NSObject {
+        let result: Result
+        init(_ result: Result) {
+            self.result = result
+        }
+    }
+
+    private final class CacheBox: @unchecked Sendable {
+        let cache: NSCache<NSString, CachedResult> = {
+            let cache = NSCache<NSString, CachedResult>()
+            cache.countLimit = 256
+            cache.totalCostLimit = 4 * 1024 * 1024
+            return cache
+        }()
+    }
+
+    private static let sharedCache = CacheBox()
     private let engine = Highlight()
 
     public init() {}
@@ -67,6 +84,11 @@ public struct CodeFenceHighlighter: Sendable {
               !Task.isCancelled else { return plain }
 
         #if os(macOS)
+        let cacheKey = "\(appearance == .dark ? "d" : "l")|\(language.grammar)|\(source)" as NSString
+        if let cached = Self.sharedCache.cache.object(forKey: cacheKey) {
+            return cached.result
+        }
+
         let colors: HighlightColors = appearance == .dark ? .dark(.github) : .light(.github)
         do {
             let result = try await engine.request(
@@ -80,11 +102,13 @@ public struct CodeFenceHighlighter: Sendable {
                   String(result.attributedText.characters).utf8.elementsEqual(source.utf8)
             else { return plain }
 
-            return Result(
+            let highlighted = Result(
                 source: source,
                 styledText: result.attributedText,
                 backgroundColor: result.backgroundColor
             )
+            Self.sharedCache.cache.setObject(CachedResult(highlighted), forKey: cacheKey, cost: source.utf8.count)
+            return highlighted
         } catch {
             return plain
         }
