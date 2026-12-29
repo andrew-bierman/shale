@@ -241,6 +241,7 @@ struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(macOS)
     @Environment(\.openSettings) private var openSettings
     #else
@@ -693,7 +694,7 @@ struct ContentView: View {
             toggleSidebarColumn()
         }
         #else
-        withAnimation {
+        withAnimation(reduceMotion ? nil : .default) {
             showOutlineByDefault.toggle()
             applyDefaultColumnVisibility()
         }
@@ -710,7 +711,7 @@ struct ContentView: View {
     }
 
     private func toggleSidebarColumn() {
-        withAnimation {
+        withAnimation(reduceMotion ? nil : .default) {
             columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
         }
     }
