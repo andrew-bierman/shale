@@ -1,7 +1,7 @@
 import Foundation
 
 /// Finds the heading that a link such as `[Install](#install)` points to in the same document.
-public enum AnchorLinkResolver {
+public enum AnchorLinkResolver: Sendable {
     /// Whether the URL is only a fragment, so that it can point nowhere but into the document it is in.
     public static func isSameDocumentAnchor(_ url: URL) -> Bool {
         url.scheme == nil
