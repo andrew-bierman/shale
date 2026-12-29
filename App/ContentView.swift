@@ -1011,54 +1011,24 @@ struct ContentView: View {
 
     @ViewBuilder
     private var moreActionsMenuContent: some View {
-        Button("Find & Replace…", systemImage: "magnifyingglass", action: openFind)
-        Button("Command Palette…", systemImage: "command", action: openPalette)
-        Divider()
-        if viewMode != .preview {
-            Picker("Writing Mode", selection: writingModeSelection) {
-                ForEach(ShaleWritingMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-            .disabled(isWritingModePickerDisabled)
-        }
-        Picker("Theme", selection: themeSelection) {
-            ForEach(ShaleTheme.allCases) { theme in
-                Text(theme.rawValue).tag(theme)
-            }
-        }
-        if onNewDocument != nil || onOpenDocument != nil || onSaveDocument != nil {
-            Divider()
-            if onSaveDocument != nil {
-                Button(fileURL == nil ? "Save…" : "Save", systemImage: "square.and.arrow.down", action: saveDocument)
-            }
-            if let onNewDocument {
-                Button("New Document", systemImage: "doc.badge.plus") { runAfterFind(onNewDocument) }
-            }
-            if let onOpenDocument {
-                Button("Open File…", systemImage: "folder") { runAfterFind(onOpenDocument) }
-            }
-            if let recentFiles, !recentFiles.files.entries.isEmpty {
-                Menu("Open Recent", systemImage: "clock") {
-                    ForEach(recentFiles.files.entries) { recent in
-                        Button(recentFiles.files.title(for: recent)) {
-                            runAfterFind { recentFiles.open(recent) }
-                        }
-                    }
-                    Divider()
-                    Button("Clear Recents", systemImage: "trash", role: .destructive, action: recentFiles.clear)
-                }
-            }
-        }
-        Divider()
-        Menu("Share & Export") {
-            documentActionButtons
-        }
-        .disabled(!canRunDocumentAction)
-        Divider()
-        Button("Settings…", systemImage: "gearshape") {
-            runAfterFind { showSettingsSheet = true }
-        }
+        IOSMoreActionsMenuContent(
+            viewMode: viewMode,
+            isWritingModePickerDisabled: isWritingModePickerDisabled,
+            hasFileURL: fileURL != nil,
+            canRunDocumentAction: canRunDocumentAction,
+            writingModeSelection: writingModeSelection,
+            themeSelection: themeSelection,
+            hasDocumentLifecycleActions: onNewDocument != nil || onOpenDocument != nil || onSaveDocument != nil,
+            onSaveDocument: onSaveDocument != nil ? saveDocument : nil,
+            onNewDocument: onNewDocument,
+            onOpenDocument: onOpenDocument,
+            recentFiles: recentFiles,
+            openFind: openFind,
+            openPalette: openPalette,
+            runAfterFind: runAfterFind,
+            openSettings: { runAfterFind { showSettingsSheet = true } },
+            documentActionButtons: { documentActionButtons }
+        )
     }
     #endif
 
@@ -1113,25 +1083,12 @@ struct ContentView: View {
     #endif
 
     private func outline(afterActivation: @escaping () -> Void = {}) -> some View {
-        List(headings) { heading in
-            Button {
-                closeFind()
-                navigation.activate(heading, in: outlineSourceVersion)
-                selectedHeadingID = heading.id
-                afterActivation()
-            } label: {
-                Text(heading.title)
-                    .font(heading.level == 1 ? .headline : .body)
-                    .padding(.leading, CGFloat(heading.level - 1) * 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("shale.outlineHeading.\(heading.slug)")
-            .listRowBackground(selectedHeadingID == heading.id ? Color.accentColor.opacity(0.16) : Color.clear)
-            .accessibilityAddTraits(selectedHeadingID == heading.id ? .isSelected : [])
+        OutlineSidebarList(headings: headings, selectedHeadingID: selectedHeadingID) { heading in
+            closeFind()
+            navigation.activate(heading, in: outlineSourceVersion)
+            selectedHeadingID = heading.id
+            afterActivation()
         }
-        .scrollContentBackground(.hidden)
     }
 
     private var findUsesSheet: Bool {
