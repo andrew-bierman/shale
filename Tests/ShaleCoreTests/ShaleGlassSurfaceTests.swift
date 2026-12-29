@@ -5,6 +5,7 @@ import Testing
 @Suite("ShaleGlassSurface")
 struct ShaleGlassSurfaceTests {
     @Test("ShaleGlassSurfaceModifier stores shape and interactivity")
+    @MainActor
     func modifierConfiguration() {
         let passive = ShaleGlassSurfaceModifier(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         #expect(passive.isInteractive == false)
