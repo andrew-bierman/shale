@@ -64,6 +64,73 @@ jobs:
             head -c 60000 "$REPORT"
           done
 
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # the merge commit and its parents
+
+      - name: Check whether the pull request can break the app build
+        id: filter
+        run: |
+          # HEAD is the merge commit and HEAD^1 the base branch, so this is the pull request's diff.
+          # --no-renames also lists the old path of a file moved out of a watched folder.
+          git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed-files"
+          cat "$RUNNER_TEMP/changed-files"
+          APP=$(./Scripts/needs-app-build.sh < "$RUNNER_TEMP/changed-files")
+          echo "app=$APP" >> "$GITHUB_OUTPUT"
+
+  # Compiles the app and its test targets for pull requests. The tests themselves run on main.
+  app-build:
+    needs: changes
+    # Skip only on an explicit "false", so a failed changes job does not skip the build.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.app != 'false' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Swift package checkouts
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.SOURCE_PACKAGES }}
+          key: source-packages-${{ runner.os }}-${{ hashFiles('Package.resolved', 'project.yml') }}
+          restore-keys: source-packages-${{ runner.os }}-
+
+      - name: Generate Xcode project
+        id: generate
+        run: |
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+
+      - name: Build the app and UI tests for iOS Simulator
+        run: |
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build-for-testing
+
+      # These two also run after a failed build, so one run reports the errors of both platforms.
+      - name: Build the app, Quick Look extension and UI tests for macOS
+        if: ${{ !cancelled() && steps.generate.outcome == 'success' }}
+        run: |
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build-for-testing
+
+      - name: Build the Quick Look tests
+        if: ${{ !cancelled() && steps.generate.outcome == 'success' }}
+        run: |
+          xcodebuild -project Shale.xcodeproj -scheme ShaleQuickLookTests -destination 'platform=macOS' \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build-for-testing
+
   verify:
     name: verify (${{ matrix.family }})
     if: github.event_name != 'pull_request'
