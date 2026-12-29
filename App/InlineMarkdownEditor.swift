@@ -114,33 +114,38 @@ struct InlineEditorFooter: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text("\(stats.words) words · \(stats.characters) chars")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            Spacer()
-            if isEditable {
-                Button {
-                    showFormattingBar.toggle()
-                } label: {
-                    Label(
-                        showFormattingBar ? "Hide Format Menu" : "Show Format Menu",
-                        systemImage: "textformat"
-                    )
-                    .labelStyle(.iconOnly)
-                    #if os(iOS)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                    #endif
+        ShaleGlassContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                Text("\(stats.words) words · \(stats.characters) chars")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Spacer()
+                if isEditable {
+                    Button {
+                        showFormattingBar.toggle()
+                    } label: {
+                        Label(
+                            showFormattingBar ? "Hide Format Menu" : "Show Format Menu",
+                            systemImage: "textformat"
+                        )
+                        .labelStyle(.iconOnly)
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                        #endif
+                    }
+                    .buttonStyle(.borderless)
+                    .tint(showFormattingBar ? Color.accentColor : Color.secondary)
+                    .help("Toggle Format Menu (⌥⌘T)")
                 }
-                .buttonStyle(.borderless)
-                .tint(showFormattingBar ? Color.accentColor : Color.secondary)
-                .help("Toggle Format Menu (⌥⌘T)")
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .shaleGlassSurface(in: Capsule())
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
     }
 }
 

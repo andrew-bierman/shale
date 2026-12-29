@@ -1,0 +1,28 @@
+import SwiftUI
+import Testing
+@testable import ShaleCore
+
+@Suite("ShaleGlassSurface")
+struct ShaleGlassSurfaceTests {
+    @Test("ShaleGlassSurfaceModifier stores shape and interactivity")
+    @MainActor
+    func modifierConfiguration() {
+        let passive = ShaleGlassSurfaceModifier(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        #expect(passive.isInteractive == false)
+
+        let interactive = ShaleGlassSurfaceModifier(in: Capsule(), isInteractive: true)
+        #expect(interactive.isInteractive == true)
+
+        _ = Text("Format").shaleGlassSurface(in: Capsule(), interactive: true)
+    }
+
+    @Test("ShaleGlassContainer preserves spacing")
+    @MainActor
+    func containerConfiguration() {
+        let container = ShaleGlassContainer(spacing: 8) {
+            Text("Bold")
+            Text("Italic")
+        }
+        #expect(container.spacing == 8)
+    }
+}

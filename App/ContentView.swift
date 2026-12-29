@@ -1995,7 +1995,9 @@ private struct InlineRichDrawer: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(.bar)
+                .shaleGlassSurface(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
             }
         }
         .task(id: markdown) {
@@ -2070,9 +2072,19 @@ private extension View {
             case .softBlur:
                 self.toolbarBackgroundVisibility(.automatic, for: .windowToolbar)
             case .frosted:
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {
+                    self.toolbarBackgroundVisibility(.automatic, for: .windowToolbar)
+                } else {
+                    self
+                        .toolbarBackground(.regularMaterial, for: .windowToolbar)
+                        .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+                }
+                #else
                 self
                     .toolbarBackground(.regularMaterial, for: .windowToolbar)
                     .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+                #endif
             case .solid:
                 self
                     .toolbarBackground(
