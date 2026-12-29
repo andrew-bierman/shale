@@ -61,14 +61,19 @@ struct PreviewMathSource: Sendable {
         }
         let metadata = Self.scanSourceMetadata(in: markdown)
         guard metadata.hasDollar else {
-            self.originalSource = markdown
-            self.prefix = metadata.prefix
-            self.edits = []
-            self.markdown = markdown
+            self.init(literal: markdown, prefix: metadata.prefix)
             Self.sharedCache.setValue(self, forKey: markdown, cost: markdown.utf8.count)
             return
         }
         self.init(markdown, document: Document(parsing: markdown))
+    }
+
+    /// Source with no math to mask.
+    private init(literal markdown: String, prefix: String) {
+        self.originalSource = markdown
+        self.prefix = prefix
+        self.edits = []
+        self.markdown = markdown
     }
 
     init(_ markdown: String, document: Document) {
