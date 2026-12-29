@@ -1,0 +1,3 @@
+- Improved adaptive split-view and foldable layout handling across iPhone, iPad, and Mac.
+- Polished Liquid Glass surfaces, streaming Markdown repair, and outline navigation performance.
+- General stability improvements and bug fixes.

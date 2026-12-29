@@ -1,0 +1,13 @@
+app_identifier("com.andrewbierman.shale")
+team_id("666HGMV2LU")
+
+# App Store Connect metadata reference:
+#   App Name: Shale Markdown
+#   ASC App ID: 6848336243
+#   SKU: shale-app-001
+#   Extension Bundle ID: com.andrewbierman.shale.quicklook
+#
+# Supply ASC API key credentials via environment variables when running fastlane:
+#   APP_STORE_CONNECT_API_KEY_KEY_ID
+#   APP_STORE_CONNECT_API_KEY_ISSUER_ID
+#   APP_STORE_CONNECT_API_KEY_KEY (or KEY_FILEPATH)

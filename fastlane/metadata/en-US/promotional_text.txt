@@ -1,0 +1,1 @@
+Fast native Markdown for Mac, iPad, and iPhone. GitHub tables, highlighted code, crisp diagrams, Finder Quick Look, and live auto-reload when files change.

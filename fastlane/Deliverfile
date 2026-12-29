@@ -1,0 +1,23 @@
+app_identifier("com.andrewbierman.shale")
+
+metadata_path("./fastlane/metadata")
+screenshots_path("./docs/screenshots")
+
+# Metadata-first defaults: binary uploads and screenshot pushes remain explicit.
+skip_binary_upload(true)
+skip_screenshots(true)
+skip_app_version_update(false)
+automatic_release(false)
+force(false)
+precheck_include_in_app_purchases(false)
+
+primary_category("PRODUCTIVITY")
+secondary_category("DEVELOPER_TOOLS")
+price_tier(0)
+
+submission_information(
+  add_id_info_uses_idfa: false,
+  export_compliance_uses_encryption: false,
+  export_compliance_encryption_updated: false,
+  content_rights_contains_third_party_content: false
+)
