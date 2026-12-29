@@ -58,7 +58,7 @@ struct MarkdownTableWikiLinksTests {
         """
         #expect(edit.replacement == expected)
         #expect(!edit.fallsThrough)
-        #expect((edit.replacement as NSString).substring(with: NSRange(location: edit.caret, length: 4)) == "Left")
+        #expect((edit.replacement as NSString).substring(with: NSRange(location: edit.selection.location, length: 4)) == "Left")
     }
 
     @Test("tabInTable ignores escaped pipes and pipes inside inline code spans")
@@ -95,14 +95,14 @@ struct MarkdownTableWikiLinksTests {
         let skipDelimiter = try #require(MarkdownWritingTools.tabInTable(twoBody, selection: NSRange(location: headerLastCaret, length: 0)))
         #expect(skipDelimiter.range.length == 0)
         #expect(!skipDelimiter.fallsThrough)
-        #expect((twoBody as NSString).substring(with: NSRange(location: skipDelimiter.caret, length: 1)) == "1")
+        #expect((twoBody as NSString).substring(with: NSRange(location: skipDelimiter.selection.location, length: 1)) == "1")
 
         // Body-less 2-row table: last header cell falls through
         let bodyless = "| A   | B   |\n| --- | --- |"
         let bodylessEdit = try #require(MarkdownWritingTools.tabInTable(bodyless, selection: NSRange(location: headerLastCaret, length: 0)))
         #expect(bodylessEdit.range.length == 0)
         #expect(bodylessEdit.fallsThrough)
-        #expect(bodylessEdit.caret == headerLastCaret)
+        #expect(bodylessEdit.selection.location == headerLastCaret)
 
         // Final cell of final body row falls through and preserves relative caret offset after formatting
         let unformatted = "| A | B |\n| - | - |\n| 1 | hello |"
@@ -110,14 +110,14 @@ struct MarkdownTableWikiLinksTests {
         let finalEdit = try #require(MarkdownWritingTools.tabInTable(unformatted, selection: NSRange(location: caretInHello, length: 0)))
         #expect(finalEdit.fallsThrough)
         #expect(finalEdit.replacement == "| A   | B     |\n| --- | ----- |\n| 1   | hello |")
-        #expect((finalEdit.replacement as NSString).substring(with: NSRange(location: finalEdit.caret, length: 2)) == "lo")
+        #expect((finalEdit.replacement as NSString).substring(with: NSRange(location: finalEdit.selection.location, length: 2)) == "lo")
     }
 
     @Test("tabInTable computes accurate UTF-16 caret offsets around emoji")
     func tabInTableUTF16EmojiCaret() throws {
         let source = "| 👋 | Next |\n| --- | --- |\n| a | b |"
         let edit = try #require(MarkdownWritingTools.tabInTable(source, selection: NSRange(location: 2, length: 0)))
-        #expect((edit.replacement as NSString).substring(with: NSRange(location: edit.caret, length: 4)) == "Next")
+        #expect((edit.replacement as NSString).substring(with: NSRange(location: edit.selection.location, length: 4)) == "Next")
     }
 
     // MARK: - WikiLink.parse
@@ -309,7 +309,7 @@ struct MarkdownTableWikiLinksTests {
     @Test("MarkdownHTMLRenderer rejects unsafe link destinations while escaping safe ones")
     func htmlRendererLinkSanitization() throws {
         let markdown = "[OK](https://example.com/a?x=1&y=2) [LeadingSpace](< http://example.com>) [Backslash](<https://example.com\\path>) [NoHost](http://) [EmptyMail](mailto:) [Relative](relative/page.html) [EmptyDest]()"
-        let html = try renderHTML(title: "Links Test \"Quote\"", markdown: markdown)
+        let html = try renderHTML(title: "Links 'Test' \"Quote\"", markdown: markdown)
 
         #expect(html.contains("<title>Links &#39;Test&#39; &quot;Quote&quot;</title>"))
         #expect(html.contains("<a href=\"https://example.com/a?x=1&amp;y=2\">OK</a>"))
@@ -319,7 +319,9 @@ struct MarkdownTableWikiLinksTests {
     }
 
     private func renderHTML(title: String, markdown: String) throws -> String {
-        let snapshot = MarkdownExportSnapshot(title: title, markdown: markdown)
+        // A snapshot takes its title from the first H1, else from the file name.
+        let fileURL = URL(fileURLWithPath: "/\(title).md")
+        let snapshot = MarkdownExportSnapshot(markdown: markdown, fileURL: fileURL)
         let document = MarkdownExportDocument(snapshot: snapshot)
         return try #require(String(data: MarkdownHTMLRenderer.render(document), encoding: .utf8))
     }
