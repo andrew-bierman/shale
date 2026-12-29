@@ -82,7 +82,7 @@ public enum SourceSearch: Sendable {
     }
 
     /// Structured diagnostic describing why a regular expression pattern failed to compile.
-    public struct PatternDiagnostic: Equatable, Hashable, Sendable {
+    public struct PatternDiagnostic: Error, Equatable, Hashable, Sendable {
         public enum Kind: Equatable, Hashable, Sendable {
             case unmatchedGroup
             case unmatchedBracket
