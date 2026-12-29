@@ -38,7 +38,7 @@ public enum OutlineParser {
 
     private static let sharedCache = CacheBox()
 
-    /// Extracts headings from Markdown text, ignoring lines inside fenced code blocks.
+    /// Extracts headings from Markdown text, ignoring YAML front matter and lines inside fenced code blocks.
     public static func parse(_ markdown: String) -> [OutlineHeading] {
         let key = markdown as NSString
         if let cached = sharedCache.cache.object(forKey: key) {
@@ -65,8 +65,11 @@ public enum OutlineParser {
         var activeFence: Character?
         var activeFenceLength = 0
         var inHTMLComment = false
+        // A `# comment` in YAML front matter is not a heading.
+        let frontMatterLineCount = MarkdownFrontMatter.detect(in: lines.lazy.map(\.content))?.lineCount ?? 0
 
         for (index, sourceLine) in lines.enumerated() {
+            if index < frontMatterLineCount { continue }
             var content = sourceLine.content
             // A UTF-8 byte order mark is not part of the first line's Markdown.
             if index == 0, content.unicodeScalars.first == "\u{FEFF}" {
