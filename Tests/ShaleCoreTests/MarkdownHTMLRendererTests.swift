@@ -90,6 +90,34 @@ struct MarkdownHTMLRendererTests {
         #expect(html.contains("<h1 id=\"title-1-1\">Title-1</h1>"))
     }
 
+    @Test func rendersAlertsTablesTaskListsAndMermaidFigures() throws {
+        let html = try render("""
+        > [!WARNING]
+        > Mind the **gap**.
+
+        - [x] Done
+        - [ ] Todo
+
+        | Name | Count | Align |
+        | :--- | :---: | ---: |
+        | Alpha | 1 | Right |
+
+        ```mermaid
+        flowchart LR
+            A --> B
+        ```
+        """)
+
+        #expect(html.contains("<blockquote class=\"alert\">\n<p><strong>Warning</strong></p>\n<p>Mind the <strong>gap</strong>.</p>\n</blockquote>"))
+        #expect(html.contains("<li><p>[x] Done</p></li>"))
+        #expect(html.contains("<li><p>[ ] Todo</p></li>"))
+        #expect(html.contains("<th style=\"text-align: left\">Name</th>"))
+        #expect(html.contains("<th style=\"text-align: center\">Count</th>"))
+        #expect(html.contains("<th style=\"text-align: right\">Align</th>"))
+        #expect(html.contains("<td style=\"text-align: right\">Right</td>"))
+        #expect(html.contains("<figure>\n<figcaption>Mermaid diagram source</figcaption>\n<pre><code>flowchart LR"))
+    }
+
     private func render(_ markdown: String) throws -> String {
         let document = MarkdownExportDocument(snapshot: MarkdownExportSnapshot(markdown: markdown))
         return try #require(String(data: MarkdownHTMLRenderer.render(document), encoding: .utf8))
