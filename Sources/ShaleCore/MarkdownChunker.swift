@@ -51,8 +51,12 @@ public enum MarkdownChunker {
     private static let sharedCache = CacheBox()
 
     public static func chunks(for source: String, maxLines: Int = 200) -> [String] {
-        // Short sections never split; count UTF-8 line feeds first to avoid allocating `[Substring]`.
-        guard maxLines > 0, hasMoreLines(in: source, than: maxLines) else { return [source] }
+        guard maxLines > 0 else { return [source] }
+
+        // Single UTF-8 pre-scan counts lines and detects reference/footnote definitions (`[id]:`)
+        // without allocating `[Substring]` arrays or bridging to `NSString`.
+        let preScan = scanLinesAndDefinitions(in: source)
+        guard preScan.lineCount > maxLines else { return [source] }
 
         let byteCount = source.utf8.count
         let cacheKey = byteCount <= maxCachedBytes ? ChunkCacheKey(source: source, maxLines: maxLines) : nil
@@ -60,71 +64,165 @@ public enum MarkdownChunker {
             return cached.chunks
         }
 
-        // Scalars, because "\r\n" is one Character and a CRLF file would count as a single line.
-        let lines = source.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { Substring($0) }
-        guard lines.count > maxLines, !lines.contains(where: isDefinition) else {
+        if preScan.hasDefinition {
             if let cacheKey {
                 sharedCache.cache.setObject(CachedChunks([source]), forKey: cacheKey, cost: byteCount)
             }
             return [source]
         }
 
+        // Stream scalar lines directly and slice contiguous chunk ranges out of `source.unicodeScalars`
+        // (preserving `\r` before `\n` on CRLF inputs without intermediate `[Substring]` buffers or `.joined`).
+        let scalars = source.unicodeScalars
+        let bytes = source.utf8
         var chunks: [String] = []
-        var current: [Substring] = []
+        chunks.reserveCapacity(preScan.lineCount / max(1, maxLines / 2) + 1)
+
+        var chunkStart = scalars.startIndex
+        var lineStart = scalars.startIndex
+        var cursor = bytes.startIndex
+        var currentCount = 0
         var fence: Fence?
-        for line in lines {
-            current.append(line)
+
+        func processLine(endingAt lineEnd: String.Index, nextLineStart: String.Index?) {
+            let line = Substring(scalars[lineStart..<lineEnd])
+            currentCount += 1
+
             if let open = fence {
                 let at = start(of: line)
                 // A quoted fence ends with its quote, and one on a list line with its list item. Any
                 // other indented four or more may be text in an indented code block, so it also ends
                 // where the text moves back out.
                 let outside = open.listColumn.map { at.indent < $0 } ?? (open.indent >= 4 && at.indent < open.indent - 3)
-                let movedOut = outside && !at.body.allSatisfy(\.isWhitespace)
+                let movedOut = outside && !isAllWhitespace(at.body)
                 if at.quotes >= open.quotes, !movedOut {
                     // It closes on the same character, at least as long, with nothing after it, and
                     // is neither quoted deeper nor indented much further than the opener.
                     let deepest = open.listColumn.map { $0 + 3 } ?? max(3, open.indent)
                     if at.quotes == open.quotes, at.indent <= deepest,
-                       let run = fenceRun(at.body), run.hasPrefix(open.run),
-                       at.body.drop(while: { $0 == open.run.first }).allSatisfy(\.isWhitespace) {
+                       let run = fenceRun(at.body), run.char == open.char, run.length >= open.length,
+                       isAllWhitespace(at.body.drop(while: { $0 == open.char })) {
                         fence = nil
                     }
-                    continue
+                    return
                 }
                 fence = nil
             }
             if let opened = openedFence(line) {
                 fence = opened
-                continue
+                return
             }
-            let isBlank = line.allSatisfy(\.isWhitespace)
-            let isFull = current.count >= maxLines && !line.contains("|")
-            if isFull || (isBlank && current.count >= maxLines / 2) {
-                chunks.append(current.joined(separator: "\n"))
-                current.removeAll(keepingCapacity: true)
+            let isBlank = isAllWhitespace(line)
+            let isFull = currentCount >= maxLines && !line.utf8.contains(UInt8(ascii: "|"))
+            if isFull || (isBlank && currentCount >= maxLines / 2) {
+                chunks.append(String(scalars[chunkStart..<lineEnd]))
+                currentCount = 0
+                if let nextLineStart {
+                    chunkStart = nextLineStart
+                } else {
+                    chunkStart = lineEnd
+                }
             }
         }
-        if !current.isEmpty { chunks.append(current.joined(separator: "\n")) }
+
+        while cursor < bytes.endIndex {
+            if bytes[cursor] == 0x0A {
+                let nextStart = bytes.index(after: cursor)
+                processLine(endingAt: cursor, nextLineStart: nextStart)
+                lineStart = nextStart
+                cursor = nextStart
+            } else {
+                cursor = bytes.index(after: cursor)
+            }
+        }
+        processLine(endingAt: bytes.endIndex, nextLineStart: nil)
+
+        if currentCount > 0 {
+            chunks.append(String(scalars[chunkStart..<scalars.endIndex]))
+        }
         if let cacheKey {
             sharedCache.cache.setObject(CachedChunks(chunks), forKey: cacheKey, cost: byteCount)
         }
         return chunks
     }
 
-    private static func hasMoreLines(in source: String, than maxLines: Int) -> Bool {
-        var newlines = 0
-        for byte in source.utf8 where byte == UInt8(ascii: "\n") {
-            newlines += 1
-            if newlines >= maxLines {
-                return true
+    private static func scanLinesAndDefinitions(in source: String) -> (lineCount: Int, hasDefinition: Bool) {
+        if let fast = source.utf8.withContiguousStorageIfAvailable({ buf -> (Int, Bool) in
+            var lineCount = 1
+            var hasDefinition = false
+            var atLeadingSpaces = true
+            var lineStartsWithBracket = false
+            var prevWasCloseBracket = false
+
+            for i in 0..<buf.count {
+                let b = buf[i]
+                if b == 0x0A {
+                    lineCount += 1
+                    atLeadingSpaces = true
+                    lineStartsWithBracket = false
+                    prevWasCloseBracket = false
+                } else if atLeadingSpaces {
+                    if b == 0x20 {
+                        continue
+                    }
+                    atLeadingSpaces = false
+                    if b == UInt8(ascii: "[") {
+                        lineStartsWithBracket = true
+                    }
+                } else if lineStartsWithBracket && !hasDefinition {
+                    if prevWasCloseBracket && b == UInt8(ascii: ":") {
+                        hasDefinition = true
+                    }
+                    prevWasCloseBracket = (b == UInt8(ascii: "]"))
+                }
+            }
+            return (lineCount, hasDefinition)
+        }) {
+            return fast
+        }
+
+        var lineCount = 1
+        var hasDefinition = false
+        var atLeadingSpaces = true
+        var lineStartsWithBracket = false
+        var prevWasCloseBracket = false
+        for b in source.utf8 {
+            if b == 0x0A {
+                lineCount += 1
+                atLeadingSpaces = true
+                lineStartsWithBracket = false
+                prevWasCloseBracket = false
+            } else if atLeadingSpaces {
+                if b == 0x20 { continue }
+                atLeadingSpaces = false
+                if b == UInt8(ascii: "[") {
+                    lineStartsWithBracket = true
+                }
+            } else if lineStartsWithBracket && !hasDefinition {
+                if prevWasCloseBracket && b == UInt8(ascii: ":") {
+                    hasDefinition = true
+                }
+                prevWasCloseBracket = (b == UInt8(ascii: "]"))
             }
         }
-        return false
+        return (lineCount, hasDefinition)
+    }
+
+    private static func isAllWhitespace(_ slice: Substring) -> Bool {
+        for byte in slice.utf8 {
+            if byte >= 0x80 {
+                return slice.allSatisfy(\.isWhitespace)
+            }
+            if byte != 0x20 && !(byte >= 0x09 && byte <= 0x0D) {
+                return false
+            }
+        }
+        return true
     }
 
     private struct Fence {
-        let run: Substring
+        let char: Character
+        let length: Int
         let indent: Int
         let quotes: Int
         /// Where the list item's text starts, for a fence opened on the list line itself.
@@ -161,21 +259,32 @@ public enum MarkdownChunker {
             body = text
         }
         return fenceRun(body).map {
-            Fence(run: $0, indent: listColumn ?? at.indent, quotes: at.quotes, listColumn: listColumn)
+            Fence(
+                char: $0.char,
+                length: $0.length,
+                indent: listColumn ?? at.indent,
+                quotes: at.quotes,
+                listColumn: listColumn
+            )
         }
     }
 
     /// The run of backticks or tildes that opens or closes a fenced code block.
-    private static func fenceRun(_ body: Substring) -> Substring? {
-        guard let first = body.first, first == "`" || first == "~" else { return nil }
-        let run = body.prefix(while: { $0 == first })
+    private static func fenceRun(_ body: Substring) -> (char: Character, length: Int)? {
+        guard let firstByte = body.utf8.first,
+              firstByte == UInt8(ascii: "`") || firstByte == UInt8(ascii: "~") else { return nil }
+        let bytes = body.utf8
+        var cursor = bytes.startIndex
+        var length = 0
+        while cursor < bytes.endIndex, bytes[cursor] == firstByte {
+            length += 1
+            cursor = bytes.index(after: cursor)
+        }
         // Backticks again on the same line make it inline code, not a fence.
-        guard run.count >= 3, first != "`" || !body.dropFirst(run.count).contains("`") else { return nil }
-        return run
-    }
-
-    private static func isDefinition(_ line: Substring) -> Bool {
-        let body = line.drop(while: { $0 == " " })
-        return body.first == "[" && body.contains("]:")
+        guard length >= 3 else { return nil }
+        if firstByte == UInt8(ascii: "`"), bytes[cursor...].contains(UInt8(ascii: "`")) {
+            return nil
+        }
+        return (firstByte == UInt8(ascii: "`") ? "`" : "~", length)
     }
 }
