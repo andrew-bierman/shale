@@ -118,6 +118,21 @@ struct MarkdownHTMLRendererTests {
         #expect(html.contains("<figure>\n<figcaption>Mermaid diagram source</figcaption>\n<pre><code>flowchart LR"))
     }
 
+    @Test func preservesNestedTaskItemBlocksAndRejectsControlOrBackslashLinks() throws {
+        let html = try render("""
+        - [x] First paragraph
+
+          Second paragraph inside task item.
+
+        [Backslash](https://example.com/a\\b) [Space](<https://example.com/ok >) [Safe](https://example.com/ok)
+        """)
+
+        #expect(html.contains("<li><p>[x] First paragraph</p>\n<p>Second paragraph inside task item.</p></li>"))
+        #expect(html.contains("<a href=\"https://example.com/ok\">Safe</a>"))
+        #expect(!html.contains("https://example.com/a\\b"))
+        #expect(!html.contains("href=\"https://example.com/ok \""))
+    }
+
     private func render(_ markdown: String) throws -> String {
         let document = MarkdownExportDocument(snapshot: MarkdownExportSnapshot(markdown: markdown))
         return try #require(String(data: MarkdownHTMLRenderer.render(document), encoding: .utf8))

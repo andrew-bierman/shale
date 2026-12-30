@@ -39,13 +39,16 @@ public enum MarkdownHTMLRenderer {
 
         mutating func renderBlocks(_ blocks: [MarkdownExportDocument.Block]) -> String {
             var output = ""
-            appendBlocks(blocks, to: &output)
+            output.reserveCapacity(blocks.count * 64)
+            appendBlocks(blocks[...], to: &output)
             return output
         }
 
-        private mutating func appendBlocks(_ blocks: [MarkdownExportDocument.Block], to output: inout String) {
-            for (index, block) in blocks.enumerated() {
-                if index > 0 { output.append("\n") }
+        private mutating func appendBlocks(_ blocks: ArraySlice<MarkdownExportDocument.Block>, to output: inout String) {
+            var isFirst = true
+            for block in blocks {
+                if !isFirst { output.append("\n") }
+                isFirst = false
                 appendBlock(block, to: &output)
             }
         }
@@ -93,13 +96,13 @@ public enum MarkdownHTMLRenderer {
                 }
             case let .blockQuote(blocks):
                 output.append("<blockquote>\n")
-                appendBlocks(blocks, to: &output)
+                appendBlocks(blocks[...], to: &output)
                 output.append("\n</blockquote>")
             case let .alert(kind, blocks):
                 output.append("<blockquote class=\"alert\">\n<p><strong>")
                 output.append(kind.displayTitle)
                 output.append("</strong></p>\n")
-                appendBlocks(blocks, to: &output)
+                appendBlocks(blocks[...], to: &output)
                 output.append("\n</blockquote>")
             case .thematicBreak:
                 output.append("<hr>")
@@ -161,21 +164,27 @@ public enum MarkdownHTMLRenderer {
                     output.append("</p>")
                     if item.blocks.count > 1 {
                         output.append("\n")
-                        appendBlocks(Array(item.blocks.dropFirst()), to: &output)
+                        appendBlocks(item.blocks.dropFirst(), to: &output)
                     }
                     output.append("</li>")
                 } else {
                     output.append("<li>")
                     output.append(marker)
-                    appendBlocks(item.blocks, to: &output)
+                    appendBlocks(item.blocks[...], to: &output)
                     output.append("</li>")
                 }
             }
         }
 
         private mutating func headingID(for content: [MarkdownExportDocument.Inline]) -> String {
-            var plain = ""
-            appendPlainText(content, to: &plain)
+            let plain: String
+            if content.count == 1, case let .text(single) = content[0] {
+                plain = single
+            } else {
+                var buffer = ""
+                appendPlainText(content, to: &buffer)
+                plain = buffer
+            }
             let slug = OutlineParser.slugify(plain)
             let base = slug.isEmpty ? "heading" : slug
             if headingIDs.insert(base).inserted {
@@ -249,11 +258,27 @@ public enum MarkdownHTMLRenderer {
     }
 
     private static func safeDestination(_ destination: String?) -> String? {
-        guard let destination, destination == destination.trimmingCharacters(in: .whitespacesAndNewlines),
-              destination.rangeOfCharacter(from: .controlCharacters) == nil,
-              !destination.contains("\\"),
-              let components = URLComponents(string: destination)
-        else { return nil }
+        guard let destination, !destination.isEmpty else { return nil }
+        let utf8 = destination.utf8
+        var hasNonASCII = false
+        for byte in utf8 {
+            if byte < 0x20 || byte == 0x7F || byte == 0x5C { // ASCII control or '\\'
+                return nil
+            }
+            if byte >= 0x80 {
+                hasNonASCII = true
+            }
+        }
+        if hasNonASCII {
+            guard destination == destination.trimmingCharacters(in: .whitespacesAndNewlines),
+                  destination.rangeOfCharacter(from: .controlCharacters) == nil
+            else { return nil }
+        } else {
+            guard let first = utf8.first, let last = utf8.last,
+                  first != 0x20, last != 0x20
+            else { return nil }
+        }
+        guard let components = URLComponents(string: destination) else { return nil }
 
         switch components.scheme?.lowercased() {
         case "http", "https":
@@ -261,7 +286,7 @@ public enum MarkdownHTMLRenderer {
         case "mailto":
             guard !components.path.isEmpty else { return nil }
         case nil:
-            guard destination.hasPrefix("#") else { return nil }
+            guard utf8.first == 0x23 else { return nil } // '#'
         default:
             return nil
         }

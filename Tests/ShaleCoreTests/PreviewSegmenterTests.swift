@@ -88,4 +88,27 @@ struct PreviewSegmenterTests {
             }
         }
     }
+
+    @Test("Handles CRLF mermaid fences, uppercase language info, tab-indented tasks, and whitespace-only markdown gaps")
+    func handlesCRLFMermaidTabsAndWhitespaceGaps() {
+        let markdown = "   \t  \r\n# Section\r\n\r\n\t- [x] Tabbed task\r\n\r\n```MERMAID\r\ngraph TD\r\nA-->B\r\n```\r\n\r\n```mermaid-extra\r\nnot mermaid\r\n```"
+        let headings = OutlineParser.parse(markdown)
+        let sections = PreviewSegmenter.sections(markdown: markdown, headings: headings)
+
+        #expect(sections.count == 1)
+        #expect(sections[0].heading?.title == "Section")
+        #expect(sections[0].segments.count == 3)
+        #expect(sections[0].segments[0] == .taskList([
+            PreviewTaskRow(index: 0, lineNumber: 4, isChecked: true, text: "Tabbed task", indentLevel: 1),
+        ]))
+        #expect(sections[0].segments[1] == .mermaid(
+            body: "graph TD\r\nA-->B\r",
+            source: "```MERMAID\r\ngraph TD\r\nA-->B\r\n```\r"
+        ))
+        guard case .markdown(let trailing) = sections[0].segments[2] else {
+            Issue.record("Expected non-mermaid fence to remain markdown")
+            return
+        }
+        #expect(trailing.contains("```mermaid-extra"))
+    }
 }
