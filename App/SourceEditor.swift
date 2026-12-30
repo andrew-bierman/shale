@@ -28,7 +28,26 @@ final class SourceEditorAccess {
 
     func displays(_ source: String) -> Bool {
         guard let view, view.window != nil, !view.isComposing else { return false }
-        return view.source.utf16.elementsEqual(source.utf16)
+        return view.source.hasSameUTF16(as: source)
+    }
+}
+
+private extension String {
+    /// Fast UTF-16 equality check that short-circuits on shared contiguous UTF-8 buffer identity
+    /// or mismatched UTF-16 code-unit lengths before falling back to a full elementwise comparison.
+    func hasSameUTF16(as other: String) -> Bool {
+        let sharedStorage = utf8.withContiguousStorageIfAvailable { lhsBuf in
+            other.utf8.withContiguousStorageIfAvailable { rhsBuf in
+                lhsBuf.count == rhsBuf.count && lhsBuf.baseAddress == rhsBuf.baseAddress
+            }
+        }
+        if sharedStorage == true {
+            return true
+        }
+        let lhsUTF16 = utf16
+        let rhsUTF16 = other.utf16
+        guard lhsUTF16.count == rhsUTF16.count else { return false }
+        return lhsUTF16.elementsEqual(rhsUTF16)
     }
 }
 
@@ -61,7 +80,7 @@ struct SourceEditor {
             guard !view.isComposing, !loadingSource else { return }
             if !acceptDocumentChange(in: view) {
                 let source = view.source
-                if !source.utf16.elementsEqual(synchronizedSource.utf16) {
+                if !source.hasSameUTF16(as: synchronizedSource) {
                     synchronizedSource = source
                     editor.text = source
                 }
@@ -73,9 +92,9 @@ struct SourceEditor {
         func acceptDocumentChange(in view: NativeSourceTextView) -> Bool {
             guard !view.isComposing else { return false }
             let source = editor.text
-            guard !source.utf16.elementsEqual(synchronizedSource.utf16) else { return false }
+            guard !source.hasSameUTF16(as: synchronizedSource) else { return false }
             synchronizedSource = source
-            if !view.source.utf16.elementsEqual(source.utf16) {
+            if !view.source.hasSameUTF16(as: source) {
                 #if os(macOS)
                 let savedOrigin = view.enclosingScrollView?.contentView.bounds.origin
                 #endif
@@ -105,7 +124,7 @@ struct SourceEditor {
                 pendingUpdate = false
                 guard let view, view.window != nil, !view.bounds.isEmpty, !view.isComposing else { return }
                 let target = editor.reveal.flatMap { request in
-                    request.source.utf16.elementsEqual(view.source.utf16) ? request : nil
+                    request.source.hasSameUTF16(as: view.source) ? request : nil
                 }
                 view.showMatch(editor.highlight ? target?.range : nil)
                 if let target, target.id != handledReveal {

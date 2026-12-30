@@ -239,4 +239,21 @@ struct DocumentStatsTests {
         let transferred = await Task.detached { a }.value
         #expect(transferred == a)
     }
+
+    @Test("Cached snapshot returns distinct timing per WPM and distinguishes canonically decomposed strings")
+    func snapshotCacheConsistency() {
+        let prose = "# Heading\n\n" + Array(repeating: "alpha beta", count: 120).joined(separator: " ")
+        let defaultSnap = DocumentStats.snapshot(prose, readingWordsPerMinute: 200, speakingWordsPerMinute: 130)
+        let cachedRepeat = DocumentStats.snapshot(prose, readingWordsPerMinute: 200, speakingWordsPerMinute: 130)
+        let fasterSnap = DocumentStats.snapshot(prose, readingWordsPerMinute: 400, speakingWordsPerMinute: 260)
+
+        #expect(defaultSnap == cachedRepeat)
+        #expect(fasterSnap.readingTimeSeconds < defaultSnap.readingTimeSeconds)
+        #expect(fasterSnap.speakingTimeSeconds < defaultSnap.speakingTimeSeconds)
+        #expect(fasterSnap.words == defaultSnap.words)
+
+        let composed = "Cafe\u{0301} notes"
+        let precomposed = "Caf\u{00E9} notes"
+        #expect(DocumentStats.snapshot(composed).words == DocumentStats.snapshot(precomposed).words)
+    }
 }

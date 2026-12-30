@@ -109,4 +109,51 @@ struct DraftStoreTests {
 
         #expect(store.text(for: window) == "text")
     }
+
+    @Test("Adoption succeeds when adopting into the same window ID or replacing a stale target file")
+    func adoptsSameWindowAndReplacesExistingTarget() throws {
+        let store = makeStore()
+        defer { try? store.deleteAll() }
+        let sameWindow = UUID()
+        try store.write("restored same window", for: sameWindow)
+
+        #expect(store.unownedDraftCount() == 1)
+        #expect(store.unownedDraftCount(excluding: [sameWindow]) == 0)
+        #expect(store.adoptNewestDraft(as: sameWindow) == "restored same window")
+        #expect(store.text(for: sameWindow) == "restored same window")
+
+        let newerSource = UUID()
+        let targetWithStaleFile = UUID()
+        try store.write("stale target", for: targetWithStaleFile)
+        try store.write("fresh draft", for: newerSource)
+        try setModified(Date(timeIntervalSinceNow: -500), store.url(for: sameWindow))
+        try setModified(Date(timeIntervalSinceNow: -400), store.url(for: targetWithStaleFile))
+        try setModified(Date(timeIntervalSinceNow: -50), store.url(for: newerSource))
+
+        let adopted = store.adoptNewestDraft(as: targetWithStaleFile, excluding: [sameWindow])
+        #expect(adopted == "fresh draft")
+        #expect(store.text(for: targetWithStaleFile) == "fresh draft")
+        #expect(store.text(for: newerSource) == nil)
+    }
+
+    @Test("Identical rewrite preserves draft modification date and empty raw file is skipped on adoption")
+    func skipsRedundantWriteAndZeroByteDraft() throws {
+        let store = makeStore()
+        defer { try? store.deleteAll() }
+        let window = UUID()
+        try store.write("unchanged", for: window)
+        let pinnedDate = Date(timeIntervalSince1970: 1_700_000_000)
+        try setModified(pinnedDate, store.url(for: window))
+
+        try store.write("unchanged", for: window)
+        let attrs = try FileManager.default.attributesOfItem(atPath: store.url(for: window).path)
+        #expect(attrs[.modificationDate] as? Date == pinnedDate)
+
+        let zeroByteID = UUID()
+        try Data().write(to: store.url(for: zeroByteID))
+        try setModified(Date(timeIntervalSinceNow: 100), store.url(for: zeroByteID))
+
+        let newWindow = UUID()
+        #expect(store.adoptNewestDraft(as: newWindow) == "unchanged")
+    }
 }
