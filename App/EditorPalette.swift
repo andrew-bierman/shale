@@ -24,6 +24,14 @@ enum ShaleTheme: String, CaseIterable, Identifiable {
 
     var usesNativeBackground: Bool { self == .system }
 
+    var accessibilityLabel: String {
+        self == .system ? "System theme, follows system appearance" : "\(rawValue) theme"
+    }
+
+    var accessibilityIdentifier: String {
+        "shale.theme.\(rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))"
+    }
+
     static func resolve(_ rawValue: String) -> Self {
         Self(rawValue: rawValue) ?? .system
     }
@@ -106,4 +114,5 @@ struct EditorPalette: Equatable {
     var surface: Color { Color(background) }
     var foreground: Color { Color(text) }
     var link: Color { Color(accent) }
+    var glassTint: Color { Color(accent).opacity(0.14) }
 }

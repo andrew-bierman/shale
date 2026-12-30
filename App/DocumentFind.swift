@@ -159,6 +159,7 @@ struct DocumentFindForm: View {
     let replace: (Bool) -> Void
     let close: () -> Void
     @FocusState private var queryFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Form {
@@ -168,47 +169,74 @@ struct DocumentFindForm: View {
                     .focused($queryFocused)
                     .onSubmit { move(1) }
                     .accessibilityIdentifier("document-find-query")
-                HStack {
-                    Text(find.status(for: version))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("document-find-status")
-                    // VoiceOver does not read a changing label by itself.
-                    .onChange(of: find.status(for: version)) { _, status in
-                        AccessibilityNotification.Announcement(status).post()
+                    .accessibilityLabel("Find in Markdown")
+                    .accessibilityHint("Enter text to search the document and press Return for the next match")
+                ShaleGlassContainer(spacing: 6) {
+                    HStack {
+                        Text(find.status(for: version))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .accessibilityIdentifier("document-find-status")
+                        // VoiceOver does not read a changing label by itself.
+                        .onChange(of: find.status(for: version)) { _, status in
+                            AccessibilityNotification.Announcement(status).post()
+                        }
+                        Spacer(minLength: 4)
+                        HStack(spacing: 4) {
+                            Button("Previous match", systemImage: "chevron.up") { move(-1) }
+                                .keyboardShortcut("g", modifiers: [.command, .shift])
+                                .disabled(!canMove)
+                                .accessibilityIdentifier("document-find-previous")
+                                .accessibilityHint("Jump to the previous match")
+                                .help("Previous match")
+                            Button("Next match", systemImage: "chevron.down") { move(1) }
+                                .keyboardShortcut("g", modifiers: .command)
+                                .disabled(!canMove)
+                                .accessibilityIdentifier("document-find-next")
+                                .accessibilityHint("Jump to the next match")
+                                .help("Next match")
+                            Button("Close Find", systemImage: "xmark", action: close)
+                                .keyboardShortcut(.cancelAction)
+                                .accessibilityIdentifier("document-find-close")
+                                .accessibilityHint("Close the find panel")
+                                .help("Close Find")
+                        }
+                        .labelStyle(.iconOnly)
+                        // An explicit style keeps each button in the row separately tappable on iOS.
+                        .buttonStyle(.bordered)
+                        .padding(4)
+                        .shaleGlassSurface(in: Capsule(), interactive: true)
                     }
-                    Spacer(minLength: 4)
-                    Group {
-                        Button("Previous match", systemImage: "chevron.up") { move(-1) }
-                            .keyboardShortcut("g", modifiers: [.command, .shift])
-                            .disabled(!canMove)
-                        Button("Next match", systemImage: "chevron.down") { move(1) }
-                            .keyboardShortcut("g", modifiers: .command)
-                            .disabled(!canMove)
-                        Button("Close Find", systemImage: "xmark", action: close)
-                            .keyboardShortcut(.cancelAction)
-                    }
-                    .labelStyle(.iconOnly)
                 }
-                // An explicit style keeps each button in the row separately tappable on iOS.
-                .buttonStyle(.bordered)
             }
             Section("Options") {
                 Toggle("Match case", isOn: $find.caseSensitive)
+                    .accessibilityIdentifier("document-find-case")
+                    .accessibilityHint("Match uppercase and lowercase letters exactly")
                 Toggle("Regex", isOn: $find.regularExpression)
                     .accessibilityIdentifier("document-find-regex")
+                    .accessibilityHint("Interpret the find query as a regular expression")
             }
             Section {
                 TextField("Replace with", text: $find.replacement, prompt: Text("Replace with"))
                     .labelsHidden()
+                    .accessibilityIdentifier("document-find-replacement")
+                    .accessibilityLabel("Replace with")
+                    .accessibilityHint("Enter replacement text for matched results")
                 if find.regularExpression {
                     Toggle("Literal replacement", isOn: $find.literalReplacement)
                         .accessibilityIdentifier("document-find-literal")
+                        .accessibilityHint("Insert replacement text literally without expanding capture groups")
                 }
                 Button("Replace") { replace(false) }
                     .disabled(!find.canReplace(for: version))
+                    .accessibilityIdentifier("document-find-replace")
+                    .accessibilityHint("Replace the current match")
                 Button("Replace All") { replace(true) }
                     .disabled(!find.canReplace(for: version))
+                    .accessibilityIdentifier("document-find-replace-all")
+                    .accessibilityHint("Replace every match in the document")
                 if let message {
                     Text(message)
                         .font(.caption)
@@ -224,6 +252,8 @@ struct DocumentFindForm: View {
             }
         }
         .formStyle(.grouped)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: find.regularExpression)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: message)
         .task(id: focusRequest) {
             await Task.yield()
             if !Task.isCancelled { queryFocused = true }
