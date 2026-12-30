@@ -5,6 +5,7 @@ public struct WikiLink: Equatable, Sendable {
     public let range: NSRange
 
     public static func parse(_ source: String) -> [Self] {
+        guard containsDoubleOpenBracket(source) else { return [] }
         var links: [Self] = []
         var paragraph = ""
         var paragraphLocation = 0
@@ -19,6 +20,19 @@ public struct WikiLink: Equatable, Sendable {
         }
         links += tokens(in: paragraph, startingAt: paragraphLocation)
         return links
+    }
+
+    private static func containsDoubleOpenBracket(_ source: String) -> Bool {
+        var previousWasOpenBracket = false
+        for byte in source.utf8 {
+            if byte == UInt8(ascii: "[") {
+                if previousWasOpenBracket { return true }
+                previousWasOpenBracket = true
+            } else {
+                previousWasOpenBracket = false
+            }
+        }
+        return false
     }
 
     private static func tokens(in text: String, startingAt location: Int) -> [Self] {

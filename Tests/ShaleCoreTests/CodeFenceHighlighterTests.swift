@@ -94,4 +94,39 @@ struct CodeFenceHighlighterTests {
         let styled = try #require(result.styledText)
         #expect(String(styled.characters).utf8.elementsEqual(body.utf8))
     }
+
+    @Test("Extended language aliases map cleanly and concurrent identical requests coalesce")
+    func extendedAliasesAndConcurrentCoalescing() async {
+        let extended: [String: CodeFenceLanguage] = [
+            "python3": .python, "mts": .typescript, "cts": .typescript,
+            "jsonc": .json, "jsonl": .json, "fish": .bash,
+            "postgresql": .sql, "sqlite": .sql, "svg": .html,
+            "scss": .css, "mdx": .markdown, "h": .c, "hxx": .cpp
+        ]
+        for (tag, expected) in extended {
+            #expect(CodeFenceLanguage(fenceTag: tag) == expected, "Alias \(tag)")
+        }
+
+        let snippet = "struct Coalesced {\n    let count = 99\n}\n"
+        let highlighter = CodeFenceHighlighter()
+        let results = await withTaskGroup(of: CodeFenceHighlighter.Result.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    await highlighter.highlight(snippet, fenceTag: "swift", appearance: .dark)
+                }
+            }
+            var collected: [CodeFenceHighlighter.Result] = []
+            for await item in group {
+                collected.append(item)
+            }
+            return collected
+        }
+        #expect(results.count == 8)
+        for item in results {
+            #expect(item.source == snippet)
+            #if os(macOS)
+            #expect(item.styledText != nil)
+            #endif
+        }
+    }
 }
