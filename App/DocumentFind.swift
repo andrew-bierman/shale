@@ -37,6 +37,7 @@ final class DocumentFind {
     var query: String {
         get { options.text }
         set {
+            guard options.text != newValue else { return }
             options = .init(newValue, caseSensitive: options.caseSensitive, regularExpression: options.regularExpression)
         }
     }
@@ -44,6 +45,7 @@ final class DocumentFind {
     var caseSensitive: Bool {
         get { options.caseSensitive }
         set {
+            guard options.caseSensitive != newValue else { return }
             options = .init(options.text, caseSensitive: newValue, regularExpression: options.regularExpression)
         }
     }
@@ -51,6 +53,7 @@ final class DocumentFind {
     var regularExpression: Bool {
         get { options.regularExpression }
         set {
+            guard options.regularExpression != newValue else { return }
             options = .init(options.text, caseSensitive: options.caseSensitive, regularExpression: newValue)
         }
     }
@@ -129,10 +132,26 @@ final class DocumentFind {
             latest = nil
             guard options == query, request.isCurrent() else { continue }
             result = matches
-            index = matches.ranges.firstIndex(where: { $0.location >= request.offset }) ?? 0
+            index = Self.firstMatchIndex(in: matches.ranges, atOrAfter: request.offset)
             resultKey = request.key
             request.onResult()
         }
+    }
+
+    /// Binary search over non-overlapping ascending `NSRange`s for the first match at or after `offset`.
+    private static func firstMatchIndex(in ranges: [NSRange], atOrAfter offset: Int) -> Int {
+        guard !ranges.isEmpty else { return 0 }
+        var low = 0
+        var high = ranges.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if ranges[mid].location < offset {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low < ranges.count ? low : 0
     }
 
     func move(by offset: Int, version: DocumentSourceVersion) {
@@ -171,15 +190,16 @@ struct DocumentFindForm: View {
                     .accessibilityIdentifier("document-find-query")
                     .accessibilityLabel("Find in Markdown")
                     .accessibilityHint("Enter text to search the document and press Return for the next match")
+                let statusText = find.status(for: version)
                 ShaleGlassContainer(spacing: 6) {
                     HStack {
-                        Text(find.status(for: version))
+                        Text(statusText)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                             .accessibilityIdentifier("document-find-status")
                         // VoiceOver does not read a changing label by itself.
-                        .onChange(of: find.status(for: version)) { _, status in
+                        .onChange(of: statusText) { _, status in
                             AccessibilityNotification.Announcement(status).post()
                         }
                         Spacer(minLength: 4)
