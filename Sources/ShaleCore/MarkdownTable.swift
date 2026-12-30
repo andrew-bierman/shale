@@ -1,5 +1,13 @@
 import Foundation
 
+/// Column alignment for GitHub Flavored Markdown tables.
+public enum MarkdownTableAlignment: String, CaseIterable, Hashable, Sendable {
+    case left
+    case center
+    case right
+    case none
+}
+
 extension MarkdownWritingTools {
     public static func tabInTable(_ source: String, selection: NSRange) -> MarkdownEdit? {
         guard selection.length == 0, let block = TableBlock.locate(in: source, selection: selection),
@@ -131,6 +139,124 @@ extension MarkdownWritingTools {
             targetRow: targetRow == 1 ? 0 : targetRow,
             targetColumn: 0,
             caretOffsetInCell: 0
+        )
+        return MarkdownEdit(range: block.range, replacement: formatted, caret: caret)
+    }
+
+    /// Deletes the active column from a GFM table (refusing to remove the sole remaining column).
+    public static func deleteTableColumn(in source: String, selection: NSRange) -> MarkdownEdit? {
+        guard let block = TableBlock.locate(in: source, selection: selection),
+              block.columnCount > 1,
+              block.activeRow != 1,
+              let activeCell = block.rows[block.activeRow].cells.firstIndex(where: {
+                  $0.source.contains(selection.location) || $0.source.upperBound == selection.location
+              }) else { return nil }
+        var grid = block.cellTexts
+        for row in grid.indices {
+            grid[row].remove(at: activeCell)
+        }
+        var alignments = block.alignments
+        alignments.remove(at: activeCell)
+
+        let rowMeta = block.rows.map { (prefix: $0.prefix, suffix: $0.suffix, leading: $0.hasLeadingPipe, trailing: $0.hasTrailingPipe) }
+        let targetCol = min(activeCell, alignments.count - 1)
+        let (formatted, caret) = TableBlock.formatGrid(
+            grid,
+            alignments: alignments,
+            rowMeta: rowMeta,
+            lineEndings: block.lineEndings,
+            startLocation: block.range.location,
+            targetRow: block.activeRow,
+            targetColumn: targetCol,
+            caretOffsetInCell: 0
+        )
+        return MarkdownEdit(range: block.range, replacement: formatted, caret: caret)
+    }
+
+    /// Updates the delimiter alignment (`:---`, `:---:`, `---:`, or `---`) of the active column.
+    public static func setTableColumnAlignment(
+        _ alignment: MarkdownTableAlignment,
+        in source: String,
+        selection: NSRange
+    ) -> MarkdownEdit? {
+        guard let block = TableBlock.locate(in: source, selection: selection),
+              let activeCell = block.rows[block.activeRow].cells.firstIndex(where: {
+                  $0.source.contains(selection.location) || $0.source.upperBound == selection.location
+              }) else { return nil }
+        let token: String = switch alignment {
+        case .left: ":---"
+        case .center: ":---:"
+        case .right: "---:"
+        case .none: "---"
+        }
+        guard let parsed = TableRow.Alignment(token, minimumDashes: 3) else { return nil }
+        var alignments = block.alignments
+        alignments[activeCell] = parsed
+
+        let rowMeta = block.rows.map { (prefix: $0.prefix, suffix: $0.suffix, leading: $0.hasLeadingPipe, trailing: $0.hasTrailingPipe) }
+        let caretOffset = max(0, selection.location - block.rows[block.activeRow].cells[activeCell].contentStart)
+        let (formatted, caret) = TableBlock.formatGrid(
+            block.cellTexts,
+            alignments: alignments,
+            rowMeta: rowMeta,
+            lineEndings: block.lineEndings,
+            startLocation: block.range.location,
+            targetRow: block.activeRow,
+            targetColumn: activeCell,
+            caretOffsetInCell: caretOffset
+        )
+        if (source as NSString).substring(with: block.range) == formatted {
+            return nil
+        }
+        return MarkdownEdit(range: block.range, replacement: formatted, caret: caret)
+    }
+
+    /// Normalizes column widths and alignment padding for the active GFM table.
+    public static func formatTable(in source: String, selection: NSRange) -> MarkdownEdit? {
+        guard let block = TableBlock.locate(in: source, selection: selection) else { return nil }
+        let activeCell = block.rows[block.activeRow].cells.firstIndex(where: {
+            $0.source.contains(selection.location) || $0.source.upperBound == selection.location
+        }) ?? 0
+        let caretOffset = max(0, selection.location - block.rows[block.activeRow].cells[activeCell].contentStart)
+        let (formatted, caret) = block.format(
+            targetRow: block.activeRow,
+            targetColumn: activeCell,
+            caretOffsetInCell: caretOffset
+        )
+        if (source as NSString).substring(with: block.range) == formatted {
+            return nil
+        }
+        return MarkdownEdit(range: block.range, replacement: formatted, caret: caret)
+    }
+
+    /// Moves the active GFM table body row up (`direction < 0`) or down (`direction > 0`).
+    public static func moveTableRow(in source: String, selection: NSRange, direction: Int) -> MarkdownEdit? {
+        guard direction != 0,
+              let block = TableBlock.locate(in: source, selection: selection),
+              block.activeRow >= 2 else { return nil }
+        let targetRow = direction < 0 ? block.activeRow - 1 : block.activeRow + 1
+        guard targetRow >= 2, targetRow < block.rows.count else { return nil }
+
+        let activeCell = block.rows[block.activeRow].cells.firstIndex(where: {
+            $0.source.contains(selection.location) || $0.source.upperBound == selection.location
+        }) ?? 0
+        let caretOffset = max(0, selection.location - block.rows[block.activeRow].cells[activeCell].contentStart)
+
+        var grid = block.cellTexts
+        grid.swapAt(block.activeRow, targetRow)
+
+        var rowMeta = block.rows.map { (prefix: $0.prefix, suffix: $0.suffix, leading: $0.hasLeadingPipe, trailing: $0.hasTrailingPipe) }
+        rowMeta.swapAt(block.activeRow, targetRow)
+
+        let (formatted, caret) = TableBlock.formatGrid(
+            grid,
+            alignments: block.alignments,
+            rowMeta: rowMeta,
+            lineEndings: block.lineEndings,
+            startLocation: block.range.location,
+            targetRow: targetRow,
+            targetColumn: activeCell,
+            caretOffsetInCell: caretOffset
         )
         return MarkdownEdit(range: block.range, replacement: formatted, caret: caret)
     }

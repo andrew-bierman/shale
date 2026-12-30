@@ -250,6 +250,163 @@ public enum MarkdownWritingTools {
         return MarkdownEdit(range: selection, replacement: replacement,
                             caret: selection.location + replacement.utf16.count)
     }
+
+    /// Converts overlapping lines between unordered (`- `) and ordered (`1. `) lists,
+    /// or turns plain non-empty lines into a bullet list when no list marker is present.
+    public static func toggleListType(in source: String, selection: NSRange) -> MarkdownEdit? {
+        guard let lines = overlappingLines(in: source, selection: selection) else { return nil }
+        let nonFenced = lines.filter { !$0.isFenced }
+        guard !nonFenced.isEmpty else { return nil }
+
+        let hasUnordered = nonFenced.contains { parseUnorderedPrefix($0.text) != nil }
+        let hasOrdered = nonFenced.contains { parseOrderedPrefix($0.text) != nil }
+
+        let firstLoc = lines[0].location
+        let lastEnd = lines[lines.count - 1].end
+        var replacement = ""
+        replacement.reserveCapacity(lastEnd - firstLoc + lines.count * 4)
+        var changed = false
+        var nextOrdinal = 1
+
+        for (idx, line) in lines.enumerated() {
+            if line.isFenced || line.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                replacement += line.text
+            } else if hasUnordered {
+                if let match = parseUnorderedPrefix(line.text) {
+                    replacement += match.indent + "\(nextOrdinal). " + match.body
+                    nextOrdinal += 1
+                    changed = true
+                } else {
+                    replacement += line.text
+                }
+            } else if hasOrdered {
+                if let match = parseOrderedPrefix(line.text) {
+                    replacement += match.indent + "- " + match.body
+                    changed = true
+                } else {
+                    replacement += line.text
+                }
+            } else {
+                let indent = line.text.prefix(while: { $0 == " " || $0 == "\t" })
+                let body = line.text.dropFirst(indent.count)
+                replacement += String(indent) + "- " + String(body)
+                changed = true
+            }
+            if idx < lines.count - 1 { replacement += line.ending }
+        }
+        guard changed else { return nil }
+        let caret = firstLoc + replacement.utf16.count
+        return MarkdownEdit(range: NSRange(location: firstLoc, length: lastEnd - firstLoc),
+                            replacement: replacement, caret: caret)
+    }
+
+    /// Moves the active list line up (`direction < 0`) or down (`direction > 0`), swapping with its neighbor.
+    public static func moveListItem(in source: String, selection: NSRange, direction: Int) -> MarkdownEdit? {
+        guard direction != 0, source.editorRange(selection) != nil else { return nil }
+        let allLines = WritingSourceLine.read(source)
+        guard let activeIndex = allLines.firstIndex(where: {
+            selection.location >= $0.location && selection.location <= $0.end
+        }) else { return nil }
+        let activeLine = allLines[activeIndex]
+        guard isListLine(activeLine) else { return nil }
+
+        let swapIndex = direction < 0 ? activeIndex - 1 : activeIndex + 1
+        guard allLines.indices.contains(swapIndex) else { return nil }
+        let neighborLine = allLines[swapIndex]
+        guard isListLine(neighborLine) else { return nil }
+
+        let upperIndex = min(activeIndex, swapIndex)
+        let lowerIndex = max(activeIndex, swapIndex)
+        let upper = allLines[upperIndex]
+        let lower = allLines[lowerIndex]
+        let caretOffsetInLine = max(0, selection.location - activeLine.location)
+
+        let replacement: String
+        let newCaret: Int
+        if direction < 0 {
+            // Active line moves into upper slot.
+            replacement = activeLine.text + upper.ending + neighborLine.text
+            newCaret = upper.location + min(caretOffsetInLine, activeLine.text.utf16.count)
+        } else {
+            // Neighbor moves up, active line moves into lower slot.
+            replacement = neighborLine.text + upper.ending + activeLine.text
+            let lowerStart = upper.location + neighborLine.text.utf16.count + upper.ending.utf16.count
+            newCaret = lowerStart + min(caretOffsetInLine, activeLine.text.utf16.count)
+        }
+        let span = NSRange(location: upper.location, length: lower.end - upper.location)
+        return MarkdownEdit(range: span, replacement: replacement, caret: newCaret)
+    }
+
+    /// Explicitly renumbers the ordered list block containing `selection.location`.
+    public static func renumberListAtSelection(in source: String, selection: NSRange) -> MarkdownEdit? {
+        guard source.editorRange(selection) != nil else { return nil }
+        let blocks = orderedBlocks(source)
+        guard !blocks.isEmpty else { return nil }
+
+        let lines = WritingSourceLine.read(source)
+        guard let activeLine = lines.first(where: {
+            selection.location >= $0.location && selection.location <= $0.end
+        }) else { return nil }
+
+        guard let block = blocks.first(where: { markers in
+            markers.contains { marker in
+                marker.range.location >= activeLine.location && marker.range.location <= activeLine.end
+            }
+        }) else { return nil }
+
+        let startOrdinal = max(1, block[0].ordinal)
+        var corrections: [(range: NSRange, text: String)] = []
+        for (idx, marker) in block.enumerated() {
+            let expected = startOrdinal + idx
+            if marker.ordinal != expected {
+                corrections.append((marker.range, String(expected)))
+            }
+        }
+        guard !corrections.isEmpty else { return nil }
+
+        let start = corrections[0].range.location
+        let end = NSMaxRange(corrections[corrections.count - 1].range)
+        let mutable = NSMutableString(string: source)
+        var caret = selection.location
+        for correction in corrections.reversed() {
+            let corrEnd = NSMaxRange(correction.range)
+            let delta = correction.text.utf16.count - correction.range.length
+            if caret >= corrEnd {
+                caret += delta
+            }
+            mutable.replaceCharacters(in: correction.range, with: correction.text)
+        }
+        let totalShift = corrections.reduce(0) { $0 + $1.text.utf16.count - $1.range.length }
+        return MarkdownEdit(
+            range: NSRange(location: start, length: end - start),
+            replacement: mutable.substring(with: NSRange(location: start, length: (end - start) + totalShift)),
+            caret: caret
+        )
+    }
+}
+
+private func parseUnorderedPrefix(_ text: String) -> (indent: String, body: String)? {
+    let indent = text.prefix(while: { $0 == " " || $0 == "\t" })
+    let afterIndent = text.dropFirst(indent.count)
+    guard let bullet = afterIndent.first, bullet == "-" || bullet == "*" || bullet == "+" else { return nil }
+    let afterBullet = afterIndent.dropFirst()
+    guard let sep = afterBullet.first, sep == " " || sep == "\t" else { return nil }
+    let body = afterBullet.dropFirst()
+    // Leave GFM task list items untouched so checkboxes are not lost.
+    if body.hasPrefix("[ ] ") || body.hasPrefix("[x] ") || body.hasPrefix("[X] ") { return nil }
+    return (String(indent), String(body))
+}
+
+private func parseOrderedPrefix(_ text: String) -> (indent: String, body: String)? {
+    let indent = text.prefix(while: { $0 == " " || $0 == "\t" })
+    let afterIndent = text.dropFirst(indent.count)
+    let digits = afterIndent.prefix(while: { $0.isASCII && $0.isNumber })
+    guard (1...9).contains(digits.count) else { return nil }
+    let afterDigits = afterIndent.dropFirst(digits.count)
+    guard let delim = afterDigits.first, delim == "." || delim == ")" else { return nil }
+    let afterDelim = afterDigits.dropFirst()
+    guard let sep = afterDelim.first, sep == " " || sep == "\t" else { return nil }
+    return (String(indent), String(afterDelim.dropFirst()))
 }
 
 private func containsNewlineBytes(_ slice: Substring) -> Bool {

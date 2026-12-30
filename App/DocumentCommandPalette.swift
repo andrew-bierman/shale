@@ -37,22 +37,44 @@ enum DocumentEditingCommand: Hashable, CaseIterable, Identifiable {
     case indentList
     case outdentList
     case toggleTask
+    case toggleListType
+    case moveListItemUp
+    case moveListItemDown
+    case renumberList
     case insertTable
     case insertTableRowBelow
     case insertTableRowAbove
     case insertTableColumn
     case deleteTableRow
+    case deleteTableColumn
+    case alignTableColumnLeft
+    case alignTableColumnCenter
+    case alignTableColumnRight
+    case formatTable
+    case moveTableRowUp
+    case moveTableRowDown
     case insertCallout(AlertKind)
 
     static let allCases: [DocumentEditingCommand] = [
         .indentList,
         .outdentList,
         .toggleTask,
+        .toggleListType,
+        .moveListItemUp,
+        .moveListItemDown,
+        .renumberList,
         .insertTable,
         .insertTableRowBelow,
         .insertTableRowAbove,
         .insertTableColumn,
         .deleteTableRow,
+        .deleteTableColumn,
+        .alignTableColumnLeft,
+        .alignTableColumnCenter,
+        .alignTableColumnRight,
+        .formatTable,
+        .moveTableRowUp,
+        .moveTableRowDown,
     ] + AlertKind.allCases.map(Self.insertCallout)
 
     var id: Self { self }
@@ -62,20 +84,33 @@ enum DocumentEditingCommand: Hashable, CaseIterable, Identifiable {
         case .indentList: "Indent List Item"
         case .outdentList: "Outdent List Item"
         case .toggleTask: "Toggle Task Checkbox"
+        case .toggleListType: "Toggle Bullet / Numbered List"
+        case .moveListItemUp: "Move List Item Up"
+        case .moveListItemDown: "Move List Item Down"
+        case .renumberList: "Renumber Ordered List"
         case .insertTable: "Insert Table"
         case .insertTableRowBelow: "Insert Table Row Below"
         case .insertTableRowAbove: "Insert Table Row Above"
         case .insertTableColumn: "Insert Table Column"
         case .deleteTableRow: "Delete Table Row"
+        case .deleteTableColumn: "Delete Table Column"
+        case .alignTableColumnLeft: "Align Table Column Left"
+        case .alignTableColumnCenter: "Align Table Column Center"
+        case .alignTableColumnRight: "Align Table Column Right"
+        case .formatTable: "Format Table"
+        case .moveTableRowUp: "Move Table Row Up"
+        case .moveTableRowDown: "Move Table Row Down"
         case .insertCallout(let kind): "Insert \(kind.rawValue.capitalized) Callout"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .indentList, .outdentList, .toggleTask:
+        case .indentList, .outdentList, .toggleTask, .toggleListType, .moveListItemUp, .moveListItemDown, .renumberList:
             return "Editor · List"
-        case .insertTable, .insertTableRowBelow, .insertTableRowAbove, .insertTableColumn, .deleteTableRow:
+        case .insertTable, .insertTableRowBelow, .insertTableRowAbove, .insertTableColumn, .deleteTableRow,
+             .deleteTableColumn, .alignTableColumnLeft, .alignTableColumnCenter, .alignTableColumnRight,
+             .formatTable, .moveTableRowUp, .moveTableRowDown:
             return "Editor · Table"
         case .insertCallout:
             return "Editor · Callout"
@@ -90,6 +125,14 @@ enum DocumentEditingCommand: Hashable, CaseIterable, Identifiable {
             MarkdownWritingTools.outdentList(in: source, selection: selection)
         case .toggleTask:
             MarkdownWritingTools.toggleTask(in: source, selection: selection)
+        case .toggleListType:
+            MarkdownWritingTools.toggleListType(in: source, selection: selection)
+        case .moveListItemUp:
+            MarkdownWritingTools.moveListItem(in: source, selection: selection, direction: -1)
+        case .moveListItemDown:
+            MarkdownWritingTools.moveListItem(in: source, selection: selection, direction: 1)
+        case .renumberList:
+            MarkdownWritingTools.renumberListAtSelection(in: source, selection: selection)
         case .insertTable:
             MarkdownWritingTools.insertTable(in: source, selection: selection)
         case .insertTableRowBelow:
@@ -100,6 +143,20 @@ enum DocumentEditingCommand: Hashable, CaseIterable, Identifiable {
             MarkdownWritingTools.insertTableColumn(in: source, selection: selection)
         case .deleteTableRow:
             MarkdownWritingTools.deleteTableRow(in: source, selection: selection)
+        case .deleteTableColumn:
+            MarkdownWritingTools.deleteTableColumn(in: source, selection: selection)
+        case .alignTableColumnLeft:
+            MarkdownWritingTools.setTableColumnAlignment(.left, in: source, selection: selection)
+        case .alignTableColumnCenter:
+            MarkdownWritingTools.setTableColumnAlignment(.center, in: source, selection: selection)
+        case .alignTableColumnRight:
+            MarkdownWritingTools.setTableColumnAlignment(.right, in: source, selection: selection)
+        case .formatTable:
+            MarkdownWritingTools.formatTable(in: source, selection: selection)
+        case .moveTableRowUp:
+            MarkdownWritingTools.moveTableRow(in: source, selection: selection, direction: -1)
+        case .moveTableRowDown:
+            MarkdownWritingTools.moveTableRow(in: source, selection: selection, direction: 1)
         case .insertCallout(let kind):
             MarkdownWritingTools.insertCallout(kind, in: source, selection: selection)
         }
