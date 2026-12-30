@@ -108,8 +108,23 @@ public enum MarkdownStreamRepair {
         return markdown + (endsWithLineFeed(markdown) ? closing : "\n" + closing)
     }
 
+    private static func containsDoubleDollar(_ bytes: some Sequence<UInt8>) -> Bool {
+        var previousWasDollar = false
+        for byte in bytes {
+            if byte == UInt8(ascii: "$") {
+                if previousWasDollar {
+                    return true
+                }
+                previousWasDollar = true
+            } else {
+                previousWasDollar = false
+            }
+        }
+        return false
+    }
+
     private static func closeTrailingDisplayMathIfNeeded(_ markdown: String) -> String? {
-        guard markdown.utf8.contains(UInt8(ascii: "$")) else {
+        guard containsDoubleDollar(markdown.utf8) else {
             return nil
         }
         var activeFence: Character?
@@ -130,7 +145,7 @@ public enum MarkdownStreamRepair {
                     return
                 }
             }
-            guard activeFence == nil, line.utf8.contains(UInt8(ascii: "$")) else { return }
+            guard activeFence == nil, containsDoubleDollar(line.utf8) else { return }
 
             let chars = Array(line)
             var idx = 0
@@ -185,16 +200,32 @@ public enum MarkdownStreamRepair {
         let lastNewline = scalars.lastIndex(of: "\n")
         let lastLineStart = lastNewline.map { scalars.index(after: $0) } ?? markdown.startIndex
         let rawLastLine = markdown[lastLineStart...]
-        let hasTrailingCR = rawLastLine.hasSuffix("\r")
-        let lastLine = hasTrailingCR ? String(rawLastLine.dropLast()) : String(rawLastLine)
-        guard !lastLine.isEmpty else { return markdown }
-        if parseFence(lastLine[...]) != nil {
+        let hasTrailingCR = rawLastLine.utf8.last == UInt8(ascii: "\r")
+        let lastLineSlice = hasTrailingCR ? rawLastLine.dropLast() : rawLastLine
+        guard !lastLineSlice.isEmpty else { return markdown }
+        if parseFence(lastLineSlice) != nil {
             return markdown
         }
 
-        let scanStart = skipLeadingBlockPrefix(in: lastLine)
-        let chars = Array(lastLine[scanStart...])
-        guard !chars.isEmpty else { return markdown }
+        let scanStart = skipLeadingBlockPrefix(in: lastLineSlice)
+        let trailingContent = lastLineSlice[scanStart...]
+        guard !trailingContent.isEmpty else { return markdown }
+
+        // Fast path: without an inline opener byte, no delimiter stack/code/link repair can trigger.
+        var hasInlineOpener = false
+        for byte in trailingContent.utf8 {
+            if byte == UInt8(ascii: "`") ||
+               byte == UInt8(ascii: "*") ||
+               byte == UInt8(ascii: "_") ||
+               byte == UInt8(ascii: "~") ||
+               byte == UInt8(ascii: "[") {
+                hasInlineOpener = true
+                break
+            }
+        }
+        guard hasInlineOpener else { return markdown }
+
+        let chars = Array(trailingContent)
 
         var openCodeBackticks: Int?
         var stack: [(token: String, hasNonWhitespaceContent: Bool)] = []
@@ -319,7 +350,7 @@ public enum MarkdownStreamRepair {
         return run
     }
 
-    private static func skipLeadingBlockPrefix(in line: String) -> String.Index {
+    private static func skipLeadingBlockPrefix(in line: Substring) -> Substring.Index {
         var idx = line.startIndex
         while idx < line.endIndex && (line[idx] == " " || line[idx] == "\t") {
             idx = line.index(after: idx)
@@ -368,7 +399,7 @@ public enum MarkdownStreamRepair {
         return idx
     }
 
-    private static func skipTaskListCheckbox(in line: String, from idx: String.Index) -> String.Index {
+    private static func skipTaskListCheckbox(in line: Substring, from idx: Substring.Index) -> Substring.Index {
         guard idx < line.endIndex, line[idx] == "[" else { return idx }
         let stateIdx = line.index(after: idx)
         guard stateIdx < line.endIndex,
