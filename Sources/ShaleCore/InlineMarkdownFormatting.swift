@@ -5,18 +5,24 @@ public enum MarkdownFormatAction: Hashable, CaseIterable, Sendable {
     case bold
     case italic
     case strikethrough
+    case highlight
     case inlineCode
+    case inlineMath
+    case displayMath
     case codeBlock
     case blockquote
     case link
+    case clearFormatting
     case heading(Int)
     case bulletList
     case numberedList
     case taskList
 
     public static let allCases: [MarkdownFormatAction] = [
-        .bold, .italic, .strikethrough, .inlineCode, .codeBlock,
-        .blockquote, .link, .heading(0), .heading(1), .heading(2), .heading(3),
+        .bold, .italic, .strikethrough, .highlight,
+        .inlineCode, .inlineMath, .displayMath, .codeBlock,
+        .blockquote, .link, .clearFormatting,
+        .heading(0), .heading(1), .heading(2), .heading(3),
         .bulletList, .numberedList, .taskList,
     ]
 }
@@ -32,10 +38,18 @@ public enum MarkdownFormatter {
             return toggleInlineDelimiter("*", in: source, selection: clamped)
         case .strikethrough:
             return toggleInlineDelimiter("~~", in: source, selection: clamped)
+        case .highlight:
+            return toggleInlineDelimiter("==", in: source, selection: clamped)
         case .inlineCode:
             return toggleInlineDelimiter("`", in: source, selection: clamped)
+        case .inlineMath:
+            return toggleInlineDelimiter("$", in: source, selection: clamped)
+        case .displayMath:
+            return toggleDisplayMath(in: source, selection: clamped)
         case .link:
             return insertLink(in: source, selection: clamped)
+        case .clearFormatting:
+            return clearFormatting(in: source, selection: clamped)
         case .codeBlock:
             return wrapCodeBlock(in: source, selection: clamped)
         case .heading(let level):
@@ -49,6 +63,19 @@ public enum MarkdownFormatter {
         case .taskList:
             return toggleTaskList(in: source, selection: clamped)
         }
+    }
+
+    /// Wraps or unwraps `selection` as a Markdown link `[label](destination)`, preserving UTF-16 character boundaries.
+    ///
+    /// When `selection` is already wrapped in `[label](...)` (either inside the selection or immediately enclosing it),
+    /// unwraps back to `label`. Otherwise wraps the trimmed selection with `destination` (defaulting to `"url"`).
+    public static func wrapLink(
+        in source: String,
+        selection rawSelection: NSRange,
+        destination: String? = nil
+    ) -> MarkdownEdit {
+        let clamped = clamp(rawSelection, in: source)
+        return toggleOrWrapLink(in: source, selection: clamped, explicitDestination: destination)
     }
 
     /// If `selection` is non-empty and `pastedText` is an `http`/`https` URL, wraps the selection as `[text](url)`.
@@ -74,11 +101,62 @@ public enum MarkdownFormatter {
         )
     }
 
+    /// Clamps an arbitrary `NSRange` into `[0, source.utf16.count]` and snaps any mid-surrogate
+    /// or mid-grapheme-cluster UTF-16 offset (such as inside emoji, combining marks, or `\r\n`)
+    /// to composed character boundaries so `MarkdownEdit.applying(to:)` always succeeds.
     private static func clamp(_ range: NSRange, in source: String) -> NSRange {
         let total = source.utf16.count
-        let loc = max(0, min(range.location, total))
-        let len = max(0, min(range.length, total - loc))
-        return NSRange(location: loc, length: len)
+        let rawLoc: Int
+        if range.location == NSNotFound {
+            rawLoc = total
+        } else {
+            rawLoc = max(0, min(range.location, total))
+        }
+        let rawLen = max(0, min(range.length, total - rawLoc))
+        let candidate = NSRange(location: rawLoc, length: rawLen)
+        if source.editorRange(candidate) != nil {
+            return candidate
+        }
+        let snappedStart = snapStartUTF16(rawLoc, in: source)
+        let snappedEnd = snapEndUTF16(rawLoc + rawLen, minStart: snappedStart, in: source)
+        return NSRange(location: snappedStart, length: max(0, snappedEnd - snappedStart))
+    }
+
+    private static func snapStartUTF16(_ offset: Int, in source: String) -> Int {
+        let total = source.utf16.count
+        guard offset > 0, offset < total else { return max(0, min(offset, total)) }
+        let ns = source as NSString
+        var scalarAligned = offset
+        // Step back out of a UTF-16 low surrogate or the `\n` half of `\r\n`.
+        let unit = ns.character(at: scalarAligned)
+        let prev = ns.character(at: scalarAligned - 1)
+        if ((0xDC00...0xDFFF).contains(unit) && (0xD800...0xDBFF).contains(prev))
+            || (unit == 0x0A && prev == 0x0D) {
+            scalarAligned -= 1
+        }
+        guard scalarAligned > 0 else { return 0 }
+        let idx = String.Index(utf16Offset: scalarAligned, in: source)
+        let seq = source.rangeOfComposedCharacterSequence(at: idx)
+        return seq.lowerBound.utf16Offset(in: source)
+    }
+
+    private static func snapEndUTF16(_ offset: Int, minStart: Int, in source: String) -> Int {
+        let total = source.utf16.count
+        guard offset > minStart else { return minStart }
+        guard offset < total else { return total }
+        let ns = source as NSString
+        var scalarAligned = offset
+        let unit = ns.character(at: scalarAligned)
+        let prev = ns.character(at: scalarAligned - 1)
+        if ((0xDC00...0xDFFF).contains(unit) && (0xD800...0xDBFF).contains(prev))
+            || (unit == 0x0A && prev == 0x0D) {
+            scalarAligned += 1
+        }
+        guard scalarAligned < total else { return total }
+        let idx = String.Index(utf16Offset: scalarAligned, in: source)
+        let seq = source.rangeOfComposedCharacterSequence(at: idx)
+        let lower = seq.lowerBound.utf16Offset(in: source)
+        return lower == scalarAligned ? scalarAligned : seq.upperBound.utf16Offset(in: source)
     }
 
     private static func toggleInlineDelimiter(_ delimiter: String, in source: String, selection rawSelection: NSRange) -> MarkdownEdit {
@@ -87,8 +165,14 @@ public enum MarkdownFormatter {
         // Surrounding whitespace and line breaks stay outside the delimiters.
         let selection = trimmingWhitespace(rawSelection, in: ns)
         let selectedText = ns.substring(with: selection)
-        // A lone `*` is italic only when its whole delimiter run is odd (`**bold**` is not italic).
-        let emphasisUnit: unichar? = delimiter == "*" ? 42 : nil
+        // A lone `*` is italic only when its whole delimiter run is odd (`**bold**` is not italic);
+        // similarly, a lone `$` is inline math only when its delimiter run is odd (`$$math$$` is display math).
+        let emphasisUnit: unichar?
+        switch delimiter {
+        case "*": emphasisUnit = 42
+        case "$": emphasisUnit = 36
+        default: emphasisUnit = nil
+        }
 
         // Case 1: Selection itself starts and ends with the delimiter.
         if selection.length >= dLen * 2,
@@ -127,6 +211,70 @@ public enum MarkdownFormatter {
         )
     }
 
+    private static func toggleDisplayMath(in source: String, selection: NSRange) -> MarkdownEdit {
+        let ns = source as NSString
+        let trimmed = trimmingWhitespace(selection, in: ns)
+        if trimmed.length >= 4 {
+            let selected = ns.substring(with: trimmed)
+            if selected.hasPrefix("$$"), selected.hasSuffix("$$") {
+                var inner = Substring(selected.dropFirst(2).dropLast(2))
+                if let first = inner.first, isLineTerminator(first) {
+                    inner = inner.dropFirst()
+                }
+                if let last = inner.last, isLineTerminator(last) {
+                    inner = inner.dropLast()
+                }
+                let unwrapped = String(inner)
+                return MarkdownEdit(
+                    range: trimmed,
+                    replacement: unwrapped,
+                    caret: trimmed.location + unwrapped.utf16.count
+                )
+            }
+        }
+
+        let lineRange = ns.lineRange(for: selection)
+        var block = ns.substring(with: lineRange)
+        var terminator = ""
+        if let last = block.last, isLineTerminator(last) {
+            terminator = String(last)
+            block.removeLast()
+        }
+
+        // Unwrap when the current line(s) are already an inline or fenced `$$...$$` display math block.
+        let lines = splitPreservingNewlines(block)
+        if lines.count >= 2,
+           lines.first?.content.trimmingCharacters(in: .whitespaces) == "$$",
+           lines.last?.content.trimmingCharacters(in: .whitespaces) == "$$" {
+            var inner = ""
+            for idx in 1..<(lines.count - 1) {
+                inner.append(contentsOf: lines[idx].content)
+                if idx < lines.count - 2 {
+                    inner.append(contentsOf: lines[idx].newline)
+                }
+            }
+            let replacement = inner + terminator
+            return MarkdownEdit(
+                range: lineRange,
+                replacement: replacement,
+                caret: lineRange.location + inner.utf16.count
+            )
+        }
+
+        let newline: String
+        if terminator.isEmpty {
+            newline = containsCRLF(source) ? "\r\n" : "\n"
+        } else {
+            newline = terminator
+        }
+        let replacement = "$$\(newline)\(block)\(newline)$$\(terminator)"
+        return MarkdownEdit(
+            range: lineRange,
+            replacement: replacement,
+            caret: lineRange.location + 2 + newline.utf16.count + block.utf16.count
+        )
+    }
+
     /// Shrinks a non-empty selection past its leading and trailing whitespace or line breaks.
     /// Empty and whitespace-only selections are returned unchanged.
     private static func trimmingWhitespace(_ selection: NSRange, in ns: NSString) -> NSRange {
@@ -140,9 +288,10 @@ public enum MarkdownFormatter {
         return NSRange(location: selection.location + leadingLength, length: core.utf16.count)
     }
 
-    /// For single-character emphasis, the delimiters at UTF-16 offsets `opening` and `closing`
-    /// only toggle off when each sits in an odd-length run (`*a*`, `***a***`), so the `**`
-    /// of bold text is never mistaken for italic. Other delimiters always toggle.
+    /// For single-character emphasis or inline math, the delimiters at UTF-16 offsets `opening`
+    /// and `closing` only toggle off when each sits in an odd-length run (`*a*`, `***a***`, `$x$`),
+    /// so `**` of bold text is never mistaken for italic and `$$` of display math is never mistaken
+    /// for inline math. Other delimiters always toggle.
     private static func isToggleableRun(
         in ns: NSString,
         opening: Int,
@@ -151,7 +300,7 @@ public enum MarkdownFormatter {
         isCaret: Bool
     ) -> Bool {
         guard let unit else { return true }
-        // A collapsed caret between delimiters (`*|*`) splits one run; count each side on its own.
+        // A collapsed caret between delimiters (`*|*` or `$|$`) splits one run; count each side on its own.
         if isCaret {
             var before = 0
             while opening - before >= 0, ns.character(at: opening - before) == unit { before += 1 }
@@ -173,12 +322,470 @@ public enum MarkdownFormatter {
     }
 
     private static func insertLink(in source: String, selection: NSRange) -> MarkdownEdit {
+        toggleOrWrapLink(in: source, selection: selection, explicitDestination: nil)
+    }
+
+    private static func toggleOrWrapLink(
+        in source: String,
+        selection rawSelection: NSRange,
+        explicitDestination: String?
+    ) -> MarkdownEdit {
         let ns = source as NSString
+        let selection = rawSelection.length > 0 ? trimmingWhitespace(rawSelection, in: ns) : rawSelection
         let selected = ns.substring(with: selection)
-        let replacement = "[\(selected)](url)"
-        // Place caret at the end of the `url` placeholder (or select it via location).
-        let urlEnd = selection.location + 1 + selected.utf16.count + 2 + 3
-        return MarkdownEdit(range: selection, replacement: replacement, caret: urlEnd)
+
+        // Case 1: Selection itself is a single `[label](dest)` link (and not an image `![alt](src)`).
+        let precededByBang = selection.location > 0 && ns.character(at: selection.location - 1) == 33 // '!'
+        if !precededByBang, explicitDestination == nil, let label = extractSingleMarkdownLinkLabel(from: selected) {
+            return MarkdownEdit(
+                range: selection,
+                replacement: label,
+                caret: selection.location + label.utf16.count
+            )
+        }
+
+        // Case 2: Selection sits on `label` immediately inside `[label](dest)`.
+        if explicitDestination == nil,
+           selection.location >= 1,
+           ns.character(at: selection.location - 1) == 91, // '['
+           !(selection.location >= 2 && ns.character(at: selection.location - 2) == 33), // not '!['
+           let closeParenEnd = matchClosingLinkDestination(in: source, afterLabelUTF16End: NSMaxRange(selection)) {
+            let fullRange = NSRange(location: selection.location - 1, length: closeParenEnd - (selection.location - 1))
+            if source.editorRange(fullRange) != nil {
+                return MarkdownEdit(
+                    range: fullRange,
+                    replacement: selected,
+                    caret: fullRange.location + selected.utf16.count
+                )
+            }
+        }
+
+        let cleanDestination = explicitDestination?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetURL = (cleanDestination?.isEmpty == false) ? cleanDestination! : "url"
+        let replacement = "[\(selected)](\(targetURL))"
+
+        // When an explicit destination URL was supplied on an empty caret (`[](https://...)`),
+        // place the caret inside `[]` so typing enters the link text; otherwise place it at the end of `targetURL`.
+        let caret: Int
+        if selected.isEmpty, cleanDestination?.isEmpty == false {
+            caret = selection.location + 1
+        } else {
+            caret = selection.location + 1 + selected.utf16.count + 2 + targetURL.utf16.count
+        }
+        return MarkdownEdit(range: selection, replacement: replacement, caret: caret)
+    }
+
+    /// If `text` is a single complete `[label](destination)` span with balanced brackets/parens and no line breaks, returns `label`.
+    private static func extractSingleMarkdownLinkLabel(from text: String) -> String? {
+        guard text.hasPrefix("["), text.hasSuffix(")"),
+              !text.contains(where: { isLineTerminator($0) }) else {
+            return nil
+        }
+        var idx = text.index(after: text.startIndex)
+        var bracketDepth = 1
+        var closeBracket: String.Index?
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if ch == "\\" {
+                idx = text.index(after: idx)
+                if idx < text.endIndex { idx = text.index(after: idx) }
+                continue
+            }
+            if ch == "[" {
+                bracketDepth += 1
+            } else if ch == "]" {
+                bracketDepth -= 1
+                if bracketDepth == 0 {
+                    closeBracket = idx
+                    break
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        guard let closeBracket else { return nil }
+        let afterClose = text.index(after: closeBracket)
+        guard afterClose < text.endIndex, text[afterClose] == "(" else { return nil }
+        var pIdx = text.index(after: afterClose)
+        var parenDepth = 1
+        while pIdx < text.endIndex {
+            let ch = text[pIdx]
+            if ch == "\\" {
+                pIdx = text.index(after: pIdx)
+                if pIdx < text.endIndex { pIdx = text.index(after: pIdx) }
+                continue
+            }
+            if ch == "(" {
+                parenDepth += 1
+            } else if ch == ")" {
+                parenDepth -= 1
+                if parenDepth == 0 {
+                    return text.index(after: pIdx) == text.endIndex
+                        ? String(text[text.index(after: text.startIndex)..<closeBracket])
+                        : nil
+                }
+            }
+            pIdx = text.index(after: pIdx)
+        }
+        return nil
+    }
+
+    /// Matches `](destination)` immediately starting at UTF-16 offset `afterLabelUTF16End`, returning the UTF-16 end offset after `)`.
+    private static func matchClosingLinkDestination(in source: String, afterLabelUTF16End utf16Offset: Int) -> Int? {
+        guard let startRange = source.editorRange(NSRange(location: utf16Offset, length: 0)) else {
+            return nil
+        }
+        let start = startRange.lowerBound
+        guard start < source.endIndex, source[start] == "]" else { return nil }
+        let openParen = source.index(after: start)
+        guard openParen < source.endIndex, source[openParen] == "(" else { return nil }
+        var idx = source.index(after: openParen)
+        var parenDepth = 1
+        while idx < source.endIndex {
+            let ch = source[idx]
+            if isLineTerminator(ch) { return nil }
+            if ch == "\\" {
+                idx = source.index(after: idx)
+                if idx < source.endIndex { idx = source.index(after: idx) }
+                continue
+            }
+            if ch == "(" {
+                parenDepth += 1
+            } else if ch == ")" {
+                parenDepth -= 1
+                if parenDepth == 0 {
+                    let end = source.index(after: idx)
+                    return NSRange(start..<end, in: source).upperBound
+                }
+            }
+            idx = source.index(after: idx)
+        }
+        return nil
+    }
+
+    private static func clearFormatting(in source: String, selection: NSRange) -> MarkdownEdit {
+        guard !source.isEmpty else {
+            return MarkdownEdit(range: NSRange(location: 0, length: 0), replacement: "", caret: 0)
+        }
+        let ns = source as NSString
+
+        let targetRange: NSRange
+        let stripLinePrefixes: Bool
+        if selection.length == 0 {
+            let fullLine = ns.lineRange(for: selection)
+            var lineText = ns.substring(with: fullLine)
+            var terminatorLen = 0
+            if let last = lineText.last, isLineTerminator(last) {
+                terminatorLen = String(last).utf16.count
+                lineText.removeLast()
+            }
+            targetRange = clamp(NSRange(location: fullLine.location, length: fullLine.length - terminatorLen), in: source)
+            stripLinePrefixes = true
+        } else {
+            let expanded = expandAroundAdjacentInlineMarkers(selection, in: source)
+            let lineStart = ns.lineRange(for: NSRange(location: expanded.location, length: 0)).location
+            targetRange = expanded
+            stripLinePrefixes = (expanded.location == lineStart) || ns.substring(with: expanded).contains(where: isLineTerminator)
+        }
+
+        let slice = ns.substring(with: targetRange)
+        let lines = splitPreservingNewlines(slice)
+        var cleaned = ""
+        cleaned.reserveCapacity(slice.utf8.count)
+        for item in lines {
+            var lineBody = item.content
+            if stripLinePrefixes {
+                lineBody = stripAllBlockPrefixes(lineBody)
+            }
+            cleaned.append(stripInlineMarkdown(String(lineBody)))
+            cleaned.append(contentsOf: item.newline)
+        }
+
+        return MarkdownEdit(
+            range: targetRange,
+            replacement: cleaned,
+            caret: targetRange.location + cleaned.utf16.count
+        )
+    }
+
+    /// Expands a non-empty selection to consume immediately enclosing inline delimiters (`**...|...**`, `==...==`, `[...](url)`, etc.).
+    private static func expandAroundAdjacentInlineMarkers(_ selection: NSRange, in source: String) -> NSRange {
+        let ns = source as NSString
+        // Check if immediately inside `[selection](dest)` or `![selection](dest)`.
+        if selection.location >= 1,
+           ns.character(at: selection.location - 1) == 91, // '['
+           let closeEnd = matchClosingLinkDestination(in: source, afterLabelUTF16End: NSMaxRange(selection)) {
+            let start = (selection.location >= 2 && ns.character(at: selection.location - 2) == 33)
+                ? selection.location - 2
+                : selection.location - 1
+            let candidate = NSRange(location: start, length: closeEnd - start)
+            if source.editorRange(candidate) != nil {
+                return candidate
+            }
+        }
+
+        var current = selection
+        let delimiters = ["***", "___", "**", "__", "~~", "==", "$$", "*", "_", "`", "$"]
+        var didExpand = true
+        while didExpand {
+            didExpand = false
+            for delim in delimiters {
+                let dLen = delim.utf16.count
+                guard current.location >= dLen, NSMaxRange(current) + dLen <= ns.length else { continue }
+                let before = NSRange(location: current.location - dLen, length: dLen)
+                let after = NSRange(location: NSMaxRange(current), length: dLen)
+                if ns.substring(with: before) == delim, ns.substring(with: after) == delim {
+                    let candidate = NSRange(location: before.location, length: current.length + dLen * 2)
+                    if source.editorRange(candidate) != nil {
+                        current = candidate
+                        didExpand = true
+                        break
+                    }
+                }
+            }
+        }
+        return current
+    }
+
+    private static func stripAllBlockPrefixes(_ line: Substring) -> Substring {
+        var rest = line
+        // Strip leading blockquote markers (`> ` or `>`).
+        while true {
+            let trimmedSpaces = rest.drop(while: { $0 == " " || $0 == "\t" })
+            guard trimmedSpaces.first == ">" else { break }
+            var afterQuote = trimmedSpaces.dropFirst()
+            if afterQuote.first == " " || afterQuote.first == "\t" {
+                afterQuote = afterQuote.dropFirst()
+            }
+            rest = afterQuote
+        }
+        let headingStripped = stripHeadingPrefix(rest)
+        if headingStripped.count != rest.count {
+            return headingStripped
+        }
+        let indent = rest.prefix(while: { $0 == " " || $0 == "\t" })
+        let afterIndent = rest.dropFirst(indent.count)
+        let markerLen = listMarkerLength(afterIndent)
+        if markerLen > 0 {
+            return indent + afterIndent.dropFirst(markerLen)
+        }
+        return rest
+    }
+
+    /// Strips inline Markdown links, WikiLinks, code spans, math, highlights, strikethrough, and emphasis while preserving UTF-16 scalars.
+    private static func stripInlineMarkdown(_ input: String) -> String {
+        guard !input.isEmpty else { return input }
+        var current = input
+        // Iteratively peel nested constructs (e.g. `[**bold**](url)` -> `**bold**` -> `bold`) up to a small fixed depth.
+        for _ in 0..<4 {
+            let next = stripInlinePass(current)
+            if next == current { break }
+            current = next
+        }
+        return current
+    }
+
+    private static func stripInlinePass(_ text: String) -> String {
+        var out = ""
+        out.reserveCapacity(text.utf8.count)
+        var idx = text.startIndex
+        let end = text.endIndex
+
+        while idx < end {
+            let ch = text[idx]
+
+            // Backslash escape of ASCII punctuation (`\*` -> `*`).
+            if ch == "\\" {
+                let next = text.index(after: idx)
+                if next < end, text[next].isASCII, text[next].isPunctuation || text[next].isSymbol {
+                    out.append(text[next])
+                    idx = text.index(after: next)
+                    continue
+                }
+            }
+
+            // WikiLink `[[target|alias]]` -> `alias`, `[[target]]` -> `target`.
+            if text[idx...].hasPrefix("[[") {
+                let bodyStart = text.index(idx, offsetBy: 2)
+                if let closeRange = text[bodyStart...].range(of: "]]") {
+                    let inner = text[bodyStart..<closeRange.lowerBound]
+                    if !inner.isEmpty {
+                        if let pipe = inner.firstIndex(of: "|") {
+                            let alias = inner[inner.index(after: pipe)...]
+                            out.append(contentsOf: alias.isEmpty ? inner[..<pipe] : alias)
+                        } else {
+                            out.append(contentsOf: inner)
+                        }
+                        idx = closeRange.upperBound
+                        continue
+                    }
+                }
+            }
+
+            // Image `![alt](src)` or Link `[label](dest)`.
+            if ch == "!" || ch == "[" {
+                let bracketStart: String.Index
+                if ch == "!" {
+                    let afterBang = text.index(after: idx)
+                    bracketStart = (afterBang < end && text[afterBang] == "[") ? afterBang : end
+                } else {
+                    bracketStart = idx
+                }
+                if bracketStart < end,
+                   let parsed = parseLeadingMarkdownLink(in: text, fromBracket: bracketStart) {
+                    out.append(parsed.label)
+                    idx = parsed.end
+                    continue
+                }
+            }
+
+            // Code span `` `...` `` (matching exact backtick run length).
+            if ch == "`" {
+                var runEnd = idx
+                while runEnd < end, text[runEnd] == "`" {
+                    runEnd = text.index(after: runEnd)
+                }
+                let ticks = String(text[idx..<runEnd])
+                if let closeRange = findMatchingTicks(ticks, in: text, from: runEnd) {
+                    let inner = text[runEnd..<closeRange.lowerBound]
+                    out.append(contentsOf: inner)
+                    idx = closeRange.upperBound
+                    continue
+                }
+            }
+
+            // Paired symmetrical inline delimiters (longest first).
+            var matchedDelimiter = false
+            for delim in ["***", "___", "**", "__", "~~", "==", "$$", "*", "_", "$"] {
+                guard text[idx...].hasPrefix(delim) else { continue }
+                // Intraword `_` / `__` (`snake_case_name`) must stay literal.
+                if delim.first == "_", idx > text.startIndex {
+                    let prev = text[text.index(before: idx)]
+                    if prev.isLetter || prev.isNumber { continue }
+                }
+                let bodyStart = text.index(idx, offsetBy: delim.count)
+                guard bodyStart < end,
+                      let closeRange = findClosingDelimiter(delim, in: text, from: bodyStart) else {
+                    continue
+                }
+                let inner = text[bodyStart..<closeRange.lowerBound]
+                guard !inner.isEmpty else { continue }
+                if (delim == "*" || delim == "_" || delim == "$"),
+                   inner.first?.isWhitespace == true || inner.last?.isWhitespace == true {
+                    continue
+                }
+                out.append(contentsOf: inner)
+                idx = closeRange.upperBound
+                matchedDelimiter = true
+                break
+            }
+            if matchedDelimiter { continue }
+
+            out.append(ch)
+            idx = text.index(after: idx)
+        }
+        return out
+    }
+
+    private static func parseLeadingMarkdownLink(
+        in text: String,
+        fromBracket bracketStart: String.Index
+    ) -> (label: String, end: String.Index)? {
+        var idx = text.index(after: bracketStart)
+        var depth = 1
+        var closeBracket: String.Index?
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if ch == "\\" {
+                idx = text.index(after: idx)
+                if idx < text.endIndex { idx = text.index(after: idx) }
+                continue
+            }
+            if ch == "[" {
+                depth += 1
+            } else if ch == "]" {
+                depth -= 1
+                if depth == 0 {
+                    closeBracket = idx
+                    break
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        guard let closeBracket else { return nil }
+        let openParen = text.index(after: closeBracket)
+        guard openParen < text.endIndex, text[openParen] == "(" else { return nil }
+        var pIdx = text.index(after: openParen)
+        var pDepth = 1
+        while pIdx < text.endIndex {
+            let ch = text[pIdx]
+            if ch == "\\" {
+                pIdx = text.index(after: pIdx)
+                if pIdx < text.endIndex { pIdx = text.index(after: pIdx) }
+                continue
+            }
+            if ch == "(" {
+                pDepth += 1
+            } else if ch == ")" {
+                pDepth -= 1
+                if pDepth == 0 {
+                    let label = String(text[text.index(after: bracketStart)..<closeBracket])
+                    return (label, text.index(after: pIdx))
+                }
+            }
+            pIdx = text.index(after: pIdx)
+        }
+        return nil
+    }
+
+    private static func findMatchingTicks(_ ticks: String, in text: String, from start: String.Index) -> Range<String.Index>? {
+        var cursor = start
+        while cursor < text.endIndex {
+            guard text[cursor] == "`" else {
+                cursor = text.index(after: cursor)
+                continue
+            }
+            var runEnd = cursor
+            while runEnd < text.endIndex, text[runEnd] == "`" {
+                runEnd = text.index(after: runEnd)
+            }
+            if text.distance(from: cursor, to: runEnd) == ticks.count {
+                return cursor..<runEnd
+            }
+            cursor = runEnd
+        }
+        return nil
+    }
+
+    private static func findClosingDelimiter(_ delim: String, in text: String, from start: String.Index) -> Range<String.Index>? {
+        let unit = delim.first!
+        var cursor = start
+        while cursor < text.endIndex {
+            if text[cursor] == "\\" {
+                cursor = text.index(after: cursor)
+                if cursor < text.endIndex { cursor = text.index(after: cursor) }
+                continue
+            }
+            if text[cursor...].hasPrefix(delim) {
+                let closeEnd = text.index(cursor, offsetBy: delim.count)
+                // Ensure we don't split a longer run of the same character (e.g. matching `*` against `**`).
+                if closeEnd < text.endIndex, text[closeEnd] == unit {
+                    while cursor < text.endIndex, text[cursor] == unit {
+                        cursor = text.index(after: cursor)
+                    }
+                    continue
+                }
+                if delim.first == "_", closeEnd < text.endIndex {
+                    let next = text[closeEnd]
+                    if next.isLetter || next.isNumber {
+                        cursor = closeEnd
+                        continue
+                    }
+                }
+                return cursor..<closeEnd
+            }
+            cursor = text.index(after: cursor)
+        }
+        return nil
     }
 
     private static func wrapCodeBlock(in source: String, selection: NSRange) -> MarkdownEdit {
