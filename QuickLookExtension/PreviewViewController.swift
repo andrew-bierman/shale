@@ -37,7 +37,7 @@ private final class AdaptivePreviewRootView: NSView {
 @MainActor
 final class PreviewViewController: NSViewController, QLPreviewingController {
     /// How much of a file is shown. More than this would make Finder wait on synchronous SwiftUI layout.
-    static let byteLimit = 128 * 1024
+    nonisolated static let byteLimit = 128 * 1024
 
     struct PreparedPreview: Equatable, Sendable {
         let markdown: String
