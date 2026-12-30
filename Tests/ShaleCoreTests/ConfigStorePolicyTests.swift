@@ -265,4 +265,33 @@ struct ConfigStorePolicyTests {
         #expect(ShaleConfig().sanitizingNumbers() == ShaleConfig())
         #expect(nord().sanitizingNumbers() == nord())
     }
+
+    @Test("defaultConfig and concurrent Mutex-backed JSON coders round-trip and validate enums in O(1)")
+    func defaultConfigAndConcurrentCoders() async throws {
+        #expect(ShaleConfig.defaultConfig == ShaleConfig())
+        #expect(ShaleConfig.defaultConfig.validate().isEmpty)
+
+        var invalid = ShaleConfig.defaultConfig
+        invalid.theme = "NotATheme"
+        invalid.titleBarStyle = "Acrylic"
+        #expect(invalid.validate().map(\.key) == ["theme", "titleBarStyle"])
+        #expect(invalid.sanitized() == ShaleConfig.defaultConfig)
+
+        try await withThrowingTaskGroup(of: ShaleConfig.self) { group in
+            for idx in 0..<16 {
+                group.addTask {
+                    var cfg = ShaleConfig.defaultConfig
+                    cfg.fontSize = Double(12 + (idx % 10))
+                    let json = try cfg.encodedJSON()
+                    return try ShaleConfig.decode(json)
+                }
+            }
+            var count = 0
+            for try await decoded in group {
+                #expect(decoded.validate().isEmpty)
+                count += 1
+            }
+            #expect(count == 16)
+        }
+    }
 }

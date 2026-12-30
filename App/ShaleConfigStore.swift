@@ -126,7 +126,7 @@ final class ShaleConfigStore {
 
     /// Explicit, user-confirmed reset: the one path that overwrites the file whatever it holds.
     func resetToDefaults() {
-        applyToDefaults(ShaleConfig())
+        applyToDefaults(ShaleConfig.defaultConfig)
         if write(currentSettings()) {
             setStatus("Reset to defaults \(Date().formatted(date: .omitted, time: .standard))", isProblem: false)
         }
@@ -251,7 +251,7 @@ final class ShaleConfigStore {
 
     private func readFromDefaults() -> ShaleConfig {
         let d = UserDefaults.standard
-        let defaults = ShaleConfig()
+        let defaults = ShaleConfig.defaultConfig
         return ShaleConfig(
             defaultViewMode: d.string(forKey: ShaleSettingsKeys.defaultViewMode) ?? defaults.defaultViewMode,
             toolbarModeStyle: d.string(forKey: ShaleSettingsKeys.toolbarModeStyle) ?? defaults.toolbarModeStyle,
@@ -285,31 +285,48 @@ final class ShaleConfigStore {
         isApplyingFromFile = true
         defer { isApplyingFromFile = false }
         let d = UserDefaults.standard
-        d.set(c.defaultViewMode, forKey: ShaleSettingsKeys.defaultViewMode)
-        d.set(c.toolbarModeStyle, forKey: ShaleSettingsKeys.toolbarModeStyle)
-        d.set(c.showOutlineByDefault, forKey: ShaleSettingsKeys.showOutlineByDefault)
-        d.set(c.showFormattingBarByDefault, forKey: ShaleSettingsKeys.showFormattingBarByDefault)
-        d.set(c.showWordCountFooter, forKey: ShaleSettingsKeys.showWordCountFooter)
-        d.set(c.theme, forKey: ShaleSettingsKeys.editorTheme)
-        d.set(c.fontSize, forKey: ShaleSettingsKeys.editorFontSize)
-        d.set(c.contentPadding, forKey: ShaleSettingsKeys.contentPadding)
-        d.set(c.readingWidth, forKey: ShaleSettingsKeys.readingWidth)
-        d.set(c.lineSpacing, forKey: ShaleSettingsKeys.lineSpacing)
-        d.set(c.previewStyle, forKey: ShaleSettingsKeys.previewStyle)
-        d.set(c.windowTransparency, forKey: ShaleSettingsKeys.windowTransparency)
-        d.set(c.vibrancyMaterial, forKey: ShaleSettingsKeys.vibrancyMaterial)
-        d.set(c.hideInactiveSyntaxMarkers, forKey: ShaleSettingsKeys.hideInactiveSyntaxMarkers)
-        d.set(c.highlightCodeFencesInline, forKey: ShaleSettingsKeys.highlightCodeFencesInline)
-        d.set(c.showDiagramsDrawerInInline, forKey: ShaleSettingsKeys.showDiagramsDrawerInInline)
-        d.set(c.autoLinkPastedURLs, forKey: ShaleSettingsKeys.autoLinkPastedURLs)
-        d.set(c.externalReloadBehavior, forKey: ShaleSettingsKeys.externalReloadBehavior)
-        d.set(c.floatByDefault, forKey: ShaleSettingsKeys.floatByDefault)
-        d.set(c.translucentWhenFloating, forKey: ShaleSettingsKeys.translucentWhenFloating)
-        d.set(c.hideTitleBar, forKey: ShaleSettingsKeys.hideTitleBar)
-        d.set(c.titleBarStyle, forKey: ShaleSettingsKeys.titleBarStyle)
-        d.set(c.showPinButtonInToolbar, forKey: ShaleSettingsKeys.showPinButtonInToolbar)
-        d.set(c.showSectionCollapseChevrons, forKey: ShaleSettingsKeys.showSectionCollapseChevrons)
-        d.set(c.repairStreamingMarkdown, forKey: ShaleSettingsKeys.repairStreamingMarkdown)
+
+        func setString(_ value: String, forKey key: String) {
+            if (d.object(forKey: key) as? String) != value {
+                d.set(value, forKey: key)
+            }
+        }
+        func setBool(_ value: Bool, forKey key: String) {
+            if (d.object(forKey: key) as? Bool) != value {
+                d.set(value, forKey: key)
+            }
+        }
+        func setDouble(_ value: Double, forKey key: String) {
+            if (d.object(forKey: key) as? Double) != value {
+                d.set(value, forKey: key)
+            }
+        }
+
+        setString(c.defaultViewMode, forKey: ShaleSettingsKeys.defaultViewMode)
+        setString(c.toolbarModeStyle, forKey: ShaleSettingsKeys.toolbarModeStyle)
+        setBool(c.showOutlineByDefault, forKey: ShaleSettingsKeys.showOutlineByDefault)
+        setBool(c.showFormattingBarByDefault, forKey: ShaleSettingsKeys.showFormattingBarByDefault)
+        setBool(c.showWordCountFooter, forKey: ShaleSettingsKeys.showWordCountFooter)
+        setString(c.theme, forKey: ShaleSettingsKeys.editorTheme)
+        setDouble(c.fontSize, forKey: ShaleSettingsKeys.editorFontSize)
+        setDouble(c.contentPadding, forKey: ShaleSettingsKeys.contentPadding)
+        setString(c.readingWidth, forKey: ShaleSettingsKeys.readingWidth)
+        setString(c.lineSpacing, forKey: ShaleSettingsKeys.lineSpacing)
+        setString(c.previewStyle, forKey: ShaleSettingsKeys.previewStyle)
+        setDouble(c.windowTransparency, forKey: ShaleSettingsKeys.windowTransparency)
+        setString(c.vibrancyMaterial, forKey: ShaleSettingsKeys.vibrancyMaterial)
+        setBool(c.hideInactiveSyntaxMarkers, forKey: ShaleSettingsKeys.hideInactiveSyntaxMarkers)
+        setBool(c.highlightCodeFencesInline, forKey: ShaleSettingsKeys.highlightCodeFencesInline)
+        setBool(c.showDiagramsDrawerInInline, forKey: ShaleSettingsKeys.showDiagramsDrawerInInline)
+        setBool(c.autoLinkPastedURLs, forKey: ShaleSettingsKeys.autoLinkPastedURLs)
+        setString(c.externalReloadBehavior, forKey: ShaleSettingsKeys.externalReloadBehavior)
+        setBool(c.floatByDefault, forKey: ShaleSettingsKeys.floatByDefault)
+        setBool(c.translucentWhenFloating, forKey: ShaleSettingsKeys.translucentWhenFloating)
+        setBool(c.hideTitleBar, forKey: ShaleSettingsKeys.hideTitleBar)
+        setString(c.titleBarStyle, forKey: ShaleSettingsKeys.titleBarStyle)
+        setBool(c.showPinButtonInToolbar, forKey: ShaleSettingsKeys.showPinButtonInToolbar)
+        setBool(c.showSectionCollapseChevrons, forKey: ShaleSettingsKeys.showSectionCollapseChevrons)
+        setBool(c.repairStreamingMarkdown, forKey: ShaleSettingsKeys.repairStreamingMarkdown)
     }
 
     private func startWatching() {
