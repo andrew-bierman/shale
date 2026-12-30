@@ -5,7 +5,7 @@ public enum EditorGeometry {
     public static func paragraphs(in text: String, selection: NSRange) -> [NSRange] {
         let source = text as NSString
         let start = min(max(0, selection.location), source.length)
-        let length = min(selection.length, source.length - start)
+        let length = min(max(0, selection.length), source.length - start)
         if start == source.length {
             if text.last?.isNewline == true || source.length == 0 {
                 return [NSRange(location: start, length: 0)]
@@ -28,6 +28,13 @@ public enum EditorGeometry {
         lineMidpoint: CGFloat, viewportHeight: CGFloat, topInset: CGFloat,
         bottomInset: CGFloat, contentHeight: CGFloat
     ) -> CGFloat {
+        guard lineMidpoint.isFinite,
+              viewportHeight.isFinite,
+              topInset.isFinite,
+              bottomInset.isFinite,
+              contentHeight.isFinite else {
+            return 0
+        }
         let usableHeight = max(0, viewportHeight - topInset - bottomInset)
         let desired = lineMidpoint - topInset - usableHeight / 2
         return min(max(desired, -topInset), max(-topInset, contentHeight - viewportHeight + bottomInset))
