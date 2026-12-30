@@ -159,76 +159,115 @@ public enum InlineMarkdownStyler {
 
     private static func parseDocument(_ source: String) -> CachedDocument {
         let totalUTF16 = source.utf16.count
-        let lines = WritingSourceLine.read(source)
         var runs: [InlineStyleRun] = []
         var syntaxLines: [CachedSyntaxLine] = []
 
-        var lineIndex = 0
-        while lineIndex < lines.count {
-            let line = lines[lineIndex]
-            let lineUTF16Length = line.text.utf16.count
-            guard lineUTF16Length > 0 else {
-                lineIndex += 1
-                continue
-            }
-            let lineRange = NSRange(location: line.location, length: lineUTF16Length)
-
-            if line.isFenced {
-                runs.append(InlineStyleRun(range: lineRange, kind: .codeFence))
-                lineIndex += 1
-                continue
-            }
-
-            if lineIndex + 1 < lines.count,
-               !lines[lineIndex + 1].isFenced,
-               isTablePipeRow(line.text),
-               isTableDelimiterLine(lines[lineIndex + 1].text) {
-                runs.append(InlineStyleRun(range: lineRange, kind: .tableHeader))
-                appendPipeRuns(in: line.text, baseLocation: line.location, into: &runs)
-
-                let delim = lines[lineIndex + 1]
-                let delimRange = NSRange(location: delim.location, length: delim.text.utf16.count)
-                runs.append(InlineStyleRun(range: delimRange, kind: .tableDelimiter))
-                appendPipeRuns(in: delim.text, baseLocation: delim.location, into: &runs)
-
-                lineIndex += 2
-                while lineIndex < lines.count, !lines[lineIndex].isFenced, isTablePipeRow(lines[lineIndex].text) {
-                    let row = lines[lineIndex]
-                    let rowRange = NSRange(location: row.location, length: row.text.utf16.count)
-                    runs.append(InlineStyleRun(range: rowRange, kind: .tableRow))
-                    appendPipeRuns(in: row.text, baseLocation: row.location, into: &runs)
-                    lineIndex += 1
-                }
-                continue
-            }
-
-            let lineRuns = cachedRelativeLineRuns(for: line.text, utf16Length: lineUTF16Length)
-            if !lineRuns.runs.isEmpty {
-                let runStart = runs.count
-                if line.location == 0 {
-                    runs.append(contentsOf: lineRuns.runs)
-                } else {
-                    runs.reserveCapacity(runs.count + lineRuns.runs.count)
-                    for run in lineRuns.runs {
-                        runs.append(InlineStyleRun(
-                            range: NSRange(location: line.location + run.range.location, length: run.range.length),
-                            kind: run.kind
-                        ))
-                    }
-                }
-                if lineRuns.hasSyntaxMarkers {
-                    syntaxLines.append(CachedSyntaxLine(
-                        location: line.location,
-                        end: line.location + lineUTF16Length,
-                        runRange: runStart..<runs.count
+        func emitStyledLine(_ content: Substring, location: Int, utf16Length: Int) {
+            guard mayProduceLineRuns(content) else { return }
+            let lineText = String(content)
+            let lineRuns = cachedRelativeLineRuns(for: lineText, utf16Length: utf16Length)
+            guard !lineRuns.runs.isEmpty else { return }
+            let runStart = runs.count
+            if location == 0 {
+                runs.append(contentsOf: lineRuns.runs)
+            } else {
+                runs.reserveCapacity(runs.count + lineRuns.runs.count)
+                for run in lineRuns.runs {
+                    runs.append(InlineStyleRun(
+                        range: NSRange(location: location + run.range.location, length: run.range.length),
+                        kind: run.kind
                     ))
                 }
             }
+            if lineRuns.hasSyntaxMarkers {
+                syntaxLines.append(CachedSyntaxLine(
+                    location: location,
+                    end: location + utf16Length,
+                    runRange: runStart..<runs.count
+                ))
+            }
+        }
 
-            lineIndex += 1
+        var pendingPipeLine: (content: Substring, location: Int, utf16Length: Int)?
+        var inTableBody = false
+
+        WritingSourceLine.forEach(in: source) { content, location, _, isFenced in
+            let utf16Length = content.utf16.count
+
+            if let pending = pendingPipeLine {
+                pendingPipeLine = nil
+                if !isFenced, utf16Length > 0, isTableDelimiterLine(content) {
+                    runs.append(InlineStyleRun(
+                        range: NSRange(location: pending.location, length: pending.utf16Length),
+                        kind: .tableHeader
+                    ))
+                    appendPipeRuns(in: pending.content, baseLocation: pending.location, into: &runs)
+
+                    runs.append(InlineStyleRun(
+                        range: NSRange(location: location, length: utf16Length),
+                        kind: .tableDelimiter
+                    ))
+                    appendPipeRuns(in: content, baseLocation: location, into: &runs)
+                    inTableBody = true
+                    return true
+                }
+                emitStyledLine(pending.content, location: pending.location, utf16Length: pending.utf16Length)
+            }
+
+            if inTableBody {
+                if !isFenced, utf16Length > 0, isTablePipeRow(content) {
+                    runs.append(InlineStyleRun(
+                        range: NSRange(location: location, length: utf16Length),
+                        kind: .tableRow
+                    ))
+                    appendPipeRuns(in: content, baseLocation: location, into: &runs)
+                    return true
+                }
+                inTableBody = false
+            }
+
+            guard utf16Length > 0 else { return true }
+
+            if isFenced {
+                runs.append(InlineStyleRun(
+                    range: NSRange(location: location, length: utf16Length),
+                    kind: .codeFence
+                ))
+                return true
+            }
+
+            if isTablePipeRow(content) {
+                pendingPipeLine = (content, location, utf16Length)
+                return true
+            }
+
+            emitStyledLine(content, location: location, utf16Length: utf16Length)
+            return true
+        }
+
+        if let pending = pendingPipeLine {
+            emitStyledLine(pending.content, location: pending.location, utf16Length: pending.utf16Length)
         }
 
         return CachedDocument(totalUTF16: totalUTF16, runs: runs, syntaxLines: syntaxLines)
+    }
+
+    /// Zero-allocation `Substring` prefilter skipping `String` materialization and `NSCache` bridging
+    /// on plain prose lines that carry neither block-prefix syntax nor inline delimiter pairs.
+    private static func mayProduceLineRuns(_ content: Substring) -> Bool {
+        let utf8 = content.utf8
+        var idx = utf8.startIndex
+        while idx < utf8.endIndex && (utf8[idx] == 0x20 || utf8[idx] == 0x09) {
+            idx = utf8.index(after: idx)
+        }
+        guard idx < utf8.endIndex else { return false }
+        switch utf8[idx] {
+        case UInt8(ascii: "#"), UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "_"),
+             UInt8(ascii: ">"), UInt8(ascii: "+"), UInt8(ascii: "0")...UInt8(ascii: "9"):
+            return true
+        default:
+            return scanInlineSyntaxFlags(in: utf8).hasAny
+        }
     }
 
     private static func applyActiveSelection(
@@ -428,41 +467,57 @@ public enum InlineMarkdownStyler {
         if let cached = codeFenceCache.value(forKey: source) {
             return cached
         }
-        let lines = WritingSourceLine.read(source)
         var blocks: [InlineCodeFenceBlock] = []
-        var i = 0
-        while i < lines.count {
-            let line = lines[i]
-            guard line.isFenced, let open = parseFenceOpener(line.text) else {
-                i += 1
-                continue
+        var activeFence: (marker: Character, count: Int, language: String?)?
+        var firstBodyLocation: Int?
+        var lastBodyEnd = 0
+
+        func flushActiveBlock() {
+            defer {
+                activeFence = nil
+                firstBodyLocation = nil
+                lastBodyEnd = 0
             }
-            var j = i + 1
-            var bodyLines: [WritingSourceLine] = []
-            while j < lines.count, lines[j].isFenced {
-                if isFenceCloser(lines[j].text, marker: open.marker, minCount: open.count) {
-                    break
-                }
-                bodyLines.append(lines[j])
-                j += 1
-            }
-            if !bodyLines.isEmpty, let first = bodyLines.first, let last = bodyLines.last {
-                let start = first.location
-                let end = last.end
-                let length = max(0, end - start)
-                if length > 0 {
-                    let bodyRange = NSRange(location: start, length: length)
-                    let bodyText = Range(bodyRange, in: source).map { String(source[$0]) }
-                        ?? (source as NSString).substring(with: bodyRange)
-                    blocks.append(InlineCodeFenceBlock(
-                        language: open.language,
-                        bodyRange: bodyRange,
-                        source: bodyText
-                    ))
-                }
-            }
-            i = j + 1
+            guard let open = activeFence, let start = firstBodyLocation else { return }
+            let length = max(0, lastBodyEnd - start)
+            guard length > 0 else { return }
+            let bodyRange = NSRange(location: start, length: length)
+            let bodyText = Range(bodyRange, in: source).map { String(source[$0]) }
+                ?? (source as NSString).substring(with: bodyRange)
+            blocks.append(InlineCodeFenceBlock(
+                language: open.language,
+                bodyRange: bodyRange,
+                source: bodyText
+            ))
         }
+
+        WritingSourceLine.forEach(in: source) { content, location, _, isFenced in
+            guard isFenced else {
+                if activeFence != nil {
+                    flushActiveBlock()
+                }
+                return true
+            }
+            if let open = activeFence {
+                if isFenceCloser(content, marker: open.marker, minCount: open.count) {
+                    flushActiveBlock()
+                } else {
+                    if firstBodyLocation == nil {
+                        firstBodyLocation = location
+                    }
+                    lastBodyEnd = location + content.utf16.count
+                }
+            } else if let open = parseFenceOpener(content) {
+                activeFence = open
+                firstBodyLocation = nil
+                lastBodyEnd = 0
+            }
+            return true
+        }
+        if activeFence != nil {
+            flushActiveBlock()
+        }
+
         let cost = source.utf8.count + blocks.count * 64
         codeFenceCache.setValue(blocks, forKey: source, cost: cost)
         return blocks
@@ -976,7 +1031,7 @@ public enum InlineMarkdownStyler {
         return NSRange(location: base + local.location, length: local.length)
     }
 
-    private static func isTablePipeRow(_ line: String) -> Bool {
+    private static func isTablePipeRow(_ line: Substring) -> Bool {
         // `|` (0x7C) is 7-bit ASCII and cannot appear inside multi-byte UTF-8 sequences.
         if let hit = line.utf8.withContiguousStorageIfAvailable({ $0.contains(0x7C) }) {
             return hit
@@ -984,7 +1039,7 @@ public enum InlineMarkdownStyler {
         return line.utf8.contains(0x7C)
     }
 
-    private static func isTableDelimiterLine(_ line: String) -> Bool {
+    private static func isTableDelimiterLine(_ line: Substring) -> Bool {
         if let asciiResult = line.utf8.withContiguousStorageIfAvailable({ isASCIITableDelimiterLine($0) }),
            let resolved = asciiResult {
             return resolved
@@ -1047,7 +1102,7 @@ public enum InlineMarkdownStyler {
         return sawPipe && cellCount > 0
     }
 
-    private static func isUnicodeTableDelimiterLine(_ line: String) -> Bool {
+    private static func isUnicodeTableDelimiterLine(_ line: Substring) -> Bool {
         guard line.utf8.contains(UInt8(ascii: "|")), line.utf8.contains(UInt8(ascii: "-")) else {
             return false
         }
@@ -1063,28 +1118,35 @@ public enum InlineMarkdownStyler {
         }
     }
 
-    private static func appendPipeRuns(in line: String, baseLocation: Int, into runs: inout [InlineStyleRun]) {
+    private static func appendPipeRuns(in line: Substring, baseLocation: Int, into runs: inout [InlineStyleRun]) {
         var idx = line.startIndex
+        var utf16Offset = 0
         while idx < line.endIndex {
-            if line[idx] == "|", !line.isMarkdownEscaped(at: idx) {
-                let next = line.index(after: idx)
-                runs.append(InlineStyleRun(range: utf16Range(idx..<next, in: line, base: baseLocation), kind: .tablePipe))
+            let ch = line[idx]
+            let chLen = ch.utf16.count
+            if ch == "|", !line.base.isMarkdownEscaped(at: idx) {
+                runs.append(InlineStyleRun(
+                    range: NSRange(location: baseLocation + utf16Offset, length: chLen),
+                    kind: .tablePipe
+                ))
             }
+            utf16Offset += chLen
             idx = line.index(after: idx)
         }
     }
 
-    private static func parseFenceOpener(_ line: String) -> (marker: Character, count: Int, language: String?)? {
+    private static func parseFenceOpener(_ line: Substring) -> (marker: Character, count: Int, language: String?)? {
         let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
         guard let marker = trimmed.first, marker == "`" || marker == "~" else { return nil }
         let run = trimmed.prefix(while: { $0 == marker })
         guard run.count >= 3 else { return nil }
-        let rest = String(trimmed.dropFirst(run.count)).trimmingCharacters(in: .whitespaces)
-        let lang = rest.split(whereSeparator: \.isWhitespace).first.map(String.init)
+        let rest = trimmed.dropFirst(run.count).drop(while: { $0.isWhitespace })
+        let langSlice = rest.prefix(while: { !$0.isWhitespace })
+        let lang = langSlice.isEmpty ? nil : String(langSlice)
         return (marker, run.count, lang)
     }
 
-    private static func isFenceCloser(_ line: String, marker: Character, minCount: Int) -> Bool {
+    private static func isFenceCloser(_ line: Substring, marker: Character, minCount: Int) -> Bool {
         let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
         guard trimmed.first == marker else { return false }
         let run = trimmed.prefix(while: { $0 == marker })
