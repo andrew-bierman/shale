@@ -37,7 +37,46 @@ public struct FoldableRegion: Identifiable, Equatable, Sendable {
 
 /// Computes non-destructive heading and fenced code-block fold regions for Markdown source.
 public enum EditorFolding {
+    private final class CachedRegions: NSObject {
+        let regions: [FoldableRegion]
+        init(_ regions: [FoldableRegion]) {
+            self.regions = regions
+        }
+    }
+
+    private final class CacheBox: @unchecked Sendable {
+        let cache: NSCache<NSString, CachedRegions> = {
+            let cache = NSCache<NSString, CachedRegions>()
+            cache.countLimit = 64
+            cache.totalCostLimit = 4 * 1024 * 1024
+            return cache
+        }()
+    }
+
+    private static let sharedCache = CacheBox()
+
+    /// Fast zero-allocation UTF-8 prefilter: foldable regions only start with `#`, `` ` ``, or `~`.
+    private static func containsFoldableStarter(_ markdown: String) -> Bool {
+        for byte in markdown.utf8 {
+            if byte == 0x23 || byte == 0x60 || byte == 0x7E {
+                return true
+            }
+        }
+        return false
+    }
+
     public static func regions(in markdown: String) -> [FoldableRegion] {
+        guard !markdown.isEmpty, containsFoldableStarter(markdown) else { return [] }
+        let key = markdown as NSString
+        if let cached = sharedCache.cache.object(forKey: key) {
+            return cached.regions
+        }
+        let computed = computeRegions(in: markdown)
+        sharedCache.cache.setObject(CachedRegions(computed), forKey: key, cost: markdown.utf8.count)
+        return computed
+    }
+
+    private static func computeRegions(in markdown: String) -> [FoldableRegion] {
         let lines = utf16LineInfos(in: markdown)
         guard !lines.isEmpty else { return [] }
 
@@ -155,6 +194,7 @@ public enum EditorFolding {
     /// dropped, because it can no longer be told apart.
     public static func remapStartLines(_ folded: Set<Int>, from old: String, to new: String) -> Set<Int> {
         guard !folded.isEmpty else { return folded }
+        if old.utf8.elementsEqual(new.utf8) { return folded }
         let oldLines = utf16LineInfos(in: old)
         let newLines = utf16LineInfos(in: new)
         let shared = min(oldLines.count, newLines.count)

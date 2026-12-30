@@ -38,81 +38,145 @@ public enum MarkdownHTMLRenderer {
         private var nextHeadingSuffix: [String: Int] = [:]
 
         mutating func renderBlocks(_ blocks: [MarkdownExportDocument.Block]) -> String {
-            blocks.map { renderBlock($0) }.joined(separator: "\n")
+            var output = ""
+            appendBlocks(blocks, to: &output)
+            return output
         }
 
-        private mutating func renderBlock(_ block: MarkdownExportDocument.Block) -> String {
+        private mutating func appendBlocks(_ blocks: [MarkdownExportDocument.Block], to output: inout String) {
+            for (index, block) in blocks.enumerated() {
+                if index > 0 { output.append("\n") }
+                appendBlock(block, to: &output)
+            }
+        }
+
+        private mutating func appendBlock(_ block: MarkdownExportDocument.Block, to output: inout String) {
             switch block {
             case let .heading(level, content):
                 let id = headingID(for: content)
-                return "<h\(level) id=\"\(escape(id))\">\(renderInline(content))</h\(level)>"
+                output.append("<h")
+                output.append(String(level))
+                output.append(" id=\"")
+                appendEscaped(id, to: &output)
+                output.append("\">")
+                appendInline(content, to: &output)
+                output.append("</h")
+                output.append(String(level))
+                output.append(">")
             case let .paragraph(content):
-                return "<p>\(renderInline(content))</p>"
+                output.append("<p>")
+                appendInline(content, to: &output)
+                output.append("</p>")
             case let .unorderedList(items):
-                return "<ul>\n\(renderItems(items))\n</ul>"
+                output.append("<ul>\n")
+                appendItems(items, to: &output)
+                output.append("\n</ul>")
             case let .orderedList(start, items):
-                let ordinal = start == 1 ? "" : " start=\"\(start)\""
-                return "<ol\(ordinal)>\n\(renderItems(items))\n</ol>"
-            case let .codeBlock(language, code):
-                let source = "<pre><code>\(escape(code))</code></pre>"
-                guard MarkdownExportDocument.isMermaid(language) else { return source }
-                return "<figure>\n<figcaption>Mermaid diagram source</figcaption>\n\(source)\n</figure>"
-            case let .blockQuote(blocks):
-                return "<blockquote>\n\(renderBlocks(blocks))\n</blockquote>"
-            case let .alert(kind, blocks):
-                let title = "<p><strong>\(kind.displayTitle)</strong></p>"
-                return "<blockquote class=\"alert\">\n\(title)\n\(renderBlocks(blocks))\n</blockquote>"
-            case .thematicBreak:
-                return "<hr>"
-            case let .rawHTML(html):
-                return "<pre><code>\(escape(html))</code></pre>"
-            case let .table(alignments, header, rows):
-                var lines = ["<table>", "<thead>", renderRow(header, tag: "th", alignments: alignments), "</thead>"]
-                if !rows.isEmpty {
-                    lines.append("<tbody>")
-                    lines.append(contentsOf: rows.map { renderRow($0, tag: "td", alignments: alignments) })
-                    lines.append("</tbody>")
+                if start == 1 {
+                    output.append("<ol>\n")
+                } else {
+                    output.append("<ol start=\"")
+                    output.append(String(start))
+                    output.append("\">\n")
                 }
-                lines.append("</table>")
-                return lines.joined(separator: "\n")
+                appendItems(items, to: &output)
+                output.append("\n</ol>")
+            case let .codeBlock(language, code):
+                if MarkdownExportDocument.isMermaid(language) {
+                    output.append("<figure>\n<figcaption>Mermaid diagram source</figcaption>\n<pre><code>")
+                    appendEscaped(code, to: &output)
+                    output.append("</code></pre>\n</figure>")
+                } else {
+                    output.append("<pre><code>")
+                    appendEscaped(code, to: &output)
+                    output.append("</code></pre>")
+                }
+            case let .blockQuote(blocks):
+                output.append("<blockquote>\n")
+                appendBlocks(blocks, to: &output)
+                output.append("\n</blockquote>")
+            case let .alert(kind, blocks):
+                output.append("<blockquote class=\"alert\">\n<p><strong>")
+                output.append(kind.displayTitle)
+                output.append("</strong></p>\n")
+                appendBlocks(blocks, to: &output)
+                output.append("\n</blockquote>")
+            case .thematicBreak:
+                output.append("<hr>")
+            case let .rawHTML(html):
+                output.append("<pre><code>")
+                appendEscaped(html, to: &output)
+                output.append("</code></pre>")
+            case let .table(alignments, header, rows):
+                output.append("<table>\n<thead>\n")
+                appendRow(header, tag: "th", alignments: alignments, to: &output)
+                output.append("\n</thead>")
+                if !rows.isEmpty {
+                    output.append("\n<tbody>")
+                    for row in rows {
+                        output.append("\n")
+                        appendRow(row, tag: "td", alignments: alignments, to: &output)
+                    }
+                    output.append("\n</tbody>")
+                }
+                output.append("\n</table>")
             }
         }
 
-        private func renderRow(
+        private func appendRow(
             _ cells: [[MarkdownExportDocument.Inline]],
             tag: String,
-            alignments: [MarkdownExportDocument.ColumnAlignment?]
-        ) -> String {
-            var row = "<tr>"
+            alignments: [MarkdownExportDocument.ColumnAlignment?],
+            to output: inout String
+        ) {
+            output.append("<tr>")
             for (index, cell) in cells.enumerated() {
-                var style = ""
+                output.append("<")
+                output.append(tag)
                 if index < alignments.count, let alignment = alignments[index] {
                     switch alignment {
-                    case .left: style = " style=\"text-align: left\""
-                    case .center: style = " style=\"text-align: center\""
-                    case .right: style = " style=\"text-align: right\""
+                    case .left: output.append(" style=\"text-align: left\"")
+                    case .center: output.append(" style=\"text-align: center\"")
+                    case .right: output.append(" style=\"text-align: right\"")
                     }
                 }
-                row += "<\(tag)\(style)>\(renderInline(cell))</\(tag)>"
+                output.append(">")
+                appendInline(cell, to: &output)
+                output.append("</")
+                output.append(tag)
+                output.append(">")
             }
-            return row + "</tr>"
+            output.append("</tr>")
         }
 
-        private mutating func renderItems(_ items: [MarkdownExportDocument.Item]) -> String {
-            items.map { item in
+        private mutating func appendItems(_ items: [MarkdownExportDocument.Item], to output: inout String) {
+            for (index, item) in items.enumerated() {
+                if index > 0 { output.append("\n") }
                 let marker = item.isChecked.map { $0 ? "[x] " : "[ ] " } ?? ""
                 // Keep the task marker on the same line as the item's first paragraph.
                 if !marker.isEmpty, case let .paragraph(content)? = item.blocks.first {
-                    let first = "<p>\(marker)\(renderInline(content))</p>"
-                    let rest = Array(item.blocks.dropFirst())
-                    return rest.isEmpty ? "<li>\(first)</li>" : "<li>\(first)\n\(renderBlocks(rest))</li>"
+                    output.append("<li><p>")
+                    output.append(marker)
+                    appendInline(content, to: &output)
+                    output.append("</p>")
+                    if item.blocks.count > 1 {
+                        output.append("\n")
+                        appendBlocks(Array(item.blocks.dropFirst()), to: &output)
+                    }
+                    output.append("</li>")
+                } else {
+                    output.append("<li>")
+                    output.append(marker)
+                    appendBlocks(item.blocks, to: &output)
+                    output.append("</li>")
                 }
-                return "<li>\(marker)\(renderBlocks(item.blocks))</li>"
-            }.joined(separator: "\n")
+            }
         }
 
         private mutating func headingID(for content: [MarkdownExportDocument.Inline]) -> String {
-            let slug = OutlineParser.slugify(content.map(plainText).joined())
+            var plain = ""
+            appendPlainText(content, to: &plain)
+            let slug = OutlineParser.slugify(plain)
             let base = slug.isEmpty ? "heading" : slug
             if headingIDs.insert(base).inserted {
                 return base
@@ -130,41 +194,57 @@ public enum MarkdownHTMLRenderer {
         }
     }
 
-    private static func renderInline(_ content: [MarkdownExportDocument.Inline]) -> String {
-        content.map { inline in
+    private static func appendInline(_ content: [MarkdownExportDocument.Inline], to output: inout String) {
+        for inline in content {
             switch inline {
             case let .text(text), let .rawHTML(text):
-                return escape(text)
+                appendEscaped(text, to: &output)
             case let .image(alt, _):
-                return escape(alt)
+                appendEscaped(alt, to: &output)
             case let .emphasis(children):
-                return "<em>\(renderInline(children))</em>"
+                output.append("<em>")
+                appendInline(children, to: &output)
+                output.append("</em>")
             case let .strong(children):
-                return "<strong>\(renderInline(children))</strong>"
+                output.append("<strong>")
+                appendInline(children, to: &output)
+                output.append("</strong>")
             case let .strikethrough(children):
-                return "<del>\(renderInline(children))</del>"
+                output.append("<del>")
+                appendInline(children, to: &output)
+                output.append("</del>")
             case let .link(destination, children):
-                let label = renderInline(children)
-                guard let href = safeDestination(destination) else { return label }
-                return "<a href=\"\(escape(href))\">\(label)</a>"
+                if let href = safeDestination(destination) {
+                    output.append("<a href=\"")
+                    appendEscaped(href, to: &output)
+                    output.append("\">")
+                    appendInline(children, to: &output)
+                    output.append("</a>")
+                } else {
+                    appendInline(children, to: &output)
+                }
             case let .code(code):
-                return "<code>\(escape(code))</code>"
+                output.append("<code>")
+                appendEscaped(code, to: &output)
+                output.append("</code>")
             case .softBreak:
-                return "\n"
+                output.append("\n")
             case .lineBreak:
-                return "<br>\n"
+                output.append("<br>\n")
             }
-        }.joined()
+        }
     }
 
-    private static func plainText(_ inline: MarkdownExportDocument.Inline) -> String {
-        switch inline {
-        case let .text(text), let .rawHTML(text), let .image(text, _), let .code(text):
-            return text
-        case let .emphasis(children), let .strong(children), let .strikethrough(children), let .link(_, children):
-            return children.map(plainText).joined()
-        case .softBreak, .lineBreak:
-            return " "
+    private static func appendPlainText(_ content: [MarkdownExportDocument.Inline], to output: inout String) {
+        for inline in content {
+            switch inline {
+            case let .text(text), let .rawHTML(text), let .image(text, _), let .code(text):
+                output.append(text)
+            case let .emphasis(children), let .strong(children), let .strikethrough(children), let .link(_, children):
+                appendPlainText(children, to: &output)
+            case .softBreak, .lineBreak:
+                output.append(" ")
+            }
         }
     }
 
@@ -189,11 +269,51 @@ public enum MarkdownHTMLRenderer {
         return destination
     }
 
+    /// Single-pass UTF-8 HTML escaper with a zero-allocation fast path when no special characters appear.
     private static func escape(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "'", with: "&#39;")
+        var needsEscape = false
+        for byte in text.utf8 {
+            if byte == 0x26 || byte == 0x3C || byte == 0x3E || byte == 0x22 || byte == 0x27 {
+                needsEscape = true
+                break
+            }
+        }
+        guard needsEscape else { return text }
+        var output = ""
+        output.reserveCapacity(text.utf8.count + 16)
+        appendEscaped(text, to: &output)
+        return output
+    }
+
+    private static func appendEscaped(_ text: String, to output: inout String) {
+        let utf8 = text.utf8
+        var sliceStart = utf8.startIndex
+        var index = sliceStart
+        while index < utf8.endIndex {
+            let entity: String?
+            switch utf8[index] {
+            case 0x26: entity = "&amp;"
+            case 0x3C: entity = "&lt;"
+            case 0x3E: entity = "&gt;"
+            case 0x22: entity = "&quot;"
+            case 0x27: entity = "&#39;"
+            default: entity = nil
+            }
+            if let entity {
+                if sliceStart < index {
+                    output.append(contentsOf: text[sliceStart..<index])
+                }
+                output.append(entity)
+                index = utf8.index(after: index)
+                sliceStart = index
+            } else {
+                index = utf8.index(after: index)
+            }
+        }
+        if sliceStart == utf8.startIndex {
+            output.append(text)
+        } else if sliceStart < utf8.endIndex {
+            output.append(contentsOf: text[sliceStart..<utf8.endIndex])
+        }
     }
 }

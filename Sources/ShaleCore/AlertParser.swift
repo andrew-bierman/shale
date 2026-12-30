@@ -50,8 +50,51 @@ public struct GitHubAlert: Identifiable, Hashable, Sendable {
 
 /// Parses GitHub-style callout alerts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`).
 public enum AlertParser {
+    private final class CachedAlerts: NSObject {
+        let alerts: [GitHubAlert]
+        init(_ alerts: [GitHubAlert]) {
+            self.alerts = alerts
+        }
+    }
+
+    private final class CacheBox: @unchecked Sendable {
+        let cache: NSCache<NSString, CachedAlerts> = {
+            let cache = NSCache<NSString, CachedAlerts>()
+            cache.countLimit = 64
+            cache.totalCostLimit = 4 * 1024 * 1024
+            return cache
+        }()
+    }
+
+    private static let sharedCache = CacheBox()
+
+    /// Fast zero-allocation UTF-8 prefilter checking whether `[!` appears anywhere in the source.
+    private static func containsAlertMarker(_ markdown: String) -> Bool {
+        var sawBracket = false
+        for byte in markdown.utf8 {
+            if sawBracket {
+                if byte == 0x21 { return true } // '!'
+                sawBracket = (byte == 0x5B)     // '['
+            } else if byte == 0x5B {
+                sawBracket = true
+            }
+        }
+        return false
+    }
+
     /// Extracts all GitHub-style blockquote alerts from Markdown text.
     public static func parse(_ markdown: String) -> [GitHubAlert] {
+        guard !markdown.isEmpty, containsAlertMarker(markdown) else { return [] }
+        let key = markdown as NSString
+        if let cached = sharedCache.cache.object(forKey: key) {
+            return cached.alerts
+        }
+        let parsed = parseUncached(markdown)
+        sharedCache.cache.setObject(CachedAlerts(parsed), forKey: key, cost: markdown.utf8.count)
+        return parsed
+    }
+
+    private static func parseUncached(_ markdown: String) -> [GitHubAlert] {
         var alerts: [GitHubAlert] = []
         // CRLF is one Swift Character, so split on encoded line feeds instead.
         let lines = MarkdownSourceLine.split(markdown).map(\.content)
