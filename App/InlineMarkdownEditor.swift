@@ -646,25 +646,24 @@ final class InlineMacTextView: NSTextView {
         let appearance: CodeFenceHighlighter.Appearance = isDark ? .dark : .light
         let highlighter = self.highlighter
         highlightTask = Task { @MainActor [weak self] in
-            var results: [(NSRange, AttributedString)] = []
-            for block in blocks {
-                guard !Task.isCancelled else { return }
-                let res = await highlighter.highlight(block.source, fenceTag: block.language, appearance: appearance)
-                if let styled = res.styledText {
-                    results.append((block.bodyRange, styled))
-                }
-            }
-            guard !Task.isCancelled, let self, self.string == source, !self.hasMarkedText(),
+            let results = await highlightCodeFenceBlocks(blocks, using: highlighter, appearance: appearance)
+            guard !Task.isCancelled, !results.isEmpty,
+                  let self, self.string == source, !self.hasMarkedText(),
                   let storage = self.textStorage else { return }
+            let foldedBodyRanges: [NSRange] = self.foldedStartLines.isEmpty
+                ? []
+                : EditorFolding.regions(in: source).compactMap {
+                    self.foldedStartLines.contains($0.startLine) ? $0.bodyRange : nil
+                }
             self.isApplyingStyling = true
             defer { self.isApplyingStyling = false }
             storage.beginEditing()
             for (bodyRange, styled) in results {
-                guard bodyRange.location >= 0, NSMaxRange(bodyRange) <= storage.length, !self.isRangeFolded(bodyRange, in: source) else { continue }
+                let isFolded = foldedBodyRanges.contains { NSIntersectionRange($0, bodyRange).length > 0 }
+                guard bodyRange.location >= 0, NSMaxRange(bodyRange) <= storage.length, !isFolded else { continue }
                 var utf16Offset = bodyRange.location
                 for run in styled.runs {
-                    let slice = String(styled[run.range].characters)
-                    let len = slice.utf16.count
+                    let len = styled[run.range].characters.reduce(0) { $0 + $1.utf16.count }
                     guard len > 0, utf16Offset + len <= NSMaxRange(bodyRange) else {
                         utf16Offset += len
                         continue
@@ -1027,15 +1026,9 @@ final class InlineMobileTextView: UITextView {
         let appearance: CodeFenceHighlighter.Appearance = isDark ? .dark : .light
         let highlighter = self.highlighter
         highlightTask = Task { @MainActor [weak self] in
-            var results: [(NSRange, AttributedString)] = []
-            for block in blocks {
-                guard !Task.isCancelled else { return }
-                let res = await highlighter.highlight(block.source, fenceTag: block.language, appearance: appearance)
-                if let styled = res.styledText {
-                    results.append((block.bodyRange, styled))
-                }
-            }
-            guard !Task.isCancelled, let self, self.text == source, self.markedTextRange == nil else { return }
+            let results = await highlightCodeFenceBlocks(blocks, using: highlighter, appearance: appearance)
+            guard !Task.isCancelled, !results.isEmpty,
+                  let self, self.text == source, self.markedTextRange == nil else { return }
             self.isApplyingStyling = true
             defer { self.isApplyingStyling = false }
             self.textStorage.beginEditing()
@@ -1043,8 +1036,7 @@ final class InlineMobileTextView: UITextView {
                 guard bodyRange.location >= 0, NSMaxRange(bodyRange) <= self.textStorage.length else { continue }
                 var utf16Offset = bodyRange.location
                 for run in styled.runs {
-                    let slice = String(styled[run.range].characters)
-                    let len = slice.utf16.count
+                    let len = styled[run.range].characters.reduce(0) { $0 + $1.utf16.count }
                     guard len > 0, utf16Offset + len <= NSMaxRange(bodyRange) else {
                         utf16Offset += len
                         continue
@@ -1075,3 +1067,42 @@ final class InlineMobileTextView: UITextView {
     }
 }
 #endif
+
+private func highlightCodeFenceBlocks(
+    _ blocks: [InlineCodeFenceBlock],
+    using highlighter: CodeFenceHighlighter,
+    appearance: CodeFenceHighlighter.Appearance
+) async -> [(NSRange, AttributedString)] {
+    if blocks.count == 1 {
+        let block = blocks[0]
+        guard !Task.isCancelled,
+              let styled = await highlighter.highlight(
+                  block.source,
+                  fenceTag: block.language,
+                  appearance: appearance
+              ).styledText else { return [] }
+        return [(block.bodyRange, styled)]
+    }
+
+    return await withTaskGroup(of: (Int, NSRange, AttributedString?).self) { group in
+        for (index, block) in blocks.enumerated() {
+            group.addTask {
+                guard !Task.isCancelled else { return (index, block.bodyRange, nil) }
+                let result = await highlighter.highlight(
+                    block.source,
+                    fenceTag: block.language,
+                    appearance: appearance
+                )
+                return (index, block.bodyRange, result.styledText)
+            }
+        }
+
+        var ordered = [(NSRange, AttributedString)?](repeating: nil, count: blocks.count)
+        for await (index, range, styled) in group {
+            if let styled {
+                ordered[index] = (range, styled)
+            }
+        }
+        return ordered.compactMap { $0 }
+    }
+}

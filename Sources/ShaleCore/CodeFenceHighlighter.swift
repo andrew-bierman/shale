@@ -12,16 +12,20 @@ public enum CodeFenceLanguage: String, CaseIterable, Sendable {
             .prefix { !$0.isWhitespace && $0 != "{" && $0 != "," }
             .lowercased()
         switch tag {
-        case "py": self = .python
-        case "ts", "tsx": self = .typescript
+        case "py", "python3": self = .python
+        case "ts", "tsx", "mts", "cts": self = .typescript
         case "js", "jsx", "mjs", "cjs": self = .javascript
         case "rs": self = .rust
         case "golang": self = .go
+        case "jsonc", "jsonl": self = .json
         case "yml": self = .yaml
-        case "sh", "zsh": self = .bash
-        case "xml", "htm": self = .html
-        case "md": self = .markdown
-        case "c++", "cc", "cxx", "hpp": self = .cpp
+        case "sh", "zsh", "fish": self = .bash
+        case "postgres", "postgresql", "sqlite", "mysql": self = .sql
+        case "xml", "htm", "svg", "xhtml": self = .html
+        case "scss", "less": self = .css
+        case "md", "mdx": self = .markdown
+        case "h": self = .c
+        case "c++", "cc", "cxx", "hpp", "hxx", "hh": self = .cpp
         case "kt", "kts": self = .kotlin
         case "rb": self = .ruby
         case "patch": self = .diff
@@ -67,8 +71,30 @@ public struct CodeFenceHighlighter: Sendable {
         }()
     }
 
+    private actor InFlightCoalescer {
+        private var tasks: [String: Task<Result?, Never>] = [:]
+
+        func run(
+            key: String,
+            operation: @Sendable @escaping () async -> Result?
+        ) async -> Result? {
+            if let existing = tasks[key] {
+                return await existing.value
+            }
+            let task = Task {
+                await operation()
+            }
+            tasks[key] = task
+            let value = await task.value
+            tasks[key] = nil
+            return value
+        }
+    }
+
     private static let sharedCache = CacheBox()
-    private let engine = Highlight()
+    private static let sharedEngine = Highlight()
+    private static let coalescer = InFlightCoalescer()
+    private let engine = Self.sharedEngine
 
     public init() {}
 
@@ -84,34 +110,47 @@ public struct CodeFenceHighlighter: Sendable {
               !Task.isCancelled else { return plain }
 
         #if os(macOS)
-        let cacheKey = "\(appearance == .dark ? "d" : "l")|\(language.grammar)|\(source)" as NSString
+        let rawKey = "\(appearance == .dark ? "d" : "l")|\(language.grammar)|\(source)"
+        let cacheKey = rawKey as NSString
         if let cached = Self.sharedCache.cache.object(forKey: cacheKey) {
             return cached.result
         }
 
+        let engine = self.engine
+        let grammar = language.grammar
         let colors: HighlightColors = appearance == .dark ? .dark(.github) : .light(.github)
-        do {
-            let result = try await engine.request(
-                source,
-                mode: .languageAlias(language.grammar),
-                colors: colors
-            )
-            guard !result.isUndefined,
-                  !result.hasIllegal,
-                  !Task.isCancelled,
-                  String(result.attributedText.characters).utf8.elementsEqual(source.utf8)
-            else { return plain }
+        let highlighted = await Self.coalescer.run(key: rawKey) {
+            if let cached = Self.sharedCache.cache.object(forKey: rawKey as NSString) {
+                return cached.result
+            }
+            do {
+                let result = try await engine.request(
+                    source,
+                    mode: .languageAlias(grammar),
+                    colors: colors
+                )
+                guard !result.isUndefined,
+                      !result.hasIllegal,
+                      String(result.attributedText.characters).utf8.elementsEqual(source.utf8)
+                else { return nil }
 
-            let highlighted = Result(
-                source: source,
-                styledText: result.attributedText,
-                backgroundColor: result.backgroundColor
-            )
-            Self.sharedCache.cache.setObject(CachedResult(highlighted), forKey: cacheKey, cost: source.utf8.count)
-            return highlighted
-        } catch {
-            return plain
+                let computed = Result(
+                    source: source,
+                    styledText: result.attributedText,
+                    backgroundColor: result.backgroundColor
+                )
+                Self.sharedCache.cache.setObject(
+                    CachedResult(computed),
+                    forKey: rawKey as NSString,
+                    cost: source.utf8.count
+                )
+                return computed
+            } catch {
+                return nil
+            }
         }
+        guard !Task.isCancelled, let highlighted else { return plain }
+        return highlighted
         #else
         return plain
         #endif
