@@ -63,7 +63,15 @@ struct ExportEnhancementsTests {
         > Caution details.
         """
         let document = MarkdownExportDocument(snapshot: MarkdownExportSnapshot(markdown: markdown))
-        let html = try #require(String(data: MarkdownHTMLRenderer.render(document), encoding: .utf8))
+        let compatHTML = try #require(String(data: MarkdownHTMLRenderer.render(document), encoding: .utf8))
+        #expect(compatHTML.contains("<blockquote class=\"alert\">\n<p><strong>Warning</strong></p>"))
+
+        let html = try #require(
+            String(
+                data: MarkdownHTMLRenderer.render(document, options: .init(styledAlerts: true)),
+                encoding: .utf8
+            )
+        )
 
         for kind in AlertKind.allCases {
             let slug = kind.rawValue.lowercased()

@@ -16,17 +16,29 @@ public enum MarkdownHTMLRenderer {
         public var includeTableOfContents: Bool
         public var includePrintStyles: Bool
         public var styledTaskLists: Bool
+        public var styledAlerts: Bool
+
+        /// Preset enabling semantic GitHub alerts, styled task checkboxes, TOC, and print CSS.
+        public static let enhanced = Options(
+            theme: .system,
+            includeTableOfContents: true,
+            includePrintStyles: true,
+            styledTaskLists: true,
+            styledAlerts: true
+        )
 
         public init(
             theme: ExportTheme = .system,
             includeTableOfContents: Bool = false,
             includePrintStyles: Bool = true,
-            styledTaskLists: Bool = false
+            styledTaskLists: Bool = false,
+            styledAlerts: Bool = false
         ) {
             self.theme = theme
             self.includeTableOfContents = includeTableOfContents
             self.includePrintStyles = includePrintStyles
             self.styledTaskLists = styledTaskLists
+            self.styledAlerts = styledAlerts
         }
     }
 
@@ -35,7 +47,10 @@ public enum MarkdownHTMLRenderer {
     }
 
     public static func render(_ document: MarkdownExportDocument, options: Options) -> Data {
-        var renderer = Renderer(styledTaskLists: options.styledTaskLists)
+        var renderer = Renderer(
+            styledTaskLists: options.styledTaskLists,
+            styledAlerts: options.styledAlerts
+        )
         let body = renderer.renderBlocks(document.blocks)
         let tocMarkup = options.includeTableOfContents ? renderTableOfContents(document.tableOfContents) : ""
         let mainContent = tocMarkup.isEmpty ? body : "\(tocMarkup)\n\(body)"
@@ -143,11 +158,13 @@ public enum MarkdownHTMLRenderer {
 
     private struct Renderer {
         let styledTaskLists: Bool
+        let styledAlerts: Bool
         private var headingIDs: Set<String> = []
         private var nextHeadingSuffix: [String: Int] = [:]
 
-        init(styledTaskLists: Bool = false) {
+        init(styledTaskLists: Bool = false, styledAlerts: Bool = false) {
             self.styledTaskLists = styledTaskLists
+            self.styledAlerts = styledAlerts
         }
 
         mutating func renderBlocks(_ blocks: [MarkdownExportDocument.Block]) -> String {
@@ -212,14 +229,20 @@ public enum MarkdownHTMLRenderer {
                 appendBlocks(blocks[...], to: &output)
                 output.append("\n</blockquote>")
             case let .alert(kind, blocks):
-                let slug = kind.rawValue.lowercased()
-                output.append("<blockquote class=\"alert alert-")
-                output.append(slug)
-                output.append("\" role=\"note\" aria-label=\"")
-                appendEscaped(kind.displayTitle, to: &output)
-                output.append("\">\n<p class=\"alert-title\"><strong>")
-                appendEscaped(kind.displayTitle, to: &output)
-                output.append("</strong></p>\n")
+                if styledAlerts {
+                    let slug = kind.rawValue.lowercased()
+                    output.append("<blockquote class=\"alert alert-")
+                    output.append(slug)
+                    output.append("\" role=\"note\" aria-label=\"")
+                    appendEscaped(kind.displayTitle, to: &output)
+                    output.append("\">\n<p class=\"alert-title\"><strong>")
+                    appendEscaped(kind.displayTitle, to: &output)
+                    output.append("</strong></p>\n")
+                } else {
+                    output.append("<blockquote class=\"alert\">\n<p><strong>")
+                    appendEscaped(kind.displayTitle, to: &output)
+                    output.append("</strong></p>\n")
+                }
                 appendBlocks(blocks[...], to: &output)
                 output.append("\n</blockquote>")
             case .thematicBreak:
