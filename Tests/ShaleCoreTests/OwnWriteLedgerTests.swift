@@ -48,4 +48,15 @@ struct OwnWriteLedgerTests {
         #expect(!ledger.consume(Data("v0".utf8), for: document))
         #expect(ledger.consume(Data("v1".utf8), for: document))
     }
+
+    @Test("Consuming the final recorded write cleans up and permits fresh recording")
+    func consumesFinalAndReRecords() {
+        let ledger = OwnWriteLedger()
+        ledger.record(Data("alpha".utf8), for: document)
+        #expect(ledger.consume(Data("alpha".utf8), for: document))
+        #expect(!ledger.consume(Data("alpha".utf8), for: document))
+
+        ledger.record(Data("beta".utf8), for: document)
+        #expect(ledger.consume(Data("beta".utf8), for: document))
+    }
 }

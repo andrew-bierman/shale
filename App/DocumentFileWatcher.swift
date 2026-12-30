@@ -230,7 +230,8 @@ final class DocumentFileWatcher {
             mayReload: !baselineIsUnverified
         ) {
         case .unchanged:
-            if incoming.utf8.elementsEqual(currentText.utf8), !incoming.utf8.elementsEqual(lastDiskText.utf8) {
+            if ExternalFileSyncPolicy.sameBytes(incoming, currentText),
+               !ExternalFileSyncPolicy.sameBytes(incoming, lastDiskText) {
                 lastDiskText = incoming
             }
             // The outside change is gone again, or matches the editor: nothing is left to resolve.

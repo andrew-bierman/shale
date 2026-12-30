@@ -64,12 +64,12 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             notices.append("Only the first part of this large file is shown.")
         }
 
-        let text = MarkdownText.decodeForDisplay(data)
-        if !isUTF16, MarkdownText.decode(data) == nil {
+        let decoded = MarkdownText.decodeForDisplayWithValidity(data)
+        if !isUTF16, !decoded.isValidUTF8 {
             notices.append("This file is not valid UTF-8, so some characters may look wrong.")
         }
-        guard !notices.isEmpty else { return text }
-        return "*\(notices.joined(separator: " "))*\n\n" + text
+        guard !notices.isEmpty else { return decoded.text }
+        return "*\(notices.joined(separator: " "))*\n\n" + decoded.text
     }
 
     /// The first `byteLimit` bytes, cut so that no character is left in halves.
@@ -83,10 +83,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         if let lineBreak = head.lastIndex(of: UInt8(ascii: "\n")) {
             return Data(head.prefix(through: lineBreak))
         }
-        // One very long line: drop the bytes of a character the limit fell inside.
-        for count in 0...3 where MarkdownText.decode(Data(head.dropLast(count))) != nil {
-            return Data(head.dropLast(count))
-        }
-        return head
+        // One very long line: drop the bytes of a character the limit fell inside in O(1).
+        return MarkdownText.trimIncompleteTrailingUTF8(head)
     }
 }
