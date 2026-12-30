@@ -148,6 +148,30 @@ struct OutlineReviewFixTests {
         #expect(!String(sections[2].body.characters).contains("[ref]:"))
     }
 
+    @Test("Preview renders multi-level quotes and ordered/unordered lists cleanly in single-pass intent scan")
+    func multiLevelQuotesAndMixedLists() throws {
+        let source = """
+        ## Notes
+
+        > Level 1
+        > > Level 2
+        > > > Level 3
+
+        1. First
+           - Bullet child
+        2. Second
+        """
+        let sections = OutlinePreviewContent.sections(in: source, headings: OutlineParser.parse(source))
+        let notes = try #require(sections.last)
+        let body = String(notes.body.characters)
+        #expect(body.contains("> Level 1"))
+        #expect(body.contains("> > Level 2"))
+        #expect(body.contains("> > > Level 3"))
+        #expect(body.contains("1. First"))
+        #expect(body.contains("• Bullet child"))
+        #expect(body.contains("2. Second"))
+    }
+
     @Test("Composition publishes only against the source it started from")
     func compositionReconcilesWithCurrentDocument() {
         let original = "- [ ] task\nDraft"
