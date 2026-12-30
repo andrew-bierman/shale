@@ -234,4 +234,13 @@ struct PreviewMathSourceTests {
 
         #expect(allMatched)
     }
+
+    @Test("Binary-searched protected ranges skip inline code/links and preserve bracketed math closing boundaries")
+    func protectedRangesAndClosingBoundaries() {
+        let source = "Check `$a$`, [link `$b$`](https://example.com/$c$), `$d$`, and ($x + y$). Compare $p + ($q$), ok."
+        let math = PreviewMathSource(source)
+
+        #expect(math.edits.map(\.body) == ["x + y", "q"])
+        #expect(math.edits.map(\.source) == ["$x + y$", "$q$"])
+    }
 }

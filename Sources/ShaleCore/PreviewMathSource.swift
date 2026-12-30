@@ -241,6 +241,29 @@ private struct MathScanner {
               containsDollar(in: range) else { return }
         var protected: [Range<Int>] = []
         appendProtectedRanges(in: node, into: &protected)
+        if protected.count > 1 {
+            var isSorted = true
+            for index in 1..<protected.count where protected[index - 1].lowerBound > protected[index].lowerBound {
+                isSorted = false
+                break
+            }
+            if !isSorted {
+                protected.sort { $0.lowerBound < $1.lowerBound }
+            }
+            // Merge overlapping or adjacent sorted ranges so binary search is exact in O(log P).
+            var merged: [Range<Int>] = []
+            merged.reserveCapacity(protected.count)
+            for range in protected {
+                if let last = merged.last, range.lowerBound <= last.upperBound {
+                    if range.upperBound > last.upperBound {
+                        merged[merged.count - 1] = last.lowerBound..<range.upperBound
+                    }
+                } else {
+                    merged.append(range)
+                }
+            }
+            protected = merged
+        }
         let firstLine = locations.lowerBound.line - 1
         let lastLine = locations.upperBound.line - 1
         let leading = source.bytes[source.lines[firstLine].lowerBound..<range.lowerBound]
@@ -381,8 +404,27 @@ private struct MathScanner {
 
     private func hasInlineClosingBoundary(after offset: Int, on line: Range<Int>) -> Bool {
         guard offset + 1 < line.upperBound else { return true }
+        let nextByte = source.bytes[offset + 1]
+        if nextByte < 0x80 {
+            return isASCIIWhitespaceOrPunctuation(nextByte)
+        }
         guard let next = nextScalar(after: offset, on: line) else { return false }
         return next.properties.isWhitespace || CharacterSet.punctuationCharacters.contains(next)
+    }
+
+    private func isASCIIWhitespaceOrPunctuation(_ byte: UInt8) -> Bool {
+        switch byte {
+        // ASCII whitespace (TAB..CR, SPACE)
+        case 0x09...0x0D, 0x20:
+            return true
+        // ASCII Unicode General Category P* (punctuation — excludes Sm/Sc/Sk symbols like $, +, <, =, >, ^, `, |, ~)
+        case 0x21, 0x22, 0x23, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A,
+             0x2C, 0x2D, 0x2E, 0x2F, 0x3A, 0x3B, 0x3F, 0x40,
+             0x5B, 0x5C, 0x5D, 0x5F, 0x7B, 0x7D:
+            return true
+        default:
+            return false
+        }
     }
 
     private func nextScalar(after offset: Int, on line: Range<Int>) -> Unicode.Scalar? {
@@ -441,12 +483,39 @@ private struct MathScanner {
             && source.bytes[range.upperBound - 1] == 36
     }
 
+    /// Binary-searches sorted disjoint protected ranges in O(log P).
     private func isProtected(_ offset: Int, in protected: [Range<Int>]) -> Bool {
-        !protected.isEmpty && protected.contains(where: { $0.contains(offset) })
+        guard !protected.isEmpty else { return false }
+        var low = 0
+        var high = protected.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            let range = protected[mid]
+            if offset < range.lowerBound {
+                high = mid
+            } else if offset >= range.upperBound {
+                low = mid + 1
+            } else {
+                return true
+            }
+        }
+        return false
     }
 
+    /// Binary-searches sorted disjoint protected ranges for any overlap with `range` in O(log P).
     private func overlapsProtected(_ range: Range<Int>, in protected: [Range<Int>]) -> Bool {
-        !protected.isEmpty && protected.contains(where: { $0.overlaps(range) })
+        guard !protected.isEmpty, !range.isEmpty else { return false }
+        var low = 0
+        var high = protected.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if protected[mid].upperBound <= range.lowerBound {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low < protected.count && protected[low].lowerBound < range.upperBound
     }
 
     private func escaped(_ offset: Int, from start: Int) -> Bool {

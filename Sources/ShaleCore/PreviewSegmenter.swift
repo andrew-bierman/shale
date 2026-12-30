@@ -106,21 +106,19 @@ public enum PreviewSegmenter {
         }
 
         let hasOpenBracket = markdown.utf8.contains(UInt8(ascii: "["))
-        let tasksByLine = hasOpenBracket
-            ? Dictionary(uniqueKeysWithValues: TaskListEditor.parse(markdown).map { ($0.lineNumber, $0) })
-            : [:]
-        let alertsByStartLine = (hasOpenBracket && markdown.utf8.contains(UInt8(ascii: ">")))
-            ? Dictionary(uniqueKeysWithValues: AlertParser.parse(markdown).map { ($0.startLine, $0) })
-            : [:]
-        let lines = markdown.components(separatedBy: "\n")
+        let tasks = hasOpenBracket ? TaskListEditor.parse(markdown) : []
+        let alerts = (hasOpenBracket && markdown.utf8.contains(UInt8(ascii: ">")))
+            ? AlertParser.parse(markdown)
+            : []
+        let lines = splitNewlines(markdown)
 
         let computed: [PreviewSection]
         if headings.isEmpty {
             let segs = segmentLines(
                 lines[...],
                 startLineNumber: 1,
-                tasksByLine: tasksByLine,
-                alertsByStartLine: alertsByStartLine
+                tasks: tasks,
+                alerts: alerts
             )
             computed = [PreviewSection(id: "root", anchorID: "root", segments: segs)]
         } else {
@@ -135,8 +133,8 @@ public enum PreviewSegmenter {
                 let segs = segmentLines(
                     lines[0..<firstLine],
                     startLineNumber: 1,
-                    tasksByLine: tasksByLine,
-                    alertsByStartLine: alertsByStartLine
+                    tasks: tasks,
+                    alerts: alerts
                 )
                 if !segs.isEmpty {
                     result.append(PreviewSection(id: "preamble", anchorID: "preamble", segments: segs))
@@ -149,13 +147,13 @@ public enum PreviewSegmenter {
                 let end = idx + 1 < sorted.count
                     ? max(start, min(sorted[idx + 1].lineNumber - 1, lines.count))
                     : lines.count
-                let headingLine = start < end ? lines[start] : nil
+                let headingLine = start < end ? String(lines[start]) : nil
                 let bodyStart = min(start + 1, end)
                 let segs = segmentLines(
                     lines[bodyStart..<end],
                     startLineNumber: bodyStart + 1,
-                    tasksByLine: tasksByLine,
-                    alertsByStartLine: alertsByStartLine
+                    tasks: tasks,
+                    alerts: alerts
                 )
                 result.append(
                     PreviewSection(
@@ -184,35 +182,107 @@ public enum PreviewSegmenter {
         return true
     }
 
+    /// Splits on LF (`0x0A`) as zero-copy `Substring` slices, matching `components(separatedBy: "\n")`
+    /// without `NSString` bridging or per-line `String` allocations.
+    private static func splitNewlines(_ markdown: String) -> [Substring] {
+        let utf8 = markdown.utf8
+        var lines: [Substring] = []
+        var start = utf8.startIndex
+        var index = start
+        while index < utf8.endIndex {
+            if utf8[index] == 0x0A {
+                lines.append(markdown[start..<index])
+                start = utf8.index(after: index)
+                index = start
+            } else {
+                index = utf8.index(after: index)
+            }
+        }
+        lines.append(markdown[start..<utf8.endIndex])
+        return lines
+    }
+
+    private static func firstTaskIndex(in tasks: [TaskListItem], atOrAfter lineNumber: Int) -> Int {
+        var low = 0
+        var high = tasks.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if tasks[mid].lineNumber < lineNumber {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+
+    private static func firstAlertIndex(in alerts: [GitHubAlert], atOrAfter lineNumber: Int) -> Int {
+        var low = 0
+        var high = alerts.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if alerts[mid].startLine < lineNumber {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+
+    private static func hasNonWhitespace(in line: Substring) -> Bool {
+        for byte in line.utf8 {
+            if byte == 0x20 || byte == 0x09 || byte == 0x0D || byte == 0x0A {
+                continue
+            }
+            if byte < 0x80 {
+                return true
+            }
+            return line.unicodeScalars.contains { !CharacterSet.whitespacesAndNewlines.contains($0) }
+        }
+        return false
+    }
+
     private static func segmentLines(
-        _ lines: ArraySlice<String>,
+        _ lines: ArraySlice<Substring>,
         startLineNumber: Int,
-        tasksByLine: [Int: TaskListItem],
-        alertsByStartLine: [Int: GitHubAlert]
+        tasks: [TaskListItem],
+        alerts: [GitHubAlert]
     ) -> [PreviewSegment] {
         var segments: [PreviewSegment] = []
-        var markdownBuffer: [String] = []
+        var markdownBuffer: [Substring] = []
+        var markdownHasNonWhitespace = false
         var taskBuffer: [PreviewTaskRow] = []
 
-        var activeFence: Character?
+        var activeFence: UInt8 = 0
         var activeFenceLength = 0
         var isMermaidFence = false
-        var mermaidBody: [String] = []
-        var mermaidRaw: [String] = []
+        var mermaidBody: [Substring] = []
+        var mermaidRaw: [Substring] = []
+
+        var taskIndex = tasks.isEmpty ? 0 : firstTaskIndex(in: tasks, atOrAfter: startLineNumber)
+        var alertIndex = alerts.isEmpty ? 0 : firstAlertIndex(in: alerts, atOrAfter: startLineNumber)
+
+        func appendMarkdownLine(_ line: Substring) {
+            if !markdownHasNonWhitespace && hasNonWhitespace(in: line) {
+                markdownHasNonWhitespace = true
+            }
+            markdownBuffer.append(line)
+        }
 
         func flushMarkdown() {
             guard !markdownBuffer.isEmpty else { return }
-            let joined = markdownBuffer.joined(separator: "\n")
-            if !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                segments.append(.markdown(joined))
+            if markdownHasNonWhitespace {
+                segments.append(.markdown(markdownBuffer.joined(separator: "\n")))
             }
-            markdownBuffer.removeAll()
+            markdownBuffer.removeAll(keepingCapacity: true)
+            markdownHasNonWhitespace = false
         }
 
         func flushTasks() {
             guard !taskBuffer.isEmpty else { return }
             segments.append(.taskList(taskBuffer))
-            taskBuffer.removeAll()
+            taskBuffer.removeAll(keepingCapacity: true)
         }
 
         let baseIndex = lines.startIndex
@@ -221,72 +291,75 @@ public enum PreviewSegmenter {
         while offset < count {
             let line = lines[baseIndex + offset]
             let lineNumber = startLineNumber + offset
-            let trimmedLeading = line.drop(while: { $0 == " " || $0 == "\t" })
 
-            if let fence = parseFence(trimmedLeading) {
-                if let current = activeFence {
+            if let fence = parseFence(line) {
+                if activeFence != 0 {
                     if isMermaidFence {
                         mermaidRaw.append(line)
-                        if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
+                        if activeFence == fence.byte && fence.length >= activeFenceLength && fence.isClosing {
                             segments.append(.mermaid(
                                 body: mermaidBody.joined(separator: "\n"),
                                 source: mermaidRaw.joined(separator: "\n")
                             ))
-                            activeFence = nil
+                            activeFence = 0
                             activeFenceLength = 0
                             isMermaidFence = false
-                            mermaidBody.removeAll()
-                            mermaidRaw.removeAll()
+                            mermaidBody.removeAll(keepingCapacity: true)
+                            mermaidRaw.removeAll(keepingCapacity: true)
                         } else {
                             mermaidBody.append(line)
                         }
                         offset += 1
                         continue
                     } else {
-                        markdownBuffer.append(line)
-                        if current == fence.char && fence.length >= activeFenceLength && fence.isClosing {
-                            activeFence = nil
+                        appendMarkdownLine(line)
+                        if activeFence == fence.byte && fence.length >= activeFenceLength && fence.isClosing {
+                            activeFence = 0
                             activeFenceLength = 0
                         }
                         offset += 1
                         continue
                     }
                 } else {
-                    // Split on any whitespace so a CRLF line's trailing "\r" is not part of the language.
-                    let language = fence.info.split(whereSeparator: \.isWhitespace).first?.lowercased()
-                    if language == "mermaid" {
+                    if isMermaidInfo(fence.info) {
                         flushMarkdown()
                         flushTasks()
-                        activeFence = fence.char
+                        activeFence = fence.byte
                         activeFenceLength = fence.length
                         isMermaidFence = true
-                        mermaidBody.removeAll()
-                        mermaidRaw = [line]
+                        mermaidBody.removeAll(keepingCapacity: true)
+                        mermaidRaw.removeAll(keepingCapacity: true)
+                        mermaidRaw.append(line)
                         offset += 1
                         continue
                     } else {
                         flushTasks()
-                        activeFence = fence.char
+                        activeFence = fence.byte
                         activeFenceLength = fence.length
-                        markdownBuffer.append(line)
+                        appendMarkdownLine(line)
                         offset += 1
                         continue
                     }
                 }
             }
 
-            if activeFence != nil {
+            if activeFence != 0 {
                 if isMermaidFence {
                     mermaidBody.append(line)
                     mermaidRaw.append(line)
                 } else {
-                    markdownBuffer.append(line)
+                    appendMarkdownLine(line)
                 }
                 offset += 1
                 continue
             }
 
-            if let alert = alertsByStartLine[lineNumber] {
+            while alertIndex < alerts.count && alerts[alertIndex].startLine < lineNumber {
+                alertIndex += 1
+            }
+            if alertIndex < alerts.count && alerts[alertIndex].startLine == lineNumber {
+                let alert = alerts[alertIndex]
+                alertIndex += 1
                 flushMarkdown()
                 flushTasks()
                 segments.append(.alert(alert))
@@ -295,10 +368,23 @@ public enum PreviewSegmenter {
                 continue
             }
 
-            if let task = tasksByLine[lineNumber] {
+            while taskIndex < tasks.count && tasks[taskIndex].lineNumber < lineNumber {
+                taskIndex += 1
+            }
+            if taskIndex < tasks.count && tasks[taskIndex].lineNumber == lineNumber {
+                let task = tasks[taskIndex]
+                taskIndex += 1
                 flushMarkdown()
-                let leadingSpaces = line.prefix(while: { $0 == " " || $0 == "\t" })
-                    .reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
+                var leadingSpaces = 0
+                for byte in line.utf8 {
+                    if byte == 0x20 {
+                        leadingSpaces += 1
+                    } else if byte == 0x09 {
+                        leadingSpaces += 2
+                    } else {
+                        break
+                    }
+                }
                 let indent = min(6, max(0, leadingSpaces / 2))
                 taskBuffer.append(
                     PreviewTaskRow(
@@ -311,7 +397,7 @@ public enum PreviewSegmenter {
                 )
             } else {
                 flushTasks()
-                markdownBuffer.append(line)
+                appendMarkdownLine(line)
             }
             offset += 1
         }
@@ -328,20 +414,87 @@ public enum PreviewSegmenter {
     }
 
     private struct FenceInfo {
-        let char: Character
+        let byte: UInt8
         let length: Int
-        let info: String
+        let info: Substring
         let isClosing: Bool
     }
 
-    private static func parseFence(_ trimmedLeading: Substring) -> FenceInfo? {
-        guard let first = trimmedLeading.first, first == "`" || first == "~" else { return nil }
-        let count = trimmedLeading.prefix(while: { $0 == first }).count
+    private static func parseFence(_ line: Substring) -> FenceInfo? {
+        let utf8 = line.utf8
+        var index = utf8.startIndex
+        let end = utf8.endIndex
+        while index < end {
+            let b = utf8[index]
+            if b == 0x20 || b == 0x09 {
+                index = utf8.index(after: index)
+            } else {
+                break
+            }
+        }
+        guard index < end else { return nil }
+        let first = utf8[index]
+        guard first == 0x60 || first == 0x7E else { return nil } // '`' or '~'
+
+        var count = 0
+        while index < end && utf8[index] == first {
+            count += 1
+            index = utf8.index(after: index)
+        }
         guard count >= 3 else { return nil }
-        let rest = trimmedLeading.dropFirst(count)
-        // A backtick fence's info string cannot contain backticks; that line is inline code.
-        if first == "`" && rest.contains("`") { return nil }
-        let isClosing = rest.allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
-        return FenceInfo(char: first, length: count, info: String(rest), isClosing: isClosing)
+
+        var isClosing = true
+        var scan = index
+        while scan < end {
+            let b = utf8[scan]
+            // A backtick fence's info string cannot contain backticks; that line is inline code.
+            if first == 0x60 && b == 0x60 {
+                return nil
+            }
+            if b != 0x20 && b != 0x09 && b != 0x0D {
+                isClosing = false
+            }
+            scan = utf8.index(after: scan)
+        }
+        return FenceInfo(byte: first, length: count, info: line[index..<end], isClosing: isClosing)
+    }
+
+    private static let mermaidBytes: [UInt8] = [0x6D, 0x65, 0x72, 0x6D, 0x61, 0x69, 0x64] // "mermaid"
+
+    private static func isMermaidInfo(_ info: Substring) -> Bool {
+        let utf8 = info.utf8
+        var start = utf8.startIndex
+        let end = utf8.endIndex
+        while start < end {
+            let b = utf8[start]
+            if b == 0x20 || b == 0x09 || b == 0x0D || b == 0x0A {
+                start = utf8.index(after: start)
+            } else if b >= 0x80 {
+                return info.split(whereSeparator: \.isWhitespace).first?.lowercased() == "mermaid"
+            } else {
+                break
+            }
+        }
+        var cursor = start
+        var matched = 0
+        while cursor < end && matched < mermaidBytes.count {
+            let b = utf8[cursor]
+            let lower = (b >= 0x41 && b <= 0x5A) ? (b + 0x20) : b
+            if lower != mermaidBytes[matched] {
+                return false
+            }
+            matched += 1
+            cursor = utf8.index(after: cursor)
+        }
+        guard matched == mermaidBytes.count else { return false }
+        if cursor == end { return true }
+        let trailing = utf8[cursor]
+        if trailing == 0x20 || trailing == 0x09 || trailing == 0x0D || trailing == 0x0A {
+            return true
+        }
+        if trailing < 0x80 {
+            return false
+        }
+        return info.split(whereSeparator: \.isWhitespace).first?.lowercased() == "mermaid"
     }
 }
