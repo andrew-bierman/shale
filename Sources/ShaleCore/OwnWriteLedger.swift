@@ -12,13 +12,13 @@ public final class OwnWriteLedger: Sendable {
     /// Writes kept per document, for the case where nothing is watching the file.
     static let limit = 32
 
-    private let writes = Mutex<[UUID: [Data]]>([:])
+    private let writes = Mutex<[UUID: [SHA256Digest]]>([:])
 
     public init() {}
 
     /// Call with the bytes about to be written for `document`.
     public func record(_ data: Data, for document: UUID) {
-        let digest = Self.digest(data)
+        let digest = SHA256.hash(data: data)
         writes.withLock {
             var entries = $0[document, default: []]
             entries.append(digest)
@@ -31,10 +31,17 @@ public final class OwnWriteLedger: Sendable {
 
     /// Call with every version of the file seen on disk. True when Shale wrote it.
     public func consume(_ data: Data, for document: UUID) -> Bool {
-        let digest = Self.digest(data)
+        let digest = SHA256.hash(data: data)
         return writes.withLock {
-            guard let index = $0[document]?.lastIndex(of: digest) else { return false }
-            $0[document]?.removeFirst(index + 1)
+            guard var entries = $0[document], let index = entries.lastIndex(of: digest) else {
+                return false
+            }
+            entries.removeFirst(index + 1)
+            if entries.isEmpty {
+                $0.removeValue(forKey: document)
+            } else {
+                $0[document] = entries
+            }
             return true
         }
     }
@@ -42,9 +49,5 @@ public final class OwnWriteLedger: Sendable {
     /// Call when the document closes.
     public func forget(_ document: UUID) {
         writes.withLock { _ = $0.removeValue(forKey: document) }
-    }
-
-    private static func digest(_ data: Data) -> Data {
-        Data(SHA256.hash(data: data))
     }
 }

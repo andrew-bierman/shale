@@ -47,8 +47,19 @@ public enum ExternalFileSyncPolicy {
         return sameBytes(currentText, verifiedDiskText)
     }
 
-    private static func sameBytes(_ lhs: String, _ rhs: String) -> Bool {
-        lhs.utf8.elementsEqual(rhs.utf8)
+    public static func sameBytes(_ lhs: String, _ rhs: String) -> Bool {
+        let lhsUTF8 = lhs.utf8
+        let rhsUTF8 = rhs.utf8
+        guard lhsUTF8.count == rhsUTF8.count else { return false }
+        let sharedStorage = lhsUTF8.withContiguousStorageIfAvailable { lhsBuf in
+            rhsUTF8.withContiguousStorageIfAvailable { rhsBuf in
+                lhsBuf.baseAddress == rhsBuf.baseAddress
+            }
+        }
+        if sharedStorage == true {
+            return true
+        }
+        return lhsUTF8.elementsEqual(rhsUTF8)
     }
 }
 
