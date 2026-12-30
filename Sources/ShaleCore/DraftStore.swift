@@ -68,9 +68,16 @@ public struct DraftStore: Sendable {
             try delete(window)
             return nil
         }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let data = Data(text.utf8)
         let draftURL = url(for: window)
+        let data = Data(text.utf8)
+        if modifiedAt == nil,
+           let existing = try? Data(contentsOf: draftURL),
+           existing == data,
+           FileManager.default.fileExists(atPath: metadataURL(for: window).path),
+           let existingMetadata = snapshotMetadata(for: window) {
+            return existingMetadata
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: draftURL, options: .atomic)
 
         if let modifiedAt {
@@ -156,6 +163,23 @@ public struct DraftStore: Sendable {
         }
     }
 
+    /// Number of non-empty persisted drafts not currently held by any window in `owned`.
+    public func unownedDraftCount(excluding owned: Set<UUID> = []) -> Int {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.fileSizeKey]
+        )) ?? []
+        return files.reduce(into: 0) { count, file in
+            guard file.pathExtension == "md",
+                  let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
+                  !owned.contains(id) else { return }
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 1
+            if size > 0 {
+                count += 1
+            }
+        }
+    }
+
     /// Deletes unowned drafts older than `maxAge` relative to `now`, plus any orphaned sidecars.
     /// Returns the IDs of deleted drafts.
     @discardableResult
@@ -209,8 +233,19 @@ public struct DraftStore: Sendable {
         let newestFirst = draftFileEntries(excluding: owned)
         for draft in newestFirst {
             guard let text = text(for: draft.id), !text.isEmpty else { continue }
-            guard (try? FileManager.default.moveItem(at: url(for: draft.id), to: url(for: window))) != nil else {
-                continue
+            if draft.id == window {
+                return text
+            }
+            let sourceURL = url(for: draft.id)
+            let targetURL = url(for: window)
+            if FileManager.default.fileExists(atPath: targetURL.path) {
+                guard (try? FileManager.default.replaceItemAt(targetURL, withItemAt: sourceURL)) != nil else {
+                    continue
+                }
+            } else {
+                guard (try? FileManager.default.moveItem(at: sourceURL, to: targetURL)) != nil else {
+                    continue
+                }
             }
             try? removeMetadataSidecar(for: draft.id)
             let metadata = Self.buildMetadata(
@@ -230,14 +265,17 @@ public struct DraftStore: Sendable {
     private func draftFileEntries(excluding owned: Set<UUID>) -> [(id: UUID, modified: Date)] {
         let files = (try? FileManager.default.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey]
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]
         )) ?? []
         return files
             .compactMap { file -> (id: UUID, modified: Date)? in
                 guard file.pathExtension == "md",
                       let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
                       !owned.contains(id) else { return nil }
-                let values = try? file.resourceValues(forKeys: [.contentModificationDateKey])
+                let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                if let size = values?.fileSize, size == 0 {
+                    return nil
+                }
                 return (id, values?.contentModificationDate ?? .distantPast)
             }
             .sorted { lhs, rhs in
