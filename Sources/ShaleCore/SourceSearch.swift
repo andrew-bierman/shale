@@ -236,8 +236,13 @@ public enum SourceSearch: Sendable {
             self.ranges = matches.map(\.range)
             self.hasZeroWidthMatches = ranges.contains { $0.length == 0 }
             // Keep the snapshot Sendable by copying Foundation's match objects into values.
-            self.storedCaptureRanges = regex == nil ? [] : matches.map { match in
-                (0..<match.numberOfRanges).map { match.range(at: $0) }
+            // Capture-free regexes only ever need `$0` (already stored in `ranges`).
+            if let regex, regex.numberOfCaptureGroups > 0 {
+                self.storedCaptureRanges = matches.map { match in
+                    (0..<match.numberOfRanges).map { match.range(at: $0) }
+                }
+            } else {
+                self.storedCaptureRanges = []
             }
         }
 
@@ -277,10 +282,10 @@ public enum SourceSearch: Sendable {
             mode: ReplacementMode = .template
         ) -> String? {
             guard ranges.indices.contains(index) else { return nil }
-            let template = mode == .literal
-                ? NSRegularExpression.escapedTemplate(for: replacement)
-                : replacement
-            return expandedReplacement(forMatchAt: index, replacement: replacement, template: template)
+            if mode == .literal || regex == nil {
+                return replacement
+            }
+            return expandedReplacement(forMatchAt: index, replacement: replacement, template: replacement)
         }
 
         public func replaceMatch(
@@ -579,10 +584,17 @@ public enum SourceSearch: Sendable {
             template: String
         ) -> String {
             guard let regex else { return replacement }
-            var captures = storedCaptureRanges[index]
-            let count = captures.count
+            if !storedCaptureRanges.isEmpty {
+                var captures = storedCaptureRanges[index]
+                let count = captures.count
+                let match = NSTextCheckingResult.regularExpressionCheckingResult(
+                    ranges: &captures, count: count, regularExpression: regex
+                )
+                return regex.replacementString(for: match, in: source, offset: 0, template: template)
+            }
+            var fullMatch = ranges[index]
             let match = NSTextCheckingResult.regularExpressionCheckingResult(
-                ranges: &captures, count: count, regularExpression: regex
+                ranges: &fullMatch, count: 1, regularExpression: regex
             )
             return regex.replacementString(for: match, in: source, offset: 0, template: template)
         }
@@ -595,9 +607,7 @@ public enum SourceSearch: Sendable {
             let span = NSRange(location: location, length: NSMaxRange(ranges[last]) - location)
             let snapshot = source as NSString
             let original = snapshot.substring(with: span)
-            let template = mode == .literal
-                ? NSRegularExpression.escapedTemplate(for: replacement)
-                : replacement
+            let isLiteralReplacement = mode == .literal || regex == nil
 
             // Append forward: replacing in place shifts the tail once per match, which is
             // quadratic for a replace-all with thousands of matches.
@@ -606,12 +616,18 @@ public enum SourceSearch: Sendable {
             for index in selected {
                 let matchRange = ranges[index]
                 guard matchRange.location >= cursor else { return nil }
-                updated.append(snapshot.substring(
-                    with: NSRange(location: cursor, length: matchRange.location - cursor)
-                ))
-                updated.append(expandedReplacement(
-                    forMatchAt: index, replacement: replacement, template: template
-                ))
+                if matchRange.location > cursor {
+                    updated.append(snapshot.substring(
+                        with: NSRange(location: cursor, length: matchRange.location - cursor)
+                    ))
+                }
+                if isLiteralReplacement {
+                    updated.append(replacement)
+                } else {
+                    updated.append(expandedReplacement(
+                        forMatchAt: index, replacement: replacement, template: replacement
+                    ))
+                }
                 cursor = NSMaxRange(matchRange)
             }
 
@@ -811,6 +827,7 @@ public enum SourceSearch: Sendable {
         let deadline = clock.now.advanced(by: timeout)
         var matches: [NSTextCheckingResult] = []
         var timedOut = false
+        var callbackCount = 0
         let isScoped = searchRange.location != 0 || searchRange.length != text.length
         // For selection-scoped scans, keep bounds transparent and non-anchoring so lookarounds,
         // whole-word boundaries, and line anchors reflect the true surrounding document.
@@ -820,6 +837,7 @@ public enum SourceSearch: Sendable {
 
         // `stop` is only honoured when the block runs, so `.reportProgress` asks for
         // periodic calls (with a nil match) while a single long match is in flight.
+        // Sample `clock.now` every 64 callbacks to avoid per-match clock syscalls on dense scans.
         compiled.regex.enumerateMatches(
             in: source, options: matchingOptions, range: searchRange
         ) { match, _, stop in
@@ -828,20 +846,31 @@ public enum SourceSearch: Sendable {
                     matches.append(match)
                 }
             }
-            if clock.now >= deadline {
+            callbackCount &+= 1
+            if (callbackCount & 63) == 0, clock.now >= deadline {
                 timedOut = true
                 stop.pointee = true
             }
         }
+        if !timedOut, clock.now >= deadline {
+            timedOut = true
+        }
         guard !timedOut else {
             return Result(status: .timedOut, error: .timedOut, query: query, source: source, scope: searchRange)
         }
-        guard matches.allSatisfy({ match in
-            (0..<match.numberOfRanges).allSatisfy { groupIndex in
-                let groupRange = match.range(at: groupIndex)
-                return groupRange.location == NSNotFound || isSafe(groupRange, in: text)
+        let hasCaptureGroups = compiled.regex.numberOfCaptureGroups > 0
+        let rangesAreSafe: Bool
+        if hasCaptureGroups {
+            rangesAreSafe = matches.allSatisfy { match in
+                (0..<match.numberOfRanges).allSatisfy { groupIndex in
+                    let groupRange = match.range(at: groupIndex)
+                    return groupRange.location == NSNotFound || isSafe(groupRange, in: text)
+                }
             }
-        }) else {
+        } else {
+            rangesAreSafe = matches.allSatisfy { isSafe($0.range, in: text) }
+        }
+        guard rangesAreSafe else {
             return Result(
                 status: .unsafeMatchRange,
                 error: .unsafeMatchRange,
