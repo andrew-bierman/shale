@@ -526,4 +526,28 @@ struct SourceSearchTests {
             #expect(found.ranges == [NSRange(location: 7, length: token.utf16.count)])
         }
     }
+
+    @Test func captureFreeRegexAndDenseSearchFastPaths() throws {
+        // Capture-free regex (`numberOfCaptureGroups == 0`) skips per-match capture arrays
+        // while preserving `$0` template expansion, literal replacement, and captureRanges.
+        let source = "cat and dog and cat"
+        let result = SourceSearch.search(source, for: .init(#"cat|dog"#, regularExpression: true))
+        #expect(result.ranges.count == 3)
+        #expect(result.captureRanges(forMatchAt: 0) == [NSRange(location: 0, length: 3)])
+        #expect(result.captureStrings(forMatchAt: 1) == ["dog"])
+        #expect(result.replacementPreview(forMatchAt: 1, with: "[$0]", mode: .template) == "[dog]")
+        #expect(result.replacementPreview(forMatchAt: 1, with: "[$0]", mode: .literal) == "[$0]")
+
+        let templateEdit = try #require(result.replaceAll(with: "<$0>", mode: .template))
+        #expect(templateEdit.applying(to: source) == "<cat> and <dog> and <cat>")
+
+        let literalEdit = try #require(result.replaceAll(with: "$0\\raw", mode: .literal))
+        #expect(literalEdit.applying(to: source) == "$0\\raw and $0\\raw and $0\\raw")
+
+        // Dense scan (>256 matches) exercises periodic deadline sampling without losing matches.
+        let dense = Array(repeating: "needle", count: 300).joined(separator: " ")
+        let denseResult = SourceSearch.search(dense, for: .init("needle"))
+        #expect(denseResult.status == .valid)
+        #expect(denseResult.count == 300)
+    }
 }

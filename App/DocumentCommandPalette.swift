@@ -137,17 +137,30 @@ struct DocumentCommandPalette: View {
     @State private var selected: PaletteItem?
     @FocusState private var queryFocused: Bool
 
-    private var items: [PaletteItem] {
+    private static let baseCommandsWithoutEditing: [PaletteItem] = {
         var base: [PaletteItem] = ShaleViewMode.allCases.map { .document(.mode($0)) }
             + [.document(.focusEditor), .document(.find), .document(.printDocument), .document(.openSettings)]
         #if os(macOS)
         base.append(.document(.toggleFloating))
         #endif
-        if onEditingCommand != nil {
-            base += DocumentEditingCommand.allCases.map(PaletteItem.editing)
-        }
-        let all = base + headings.map { .document(.heading($0, sourceVersion)) }
+        return base
+    }()
+
+    private static let baseCommandsWithEditing: [PaletteItem] =
+        baseCommandsWithoutEditing + DocumentEditingCommand.allCases.map(PaletteItem.editing)
+
+    private var items: [PaletteItem] {
+        let base = onEditingCommand != nil ? Self.baseCommandsWithEditing : Self.baseCommandsWithoutEditing
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if headings.isEmpty && search.isEmpty {
+            return base
+        }
+        var all: [PaletteItem] = []
+        all.reserveCapacity(base.count + headings.count)
+        all.append(contentsOf: base)
+        for heading in headings {
+            all.append(.document(.heading(heading, sourceVersion)))
+        }
         guard !search.isEmpty else { return all }
         return all.filter {
             $0.title.localizedStandardContains(search)
@@ -156,18 +169,19 @@ struct DocumentCommandPalette: View {
     }
 
     var body: some View {
+        let currentItems = items
         NavigationStack {
             ScrollViewReader { proxy in
                 List {
                     #if os(macOS)
                     // macOS sheets only show confirm/cancel toolbar items, so the field is a list row.
-                    Section { queryField }
+                    Section { queryField(choices: currentItems) }
                     #endif
                     Section {
-                        if items.isEmpty {
+                        if currentItems.isEmpty {
                             ContentUnavailableView("No commands", systemImage: "magnifyingglass")
                         } else {
-                            ForEach(items) { item in row(item) }
+                            ForEach(currentItems) { item in row(item) }
                         }
                     }
                 }
@@ -185,17 +199,17 @@ struct DocumentCommandPalette: View {
                 #if compiler(>=6.4)
                 if #available(iOS 27.1, *) {
                     ToolbarItem(placement: .principal) {
-                        queryField.frame(minWidth: 160, idealWidth: 260, maxWidth: 400)
+                        queryField(choices: currentItems).frame(minWidth: 160, idealWidth: 260, maxWidth: 400)
                     }
                     .axisBehavior(.horizontalOnly)
                 } else {
                     ToolbarItem(placement: .principal) {
-                        queryField.frame(minWidth: 160, idealWidth: 260, maxWidth: 400)
+                        queryField(choices: currentItems).frame(minWidth: 160, idealWidth: 260, maxWidth: 400)
                     }
                 }
                 #else
                 ToolbarItem(placement: .principal) {
-                    queryField.frame(minWidth: 160, idealWidth: 260, maxWidth: 400)
+                    queryField(choices: currentItems).frame(minWidth: 160, idealWidth: 260, maxWidth: 400)
                 }
                 #endif
                 #endif
@@ -225,7 +239,7 @@ struct DocumentCommandPalette: View {
         #if os(macOS)
         .frame(minWidth: 450, idealWidth: 450, minHeight: 380, idealHeight: 380)
         #endif
-        .onChange(of: items, initial: true) { _, matches in
+        .onChange(of: currentItems, initial: true) { _, matches in
             if case .document(.heading(_, let version))? = selected, version != sourceVersion {
                 selected = nil
             } else if selected.map(matches.contains) != true {
@@ -247,17 +261,17 @@ struct DocumentCommandPalette: View {
         #endif
     }
 
-    private var queryField: some View {
+    private func queryField(choices: [PaletteItem]) -> some View {
         TextField("Search commands", text: $query, prompt: Text("Search commands"))
             .labelsHidden()
             .textFieldStyle(.roundedBorder)
             .focused($queryFocused)
             .accessibilityIdentifier("command-palette-query")
             .onSubmit {
-                if let item = selected, items.contains(item) { trigger(item) }
+                if let item = selected, choices.contains(item) { trigger(item) }
             }
-            .onKeyPress(.upArrow) { move(-1); return .handled }
-            .onKeyPress(.downArrow) { move(1); return .handled }
+            .onKeyPress(.upArrow) { move(-1, in: choices); return .handled }
+            .onKeyPress(.downArrow) { move(1, in: choices); return .handled }
     }
 
     private func trigger(_ item: PaletteItem) {
@@ -286,8 +300,7 @@ struct DocumentCommandPalette: View {
         .id(item)
     }
 
-    private func move(_ offset: Int) {
-        let choices = items
+    private func move(_ offset: Int, in choices: [PaletteItem]) {
         guard !choices.isEmpty else { return }
         let index = selected.flatMap { choices.firstIndex(of: $0) } ?? (offset > 0 ? -1 : 0)
         selected = choices[(index + offset + choices.count) % choices.count]
