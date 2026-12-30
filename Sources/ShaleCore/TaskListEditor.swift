@@ -78,9 +78,8 @@ public enum TaskListEditor {
         var activeFenceLength = 0
         var comment = HTMLCommentBlock()
 
-        let lines = splitLines(markdown)
-        for (lineIndex, line) in lines.enumerated() {
-            if activeFence == nil, comment.consume(line) { continue }
+        forEachLine(in: markdown) { lineIndex, line in
+            if activeFence == nil, comment.consume(line) { return }
             let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
             if let fence = parseFence(trimmed) {
                 if let current = activeFence {
@@ -92,11 +91,11 @@ public enum TaskListEditor {
                     activeFence = fence.char
                     activeFenceLength = fence.length
                 }
-                continue
+                return
             }
 
             if activeFence != nil {
-                continue
+                return
             }
 
             if let match = matchTaskLine(line) {
@@ -148,11 +147,11 @@ public enum TaskListEditor {
         }
 
         guard uniqueTask(titled: task.text, in: original) == task,
-              let currentTask = uniqueTask(titled: task.text, in: current) else { return nil }
+              let currentTask = uniqueTask(titled: task.text, in: current),
+              let originalLine = lineSlice(in: original, onLine: task.lineNumber),
+              let currentLine = lineSlice(in: current, onLine: currentTask.lineNumber) else { return nil }
 
         // Verify that the whole row is part of an unchanged prefix or suffix.
-        let originalLine = splitLines(original)[task.lineNumber - 1]
-        let currentLine = splitLines(current)[currentTask.lineNumber - 1]
         let unchangedPrefix = original[..<originalLine.endIndex].utf8
             .elementsEqual(current[..<currentLine.endIndex].utf8)
         let unchangedSuffix = original[originalLine.startIndex...].utf8
@@ -162,27 +161,121 @@ public enum TaskListEditor {
     }
 
     private static func uniqueTask(titled title: String, in markdown: String) -> TaskListItem? {
-        let matches = parse(markdown).filter { $0.text == title }
-        return matches.count == 1 ? matches.first : nil
+        var found: TaskListItem?
+        for item in parse(markdown) where item.text == title {
+            if found != nil { return nil }
+            found = item
+        }
+        return found
+    }
+
+    private static func hasParsedTask(onLine lineNumber: Int, in items: [TaskListItem]) -> Bool {
+        var low = 0
+        var high = items.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            let midLine = items[mid].lineNumber
+            if midLine == lineNumber {
+                return true
+            } else if midLine < lineNumber {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return false
     }
 
     private static func taskMatch(in markdown: String, onLine lineNumber: Int) -> TaskMatch? {
         guard lineNumber > 0 else { return nil }
-        let lines = splitLines(markdown)
-        guard lineNumber <= lines.count else { return nil }
         // A checkbox-shaped line inside fenced code or an HTML comment is not a task.
-        guard parse(markdown).contains(where: { $0.lineNumber == lineNumber }) else { return nil }
-        return matchTaskLine(lines[lineNumber - 1])
+        guard hasParsedTask(onLine: lineNumber, in: parse(markdown)),
+              let line = lineSlice(in: markdown, onLine: lineNumber) else { return nil }
+        return matchTaskLine(line)
     }
 
-    private static func splitLines(_ text: String) -> [Substring] {
-        text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+    /// Streams LF and CRLF lines in-place without allocating a `[Substring]` array.
+    private static func forEachLine(in text: String, _ body: (Int, Substring) -> Void) {
+        let bytes = text.utf8
+        var start = bytes.startIndex
+        var cursor = start
+        var lineIndex = 0
+        while cursor < bytes.endIndex {
+            if bytes[cursor] == 0x0A {
+                let end: String.Index
+                if cursor > start {
+                    let prev = bytes.index(before: cursor)
+                    end = bytes[prev] == 0x0D ? prev : cursor
+                } else {
+                    end = cursor
+                }
+                body(lineIndex, text[start..<end])
+                lineIndex += 1
+                cursor = bytes.index(after: cursor)
+                start = cursor
+            } else {
+                cursor = bytes.index(after: cursor)
+            }
+        }
+        body(lineIndex, text[start..<bytes.endIndex])
+    }
+
+    /// Returns the 1-based LF/CRLF line slice without allocating an array of surrounding lines.
+    private static func lineSlice(in text: String, onLine targetLine: Int) -> Substring? {
+        guard targetLine > 0 else { return nil }
+        let bytes = text.utf8
+        var start = bytes.startIndex
+        var cursor = start
+        var currentLine = 1
+        while cursor < bytes.endIndex {
+            if bytes[cursor] == 0x0A {
+                if currentLine == targetLine {
+                    let end: String.Index
+                    if cursor > start {
+                        let prev = bytes.index(before: cursor)
+                        end = bytes[prev] == 0x0D ? prev : cursor
+                    } else {
+                        end = cursor
+                    }
+                    return text[start..<end]
+                }
+                currentLine += 1
+                cursor = bytes.index(after: cursor)
+                start = cursor
+            } else {
+                cursor = bytes.index(after: cursor)
+            }
+        }
+        return currentLine == targetLine ? text[start..<bytes.endIndex] : nil
     }
 
     private struct TaskMatch {
         let isChecked: Bool
         let stateRange: Range<String.Index>
         let text: String
+    }
+
+    private static func trimHorizontalWhitespace(_ slice: Substring) -> Substring {
+        var start = slice.startIndex
+        var end = slice.endIndex
+        while start < end {
+            let scalar = slice[start].unicodeScalars.first!
+            if scalar == " " || scalar == "\t" || (scalar.value >= 0x80 && CharacterSet.whitespaces.contains(scalar)) {
+                start = slice.index(after: start)
+            } else {
+                break
+            }
+        }
+        while end > start {
+            let prev = slice.index(before: end)
+            let scalar = slice[prev].unicodeScalars.last!
+            if scalar == " " || scalar == "\t" || (scalar.value >= 0x80 && CharacterSet.whitespaces.contains(scalar)) {
+                end = prev
+            } else {
+                break
+            }
+        }
+        return slice[start..<end]
     }
 
     private static func matchTaskLine(_ line: Substring) -> TaskMatch? {
@@ -221,7 +314,7 @@ public enum TaskListEditor {
             return nil
         }
 
-        let text = String(line[afterBracket...]).trimmingCharacters(in: .whitespaces)
+        let text = String(trimHorizontalWhitespace(line[afterBracket...]))
         return TaskMatch(
             isChecked: stateChar == "x" || stateChar == "X",
             stateRange: stateStart..<stateEnd,
@@ -240,8 +333,8 @@ public enum TaskListEditor {
             idx = trimmed.index(after: idx)
         }
         guard count >= 3 else { return nil }
-        let rest = trimmed[idx...].trimmingCharacters(in: .whitespaces)
-        if first == "`" && rest.contains("`") {
+        let rest = trimHorizontalWhitespace(trimmed[idx...])
+        if first == "`" && rest.utf8.contains(UInt8(ascii: "`")) {
             return nil
         }
         return (first, count, rest.isEmpty)

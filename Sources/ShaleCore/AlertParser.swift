@@ -96,17 +96,15 @@ public enum AlertParser {
 
     private static func parseUncached(_ markdown: String) -> [GitHubAlert] {
         var alerts: [GitHubAlert] = []
-        // CRLF is one Swift Character, so split on encoded line feeds instead.
-        let lines = MarkdownSourceLine.split(markdown).map(\.content)
-
         var activeKind: AlertKind?
         // GitHub only honours the marker on the first line of a blockquote.
         var isInsideQuote = false
-        var bodyLines: [String] = []
+        var bodyLines: [Substring] = []
         var startLine = 0
         var activeFence: Character?
         var activeFenceLength = 0
         var comment = HTMLCommentBlock()
+        var lineCount = 0
 
         func flush(endLine: Int) {
             if let kind = activeKind {
@@ -120,20 +118,20 @@ public enum AlertParser {
                     )
                 )
                 activeKind = nil
-                bodyLines.removeAll()
+                bodyLines.removeAll(keepingCapacity: true)
                 startLine = 0
             }
         }
 
-        for (index, rawLine) in lines.enumerated() {
-            let line: Substring = rawLine.hasSuffix("\r") ? rawLine.dropLast() : rawLine
+        forEachLine(in: markdown) { index, line in
+            lineCount = index + 1
             let leadingSpaces = line.prefix(while: { $0 == " " }).count
             let trimmed = line.dropFirst(leadingSpaces)
 
             if activeFence == nil, comment.consume(line) {
                 flush(endLine: index)
                 isInsideQuote = false
-                continue
+                return
             }
 
             if leadingSpaces < 4, let fence = parseFence(trimmed) {
@@ -148,24 +146,24 @@ public enum AlertParser {
                     activeFence = fence.char
                     activeFenceLength = fence.length
                 }
-                continue
+                return
             }
 
             if activeFence != nil {
-                continue
+                return
             }
 
-            guard leadingSpaces < 4, trimmed.hasPrefix(">") else {
+            guard leadingSpaces < 4, trimmed.utf8.first == UInt8(ascii: ">") else {
                 flush(endLine: index)
                 isInsideQuote = false
-                continue
+                return
             }
             let startsQuote = !isInsideQuote
             isInsideQuote = true
 
-            var content = String(trimmed.dropFirst())
-            if content.hasPrefix(" ") {
-                content.removeFirst()
+            var content = trimmed.dropFirst()
+            if content.utf8.first == UInt8(ascii: " ") {
+                content = content.dropFirst()
             }
 
             if activeKind == nil {
@@ -173,15 +171,68 @@ public enum AlertParser {
                 if startsQuote, let kind = matchAlertHeader(content) {
                     activeKind = kind
                     startLine = index + 1
-                    bodyLines = []
+                    bodyLines.removeAll(keepingCapacity: true)
                 }
             } else {
                 bodyLines.append(content)
             }
         }
 
-        flush(endLine: lines.count)
+        flush(endLine: lineCount)
         return alerts
+    }
+
+    /// Streams LF/CRLF lines in-place over UTF-8 without allocating intermediate line arrays.
+    private static func forEachLine(in source: String, _ body: (Int, Substring) -> Void) {
+        let bytes = source.utf8
+        var start = bytes.startIndex
+        var cursor = start
+        var index = 0
+        while cursor < bytes.endIndex {
+            if bytes[cursor] == 0x0A {
+                var end = cursor
+                if end > start, bytes[bytes.index(before: end)] == 0x0D {
+                    end = bytes.index(before: end)
+                }
+                if end > start, bytes[bytes.index(before: end)] == 0x0D {
+                    end = bytes.index(before: end)
+                }
+                body(index, source[start..<end])
+                index += 1
+                cursor = bytes.index(after: cursor)
+                start = cursor
+            } else {
+                cursor = bytes.index(after: cursor)
+            }
+        }
+        var tailEnd = bytes.endIndex
+        if tailEnd > start, bytes[bytes.index(before: tailEnd)] == 0x0D {
+            tailEnd = bytes.index(before: tailEnd)
+        }
+        body(index, source[start..<tailEnd])
+    }
+
+    private static func trimHorizontalWhitespace(_ slice: Substring) -> Substring {
+        var start = slice.startIndex
+        var end = slice.endIndex
+        while start < end {
+            let scalar = slice[start].unicodeScalars.first!
+            if scalar == " " || scalar == "\t" || (scalar.value >= 0x80 && CharacterSet.whitespaces.contains(scalar)) {
+                start = slice.index(after: start)
+            } else {
+                break
+            }
+        }
+        while end > start {
+            let prev = slice.index(before: end)
+            let scalar = slice[prev].unicodeScalars.last!
+            if scalar == " " || scalar == "\t" || (scalar.value >= 0x80 && CharacterSet.whitespaces.contains(scalar)) {
+                end = prev
+            } else {
+                break
+            }
+        }
+        return slice[start..<end]
     }
 
     private static func parseFence(_ trimmed: Substring) -> (char: Character, length: Int, isClosing: Bool)? {
@@ -195,19 +246,57 @@ public enum AlertParser {
             idx = trimmed.index(after: idx)
         }
         guard count >= 3 else { return nil }
-        let rest = trimmed[idx...].trimmingCharacters(in: .whitespaces)
-        if first == "`" && rest.contains("`") {
+        let rest = trimHorizontalWhitespace(trimmed[idx...])
+        if first == "`" && rest.utf8.contains(UInt8(ascii: "`")) {
             return nil
         }
         return (first, count, rest.isEmpty)
     }
 
     static func matchAlertHeader(_ content: String) -> AlertKind? {
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("[!") && trimmed.hasSuffix("]") else {
+        matchAlertHeader(content[...])
+    }
+
+    static func matchAlertHeader(_ content: Substring) -> AlertKind? {
+        let trimmed = trimHorizontalWhitespace(content)
+        guard trimmed.utf8.count >= 6,
+              trimmed.hasPrefix("[!"),
+              trimmed.hasSuffix("]") else {
             return nil
         }
-        let token = String(trimmed.dropFirst(2).dropLast()).uppercased()
-        return AlertKind(rawValue: token)
+        let inner = trimmed.dropFirst(2).dropLast()
+        let utf8 = inner.utf8
+        for byte in utf8 where byte >= 0x80 {
+            return AlertKind(rawValue: String(inner).uppercased())
+        }
+        switch utf8.count {
+        case 3:
+            return asciiEqualsLower(utf8, "tip") ? .tip : nil
+        case 4:
+            return asciiEqualsLower(utf8, "note") ? .note : nil
+        case 7:
+            if asciiEqualsLower(utf8, "warning") { return .warning }
+            if asciiEqualsLower(utf8, "caution") { return .caution }
+            return nil
+        case 9:
+            return asciiEqualsLower(utf8, "important") ? .important : nil
+        default:
+            return nil
+        }
+    }
+
+    private static func asciiEqualsLower(_ slice: Substring.UTF8View, _ lowerLiteral: StaticString) -> Bool {
+        var idx = slice.startIndex
+        var offset = 0
+        let ptr = lowerLiteral.utf8Start
+        let len = lowerLiteral.utf8CodeUnitCount
+        while idx < slice.endIndex && offset < len {
+            let b = slice[idx]
+            let lower = (b >= UInt8(ascii: "A") && b <= UInt8(ascii: "Z")) ? (b | 0x20) : b
+            if lower != ptr[offset] { return false }
+            idx = slice.index(after: idx)
+            offset += 1
+        }
+        return idx == slice.endIndex && offset == len
     }
 }
