@@ -23,6 +23,11 @@ enum ShaleSettingsKeys {
     static let highlightCodeFencesInline = "highlightCodeFencesInline"
     static let showDiagramsDrawerInInline = "showDiagramsDrawerInInline"
     static let autoLinkPastedURLs = "autoLinkPastedURLs"
+    static let editorAutoClosePairs = "editorAutoClosePairs"
+
+    static let exportTheme = "exportTheme"
+    static let exportIncludeTableOfContents = "exportIncludeTableOfContents"
+    static let exportIncludePrintStyles = "exportIncludePrintStyles"
 
     static let externalReloadBehavior = "externalReloadBehavior"
     static let floatByDefault = "floatByDefault"
@@ -92,6 +97,15 @@ enum WindowVibrancyStyle: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
 }
 
+enum ExportThemePreset: String, CaseIterable, Identifiable, Sendable {
+    case system = "System"
+    case light = "Light"
+    case dark = "Dark"
+    case sepia = "Sepia"
+
+    var id: Self { self }
+}
+
 struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewMode = ShaleViewMode.split.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
@@ -114,6 +128,11 @@ struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.highlightCodeFencesInline) private var highlightCodeFencesInline = true
     @AppStorage(ShaleSettingsKeys.showDiagramsDrawerInInline) private var showDiagramsDrawerInInline = true
     @AppStorage(ShaleSettingsKeys.autoLinkPastedURLs) private var autoLinkPastedURLs = true
+    @AppStorage(ShaleSettingsKeys.editorAutoClosePairs) private var editorAutoClosePairs = true
+
+    @AppStorage(ShaleSettingsKeys.exportTheme) private var exportTheme = ExportThemePreset.system.rawValue
+    @AppStorage(ShaleSettingsKeys.exportIncludeTableOfContents) private var exportIncludeTableOfContents = false
+    @AppStorage(ShaleSettingsKeys.exportIncludePrintStyles) private var exportIncludePrintStyles = true
 
     @AppStorage(ShaleSettingsKeys.externalReloadBehavior) private var externalReloadBehavior = ExternalReloadBehavior.autoWhenClean.rawValue
     @AppStorage(ShaleSettingsKeys.floatByDefault) private var floatByDefault = false
@@ -122,6 +141,8 @@ struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.titleBarStyle) private var titleBarStyle = TitleBarStyle.softBlur.rawValue
     @AppStorage(ShaleSettingsKeys.showPinButtonInToolbar) private var showPinButtonInToolbar = true
     @State private var showResetConfirmation = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     #if !os(macOS)
     @Environment(\.dismiss) private var dismiss
@@ -300,12 +321,26 @@ struct ShaleSettingsView: View {
         }
         #if os(macOS)
         sliderRow("Window Transparency", value: $windowTransparency, in: 0.0...0.85, step: 0.05, display: "\(Int(windowTransparency * 100))%")
-        if windowTransparency > 0.01 {
+            .disabled(reduceTransparency)
+        if reduceTransparency {
+            HStack(spacing: 8) {
+                Image(systemName: "eye.circle")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("Reduce Transparency is active in System Settings — Liquid Glass and translucent windows automatically use high-contrast opaque surfaces.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .shaleGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else if windowTransparency > 0.01 {
             Picker("Glass Material", selection: $vibrancyMaterial) {
                 ForEach(WindowVibrancyStyle.allCases) { style in
                     Text(style.rawValue).tag(style.rawValue)
                 }
             }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: windowTransparency > 0.01)
         }
         Picker("Title Bar Style", selection: $titleBarStyle) {
             ForEach(TitleBarStyle.allCases) { style in
@@ -323,6 +358,8 @@ struct ShaleSettingsView: View {
         Toggle("Show Diagrams & Math Drawer in Inline Mode", isOn: $showDiagramsDrawerInInline)
         Toggle("Auto-Link Pasted URLs Over Selected Text", isOn: $autoLinkPastedURLs)
             .accessibilityIdentifier("shale.settings.autoLinkPastedURLs")
+        Toggle("Auto-Close Markdown Delimiter Pairs", isOn: $editorAutoClosePairs)
+            .accessibilityIdentifier("shale.settings.editorAutoClosePairs")
     }
 
     @ViewBuilder
@@ -331,6 +368,15 @@ struct ShaleSettingsView: View {
             ForEach(ExternalReloadBehavior.allCases) { behavior in
                 Text(behavior.rawValue).tag(behavior.rawValue)
             }
+        }
+        Section("Export") {
+            Picker("HTML Export Theme", selection: $exportTheme) {
+                ForEach(ExportThemePreset.allCases) { preset in
+                    Text(preset.rawValue).tag(preset.rawValue)
+                }
+            }
+            Toggle("Include Table of Contents in Exports", isOn: $exportIncludeTableOfContents)
+            Toggle("Embed Print Stylesheet in HTML Exports", isOn: $exportIncludePrintStyles)
         }
         #if os(macOS)
         Section {

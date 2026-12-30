@@ -33,6 +33,7 @@ PROP_TO_ALLOWED_CONST = {
     "vibrancyMaterial": "allowedVibrancyMaterials",
     "externalReloadBehavior": "allowedExternalReloadBehaviors",
     "titleBarStyle": "allowedTitleBarStyles",
+    "exportTheme": "allowedExportThemes",
 }
 
 PROP_TO_RANGE_CONST = {

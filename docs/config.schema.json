@@ -157,6 +157,27 @@
       "type": "boolean",
       "description": "Repair incomplete Markdown structures during live streaming updates.",
       "default": true
+    },
+    "editorAutoClosePairs": {
+      "type": "boolean",
+      "description": "Automatically pair Markdown emphasis, bracket, and backtick delimiters while typing.",
+      "default": true
+    },
+    "exportTheme": {
+      "type": "string",
+      "description": "Color palette used when exporting standalone HTML documents.",
+      "enum": ["System", "Light", "Dark", "Sepia"],
+      "default": "System"
+    },
+    "exportIncludeTableOfContents": {
+      "type": "boolean",
+      "description": "Include a generated table of contents at the top of HTML and PDF exports.",
+      "default": false
+    },
+    "exportIncludePrintStyles": {
+      "type": "boolean",
+      "description": "Embed print-optimized @media print CSS in exported HTML documents.",
+      "default": true
     }
   }
 }

@@ -35,21 +35,32 @@ extension View {
 #if os(macOS)
 struct VisualEffectBackdrop: NSViewRepresentable {
     let style: WindowVibrancyStyle
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.blendingMode = .behindWindow
-        view.state = .active
-        view.material = nsMaterial(for: style)
+        configure(view)
         return view
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        configure(view)
+    }
+
+    private func configure(_ view: NSVisualEffectView) {
+        let shouldOpaque = reduceTransparency || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         view.blendingMode = .behindWindow
-        view.state = .active
-        let desired = nsMaterial(for: style)
-        if view.material != desired {
-            view.material = desired
+        if shouldOpaque {
+            view.state = .inactive
+            view.wantsLayer = true
+            view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        } else {
+            view.state = .active
+            view.layer?.backgroundColor = nil
+            let desired = nsMaterial(for: style)
+            if view.material != desired {
+                view.material = desired
+            }
         }
     }
 
@@ -69,6 +80,8 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
     let titleBarStyle: TitleBarStyle
     let isCleanRelativeToDisk: Bool
     let snapTopRightRequest: UUID?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -94,10 +107,16 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
         }
     }
 
+    private var effectiveTransparent: Bool {
+        isTransparent
+            && !reduceTransparency
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    }
+
     private var desiredState: Coordinator.AppliedState {
         Coordinator.AppliedState(
             isFloating: isFloating,
-            isTransparent: isTransparent,
+            isTransparent: effectiveTransparent,
             hideTitleBar: hideTitleBar,
             titleBarStyle: titleBarStyle
         )
@@ -126,7 +145,7 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
                 window.collectionBehavior.remove(.canJoinAllSpaces)
             }
 
-            if isTransparent {
+            if desired.isTransparent {
                 window.isOpaque = false
                 window.backgroundColor = .clear
             } else {
@@ -181,7 +200,8 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
                     x: visible.maxX - targetWidth - 16,
                     y: visible.maxY - targetHeight - 16
                 )
-                let shouldAnimate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                let shouldAnimate = !reduceMotion
+                    && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 window.setFrame(
                     NSRect(origin: origin, size: NSSize(width: targetWidth, height: targetHeight)),
                     display: true,
