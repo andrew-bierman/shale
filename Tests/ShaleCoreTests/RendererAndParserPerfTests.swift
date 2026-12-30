@@ -14,7 +14,7 @@ struct RendererAndParserPerfTests {
         Café 🚀 & a < b > c "quoted" 'ok'
 
         > [!WARNING]
-        > Watch out for `a < b && c > d`
+        > Watch out for `a < b && c > d "q" 's'`
 
         - [x] Done & verified
         - [ ] Pending <next>
@@ -36,9 +36,9 @@ struct RendererAndParserPerfTests {
 
         #expect(html.contains("<title>Title &amp; &lt;Tag&gt; &quot;Quotes&quot; &#39;Single&#39;</title>"))
         #expect(html.contains("<p>Plain ASCII paragraph without escapes.</p>"))
-        #expect(html.contains("Café 🚀 &amp; a &lt; b &gt; c &quot;quoted&quot; &#39;ok&#39;"))
+        #expect(html.contains("Café 🚀 &amp; a &lt; b &gt; c “quoted” ‘ok’"))
         #expect(html.contains("<blockquote class=\"alert\">\n<p><strong>Warning</strong></p>"))
-        #expect(html.contains("<code>a &lt; b &amp;&amp; c &gt; d</code>"))
+        #expect(html.contains("<code>a &lt; b &amp;&amp; c &gt; d &quot;q&quot; &#39;s&#39;</code>"))
         #expect(html.contains("<li><p>[x] Done &amp; verified</p></li>"))
         #expect(html.contains("<li><p>[ ] Pending &lt;next&gt;</p></li>"))
         #expect(html.contains("style=\"text-align: center\""))
