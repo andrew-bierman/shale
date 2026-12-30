@@ -14,7 +14,7 @@ public struct EditorSourceSync: Sendable {
 
     /// Call when the editor is ready to display an external document change.
     public mutating func acceptDocument(_ document: String) -> Bool {
-        guard !synchronizedSource.utf8.elementsEqual(document.utf8) else { return false }
+        guard !ExternalFileSyncPolicy.sameBytes(synchronizedSource, document) else { return false }
         synchronizedSource = document
         return true
     }
@@ -22,7 +22,7 @@ public struct EditorSourceSync: Sendable {
     /// Call after marked text ends or a regular edit finishes.
     public mutating func commit(editor: String, document: String) -> CommitAction {
         let documentChanged = acceptDocument(document)
-        guard !editor.utf8.elementsEqual(document.utf8) else { return .unchanged }
+        guard !ExternalFileSyncPolicy.sameBytes(editor, document) else { return .unchanged }
         if documentChanged { return .reloadDocument }
         synchronizedSource = editor
         return .publishEditor

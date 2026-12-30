@@ -206,10 +206,15 @@ public struct DocumentStats: Equatable, Sendable {
         guard !source.isEmpty else {
             return DocumentStats(words: 0, characters: 0, lines: 0)
         }
+        if let ascii = source.utf8.withContiguousStorageIfAvailable({ scanASCIIBasicCounts($0) }) ?? nil {
+            return DocumentStats(words: ascii.words, characters: ascii.characters, lines: ascii.lines)
+        }
         var words = 0
         var inWord = false
         var lines = 1
+        var characters = 0
         for ch in source {
+            characters += 1
             if ch.isNewline {
                 lines += 1
                 inWord = false
@@ -220,7 +225,58 @@ public struct DocumentStats: Equatable, Sendable {
                 words += 1
             }
         }
-        return DocumentStats(words: words, characters: source.count, lines: lines)
+        return DocumentStats(words: words, characters: characters, lines: lines)
+    }
+
+    private struct ASCIIBasicCounts {
+        let words: Int
+        let characters: Int
+        let nonWhitespaceCharacters: Int
+        let lines: Int
+    }
+
+    /// Single-pass contiguous UTF-8 scanner matching Swift `Character` grapheme/newline/whitespace
+    /// semantics on pure ASCII (`0x00...0x7F`), treating `\r\n` as a single newline grapheme cluster.
+    private static func scanASCIIBasicCounts(_ buf: UnsafeBufferPointer<UInt8>) -> ASCIIBasicCounts? {
+        for i in 0..<buf.count where buf[i] >= 0x80 {
+            return nil
+        }
+        var words = 0
+        var inWord = false
+        var lines = 1
+        var characters = 0
+        var nonWhitespace = 0
+        var i = 0
+        while i < buf.count {
+            let b = buf[i]
+            characters += 1
+            if b == 0x0D {
+                lines += 1
+                inWord = false
+                if i + 1 < buf.count, buf[i + 1] == 0x0A {
+                    i += 2
+                    continue
+                }
+            } else if b == 0x0A || b == 0x0B || b == 0x0C {
+                lines += 1
+                inWord = false
+            } else if b == 0x09 || b == 0x20 {
+                inWord = false
+            } else {
+                nonWhitespace += 1
+                if !inWord {
+                    inWord = true
+                    words += 1
+                }
+            }
+            i += 1
+        }
+        return ASCIIBasicCounts(
+            words: words,
+            characters: characters,
+            nonWhitespaceCharacters: nonWhitespace,
+            lines: lines
+        )
     }
 
     /// Computes a full CJK-aware analytics snapshot including prose/code split, reading & speaking
@@ -248,27 +304,37 @@ public struct DocumentStats: Equatable, Sendable {
             return cached.snapshot
         }
 
-        // Single pass over grapheme clusters for exact consistency with `DocumentStats.compute(_:)`.
+        // Single pass over ASCII bytes (when pure ASCII) or grapheme clusters for exact consistency
+        // with `DocumentStats.compute(_:)` without a duplicate `source.count` traversal.
         var whitespaceWords = 0
-        var inWhitespaceWord = false
         var lines = 1
+        var totalCharacters = 0
         var charactersWithoutWhitespace = 0
         var cjkCharacters = 0
 
-        for ch in source {
-            if ch.isNewline {
-                lines += 1
-                inWhitespaceWord = false
-            } else if ch.isWhitespace {
-                inWhitespaceWord = false
-            } else {
-                charactersWithoutWhitespace += 1
-                if !inWhitespaceWord {
-                    inWhitespaceWord = true
-                    whitespaceWords += 1
-                }
-                if isCJKCharacter(ch) {
-                    cjkCharacters += 1
+        if let ascii = source.utf8.withContiguousStorageIfAvailable({ scanASCIIBasicCounts($0) }) ?? nil {
+            whitespaceWords = ascii.words
+            lines = ascii.lines
+            totalCharacters = ascii.characters
+            charactersWithoutWhitespace = ascii.nonWhitespaceCharacters
+        } else {
+            var inWhitespaceWord = false
+            for ch in source {
+                totalCharacters += 1
+                if ch.isNewline {
+                    lines += 1
+                    inWhitespaceWord = false
+                } else if ch.isWhitespace {
+                    inWhitespaceWord = false
+                } else {
+                    charactersWithoutWhitespace += 1
+                    if !inWhitespaceWord {
+                        inWhitespaceWord = true
+                        whitespaceWords += 1
+                    }
+                    if isCJKCharacter(ch) {
+                        cjkCharacters += 1
+                    }
                 }
             }
         }
@@ -282,6 +348,7 @@ public struct DocumentStats: Equatable, Sendable {
         var codeWords = 0
         var codeBlocks = 0
         var proseLines: [Substring] = []
+        proseLines.reserveCapacity(normalizedLines.count)
 
         for line in normalizedLines {
             if activeFence == nil, comment.consume(line) {
@@ -331,7 +398,7 @@ public struct DocumentStats: Equatable, Sendable {
             whitespaceWords: whitespaceWords,
             proseWords: proseWords,
             codeWords: codeWords,
-            characters: source.count,
+            characters: totalCharacters,
             charactersWithoutWhitespace: charactersWithoutWhitespace,
             cjkCharacters: cjkCharacters,
             lines: lines,
@@ -370,6 +437,34 @@ public struct DocumentStats: Equatable, Sendable {
     // MARK: - CJK-Aware Word & Character Classification
 
     private static func countWordsCJK(_ text: Substring) -> Int {
+        if let asciiWords = text.utf8.withContiguousStorageIfAvailable({ buf -> Int? in
+            for i in 0..<buf.count where buf[i] >= 0x80 {
+                return nil
+            }
+            var words = 0
+            var inWord = false
+            var hasAlnum = false
+            for i in 0..<buf.count {
+                let b = buf[i]
+                if b == 0x20 || (b >= 0x09 && b <= 0x0D) {
+                    if inWord && hasAlnum { words += 1 }
+                    inWord = false
+                    hasAlnum = false
+                } else {
+                    inWord = true
+                    if (b >= UInt8(ascii: "A") && b <= UInt8(ascii: "Z")) ||
+                       (b >= UInt8(ascii: "a") && b <= UInt8(ascii: "z")) ||
+                       (b >= UInt8(ascii: "0") && b <= UInt8(ascii: "9")) {
+                        hasAlnum = true
+                    }
+                }
+            }
+            if inWord && hasAlnum { words += 1 }
+            return words
+        }) ?? nil {
+            return asciiWords
+        }
+
         var words = 0
         var inWord = false
         var currentRunHasWordChar = false

@@ -81,9 +81,26 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        Task { @MainActor in
-            apply(to: nsView.window, coordinator: context.coordinator)
+        let coordinator = context.coordinator
+        if let window = nsView.window,
+           coordinator.lastWindowID == ObjectIdentifier(window),
+           coordinator.lastApplied == desiredState,
+           snapTopRightRequest == coordinator.handledSnap,
+           (!isCleanRelativeToDisk || (window.windowController?.document as? NSDocument)?.isDocumentEdited != true) {
+            return
         }
+        Task { @MainActor in
+            apply(to: nsView.window, coordinator: coordinator)
+        }
+    }
+
+    private var desiredState: Coordinator.AppliedState {
+        Coordinator.AppliedState(
+            isFloating: isFloating,
+            isTransparent: isTransparent,
+            hideTitleBar: hideTitleBar,
+            titleBarStyle: titleBarStyle
+        )
     }
 
     @MainActor
@@ -96,12 +113,7 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
             coordinator.initialFullSizeContentView = window.styleMask.contains(.fullSizeContentView)
         }
 
-        let desired = Coordinator.AppliedState(
-            isFloating: isFloating,
-            isTransparent: isTransparent,
-            hideTitleBar: hideTitleBar,
-            titleBarStyle: titleBarStyle
-        )
+        let desired = desiredState
 
         if coordinator.lastApplied != desired {
             coordinator.lastApplied = desired
@@ -148,7 +160,9 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
             window.invalidateShadow()
         }
 
-        if isCleanRelativeToDisk {
+        if isCleanRelativeToDisk,
+           let doc = window.windowController?.document as? NSDocument,
+           doc.isDocumentEdited {
             DispatchQueue.main.async { [weak window] in
                 if let doc = window?.windowController?.document as? NSDocument, doc.isDocumentEdited {
                     doc.updateChangeCount(.changeCleared)
@@ -167,10 +181,11 @@ private struct FloatingWindowAccessor: NSViewRepresentable {
                     x: visible.maxX - targetWidth - 16,
                     y: visible.maxY - targetHeight - 16
                 )
+                let shouldAnimate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 window.setFrame(
                     NSRect(origin: origin, size: NSSize(width: targetWidth, height: targetHeight)),
                     display: true,
-                    animate: true
+                    animate: shouldAnimate
                 )
             }
         }
