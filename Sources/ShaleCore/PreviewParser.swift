@@ -87,16 +87,36 @@ public enum PreviewParser {
     }
 }
 
+private final class LazySourceLines: @unchecked Sendable {
+    private let markdown: String
+    private var cached: SourceLines?
+
+    init(_ markdown: String) {
+        self.markdown = markdown
+    }
+
+    var value: SourceLines {
+        if let cached { return cached }
+        let built = SourceLines(markdown)
+        cached = built
+        return built
+    }
+}
+
 private struct Adapter: Sendable {
     let math: PreviewMathSource
-    let source: SourceLines
+    private let lazySource: LazySourceLines
     let linkDetector: NSDataDetector?
 
     private static let threadDetectorKey = "ShaleCore.PreviewParser.linkDetector"
 
+    var source: SourceLines {
+        lazySource.value
+    }
+
     init(_ math: PreviewMathSource) {
         self.math = math
-        source = SourceLines(math.markdown)
+        lazySource = LazySourceLines(math.markdown)
         if let existing = Thread.current.threadDictionary[Self.threadDetectorKey] as? NSDataDetector {
             linkDetector = existing
         } else {
@@ -279,10 +299,44 @@ private struct Adapter: Sendable {
         return spans
     }
 
+    /// Zero-allocation UTF-8 prefilter avoiding lowercased String copies on every text node.
+    private static func mayContainAutolink(_ text: String) -> Bool {
+        let utf8 = text.utf8
+        var idx = utf8.startIndex
+        let end = utf8.endIndex
+        while idx < end {
+            let b = utf8[idx]
+            if b == UInt8(ascii: "@") {
+                return true
+            }
+            if b == UInt8(ascii: ":") {
+                let b1 = utf8.index(after: idx)
+                if b1 < end, utf8[b1] == UInt8(ascii: "/") {
+                    let b2 = utf8.index(after: b1)
+                    if b2 < end, utf8[b2] == UInt8(ascii: "/") {
+                        return true
+                    }
+                }
+            } else if b == UInt8(ascii: "w") || b == UInt8(ascii: "W") {
+                let b1 = utf8.index(after: idx)
+                if b1 < end, utf8[b1] == UInt8(ascii: "w") || utf8[b1] == UInt8(ascii: "W") {
+                    let b2 = utf8.index(after: b1)
+                    if b2 < end, utf8[b2] == UInt8(ascii: "w") || utf8[b2] == UInt8(ascii: "W") {
+                        let b3 = utf8.index(after: b2)
+                        if b3 < end, utf8[b3] == UInt8(ascii: ".") {
+                            return true
+                        }
+                    }
+                }
+            }
+            idx = utf8.index(after: idx)
+        }
+        return false
+    }
+
     // Swift Markdown enables several GFM extensions, with bare links handled here on text nodes.
     func autolinks(in text: String) -> [PreviewInline] {
-        guard let linkDetector,
-              text.contains("://") || text.lowercased().contains("www.") || text.contains("@") else {
+        guard let linkDetector, Self.mayContainAutolink(text) else {
             return [.text(text)]
         }
         let matches = linkDetector.matches(in: text, range: NSRange(text.startIndex..., in: text))
