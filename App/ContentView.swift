@@ -100,6 +100,7 @@ struct ContentView: View {
     @State private var replacementReport: (version: DocumentSourceVersion, message: String)?
     @State private var showCommandPalette = false
     @State private var pendingCommand: (command: DocumentCommand, version: DocumentSourceVersion)?
+    @State private var pendingEditingCommand: (command: DocumentEditingCommand, version: DocumentSourceVersion)?
     @State private var restoreEditorFocus = false
     @State private var editorSelection = NSRange(location: 0, length: 0)
     @State private var export: DocumentExport?
@@ -642,6 +643,7 @@ struct ContentView: View {
                 collapsedSectionIDs = []
                 editorFocusRequest = nil
                 pendingCommand = nil
+                pendingEditingCommand = nil
                 showCompactOutline = false
                 waitForOutlineDismissal = false
                 restoreEditorFocus = false
@@ -650,10 +652,19 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showCommandPalette, onDismiss: finishPalette) {
                 let version = sourceVersion
-                DocumentCommandPalette(headings: headings, sourceVersion: version, choose: { command in
-                    pendingCommand = (command, version)
-                    showCommandPalette = false
-                }, dismiss: { showCommandPalette = false })
+                DocumentCommandPalette(
+                    headings: headings,
+                    sourceVersion: version,
+                    choose: { command in
+                        pendingCommand = (command, version)
+                        showCommandPalette = false
+                    },
+                    dismiss: { showCommandPalette = false },
+                    onEditingCommand: isEditable && viewMode != .preview ? { command in
+                        pendingEditingCommand = (command, version)
+                        showCommandPalette = false
+                    } : nil
+                )
                 .presentationSizing(.form)
             }
     }
@@ -1326,6 +1337,7 @@ struct ContentView: View {
         runAfterFind {
             editorAccess.setInputEnabled(false)
             pendingCommand = nil
+            pendingEditingCommand = nil
             showCommandPalette = true
         }
     }
@@ -1334,8 +1346,20 @@ struct ContentView: View {
         editorAccess.setInputEnabled(true)
         defer {
             pendingCommand = nil
+            pendingEditingCommand = nil
             restoreEditorFocus = false
             promptForConflictIfNeeded()
+        }
+        if let pendingEditingCommand, pendingEditingCommand.version == sourceVersion, isEditable {
+            if !editorAccess.applyEdit({ pendingEditingCommand.command.edit(in: $0, selection: $1) }) {
+                let endRange = NSRange(location: (document.text as NSString).length, length: 0)
+                if let edit = pendingEditingCommand.command.edit(in: document.text, selection: endRange),
+                   let updated = edit.applying(to: document.text) {
+                    document.text = updated
+                }
+            }
+            restorePaletteFocus()
+            return
         }
         guard let pendingCommand, pendingCommand.version.documentID == sourceVersion.documentID else {
             restorePaletteFocus()

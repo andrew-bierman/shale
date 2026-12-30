@@ -30,6 +30,13 @@ final class SourceEditorAccess {
         guard let view, view.window != nil, !view.isComposing else { return false }
         return view.source.hasSameUTF16(as: source)
     }
+
+    @discardableResult
+    func applyEdit(_ build: (String, NSRange) -> MarkdownEdit?) -> Bool {
+        guard let view, view.isEditable, !view.isComposing else { return false }
+        guard let edit = build(view.source, view.sourceSelection) else { return false }
+        return view.applyMarkdownEdit(edit)
+    }
 }
 
 private extension String {
@@ -278,6 +285,16 @@ final class NativeSourceTextView: NSTextView {
     func focusEditor() { window?.makeFirstResponder(self) }
     func resignEditorFocus() { window?.makeFirstResponder(nil) }
 
+    func applyMarkdownEdit(_ edit: MarkdownEdit) -> Bool {
+        let ns = string as NSString
+        guard edit.range.location >= 0, NSMaxRange(edit.range) <= ns.length else { return false }
+        guard shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return false }
+        textStorage?.replaceCharacters(in: edit.range, with: edit.replacement)
+        setSelectedRange(edit.selection)
+        didChangeText()
+        return true
+    }
+
     func showMatch(_ range: NSRange?) {
         guard markedMatch != range else { return }
         if let markedMatch {
@@ -413,6 +430,17 @@ final class NativeSourceTextView: UITextView {
 
     func focusEditor() { becomeFirstResponder() }
     func resignEditorFocus() { resignFirstResponder() }
+
+    func applyMarkdownEdit(_ edit: MarkdownEdit) -> Bool {
+        let ns = source as NSString
+        guard edit.range.location >= 0, NSMaxRange(edit.range) <= ns.length else { return false }
+        guard let start = position(from: beginningOfDocument, offset: edit.range.location),
+              let end = position(from: start, offset: edit.range.length),
+              let target = textRange(from: start, to: end) else { return false }
+        replace(target, withText: edit.replacement)
+        selectedRange = edit.selection
+        return true
+    }
 
     func showMatch(_ range: NSRange?) {
         markedMatch = range
