@@ -21,7 +21,7 @@ struct FormattingTableWikiPDFPerfTests {
         #expect(!edit.fallsThrough)
 
         let updated = ns.replacingCharacters(in: edit.range, with: edit.replacement) as NSString
-        let afterValue = updated.substring(from: edit.caret)
+        let afterValue = updated.substring(from: edit.selection.location)
         #expect(afterValue.hasPrefix("1\\|2"))
     }
 
