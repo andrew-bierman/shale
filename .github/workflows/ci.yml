@@ -19,6 +19,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Where the Xcode jobs clone Swift packages, relative to the checkout.
+  SOURCE_PACKAGES: .build/source-packages
+
 jobs:
   qa-lint:
     name: Release Config & Script QA
@@ -66,6 +70,85 @@ jobs:
             head -c 60000 "$REPORT"
           done
 
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # the merge commit and its parents
+
+      - name: Check whether the pull request can break the app build
+        id: filter
+        run: |
+          # HEAD is the merge commit and HEAD^1 the base branch, so this is the pull request's diff,
+          # limited to the paths the app build reads. Sources is listed because a ShaleCore API change
+          # can break App, which `swift test` never compiles. ci.yml is listed so that a change to
+          # this workflow is tried by app-build. A file moved out of a listed folder still counts:
+          # its old path is a deletion there.
+          # The rule lives here and not in Scripts/: .github/version.json counts a change under
+          # Scripts/ as an app change, so a script there would tag a version and start TestFlight.
+          CHANGED=$(git diff --name-only HEAD^1 HEAD -- \
+            App QuickLookExtension UITests Tests/QuickLookTests Sources \
+            project.yml Package.swift Package.resolved .github/workflows/ci.yml)
+          if [ -n "$CHANGED" ]; then
+            APP=true
+            # The prefix keeps a file name from being read as a workflow command.
+            printf '%s\n' "$CHANGED" | sed 's/^/changed: /'
+          else
+            APP=false
+          fi
+          echo "app=$APP" | tee -a "$GITHUB_OUTPUT"
+
+  # Compiles the app and its test targets for pull requests. The tests themselves run on main.
+  app-build:
+    needs: changes
+    # Skip only on an explicit "false", so a failed changes job does not skip the build.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.app != 'false' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Swift package checkouts
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.SOURCE_PACKAGES }}
+          key: source-packages-${{ runner.os }}-${{ hashFiles('Package.resolved', 'project.yml') }}
+          restore-keys: source-packages-${{ runner.os }}-
+
+      - name: Generate Xcode project
+        id: generate
+        run: |
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+
+      - name: Build the app and UI tests for iOS Simulator
+        run: |
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'generic/platform=iOS Simulator' \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build-for-testing
+
+      # These two also run after a failed build, so one run reports the errors of both platforms.
+      - name: Build the app, Quick Look extension and UI tests for macOS
+        if: ${{ !cancelled() && steps.generate.outcome == 'success' }}
+        run: |
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build-for-testing
+
+      - name: Build the Quick Look tests
+        if: ${{ !cancelled() && steps.generate.outcome == 'success' }}
+        run: |
+          xcodebuild -project Shale.xcodeproj -scheme ShaleQuickLookTests -destination 'platform=macOS' \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build-for-testing
+
   verify:
     name: verify (${{ matrix.family }})
     if: github.event_name != 'pull_request'
@@ -84,13 +167,20 @@ jobs:
           fi
       - uses: actions/checkout@v4
 
+      - name: Cache Swift package checkouts
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.SOURCE_PACKAGES }}
+          key: source-packages-${{ runner.os }}-${{ hashFiles('Package.resolved', 'project.yml') }}
+          restore-keys: source-packages-${{ runner.os }}-
+
       - name: Generate Xcode project and build app targets
         id: generate
         run: |
           command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen generate
           if [ "${{ matrix.family }}" = "iPhone" ]; then
-            xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build
+            xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS' -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -jobs 3 CODE_SIGNING_ALLOWED=NO build
           fi
 
       - name: Run ${{ matrix.family }} Simulator XCUITests
@@ -116,7 +206,7 @@ jobs:
           )
           xcrun simctl boot "$SIM_ID" 2>/dev/null || true
           xcrun simctl bootstatus "$SIM_ID" -b
-          xcodebuild -project Shale.xcodeproj -scheme Shale -destination "platform=iOS Simulator,id=$SIM_ID" -jobs 3 CODE_SIGNING_ALLOWED=NO test
+          xcodebuild -project Shale.xcodeproj -scheme Shale -destination "platform=iOS Simulator,id=$SIM_ID" -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" -jobs 3 CODE_SIGNING_ALLOWED=NO test
           xcrun simctl shutdown "$SIM_ID" || true
 
   mac-ui-tests:
@@ -128,6 +218,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache Swift package checkouts
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.SOURCE_PACKAGES }}
+          key: source-packages-${{ runner.os }}-${{ hashFiles('Package.resolved', 'project.yml') }}
+          restore-keys: source-packages-${{ runner.os }}-
+
       - name: Generate Xcode project
         run: |
           command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
@@ -136,6 +233,7 @@ jobs:
       - name: Run Quick Look tests
         run: |
           xcodebuild -project Shale.xcodeproj -scheme ShaleQuickLookTests -destination 'platform=macOS,arch=arm64' -jobs 3 \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= test
           ./Scripts/verify-local.sh --ql-smoke
 
@@ -167,6 +265,7 @@ jobs:
           SAMPLER=$!
           STATUS=0
           xcodebuild -project Shale.xcodeproj -scheme Shale -destination 'platform=macOS,arch=arm64' -jobs 3 \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
             -xcconfig "$XCCONFIG" \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 180 \
             test || STATUS=$?
