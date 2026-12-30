@@ -361,7 +361,7 @@ public enum MarkdownFormatter {
         if i == utf8.endIndex || utf8[i] < 0x80 {
             return 6
         }
-        return i.samePosition(in: line) != nil ? 6 : 0
+        return i.samePosition(in: line.base) != nil ? 6 : 0
     }
 
     private static func toggleNumberedList(in source: String, selection: NSRange) -> MarkdownEdit {
@@ -423,7 +423,7 @@ public enum MarkdownFormatter {
                 utf8.formIndex(after: &i)
                 if utf8[i] == 0x20 {
                     utf8.formIndex(after: &i)
-                    if i == utf8.endIndex || utf8[i] < 0x80 || i.samePosition(in: line) != nil {
+                    if i == utf8.endIndex || utf8[i] < 0x80 || i.samePosition(in: line.base) != nil {
                         return 2
                     }
                 }
