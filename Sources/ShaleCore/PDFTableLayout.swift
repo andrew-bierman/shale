@@ -29,50 +29,71 @@ struct PDFTable {
     }
 
     func height(of row: [NSAttributedString], widths: [CGFloat]) -> CGFloat {
-        let text = zip(row, widths).map { cell, width -> CGFloat in
-            let framesetter = CTFramesetterCreateWithAttributedString(cell)
+        height(of: row.map { CTFramesetterCreateWithAttributedString($0) }, widths: widths)
+    }
+
+    func height(of framesetters: [CTFramesetter], widths: [CGFloat]) -> CGFloat {
+        var maxTextHeight: CGFloat = 0
+        for (framesetter, width) in zip(framesetters, widths) {
             let limit = CGSize(width: width - 2 * Self.padding, height: .greatestFiniteMagnitude)
-            return ceil(CTFramesetterSuggestFrameSizeWithConstraints(
+            let measured = ceil(CTFramesetterSuggestFrameSizeWithConstraints(
                 framesetter, CFRange(location: 0, length: 0), nil, limit, nil
             ).height)
-        }.max() ?? 0
-        return max(Self.emptyRowHeight, text) + 2 * Self.padding
+            if measured > maxTextHeight {
+                maxTextHeight = measured
+            }
+        }
+        return max(Self.emptyRowHeight, maxTextHeight) + 2 * Self.padding
     }
 }
 
 extension PDFPageWriter {
+    private struct PreparedRow {
+        let cells: [NSAttributedString]
+        let framesetters: [CTFramesetter]
+        let height: CGFloat
+    }
+
     /// Breaks between rows, repeating the header. A row taller than a page continues on the next.
     func write(_ table: PDFTable, indent: CGFloat) throws {
         let widths = table.columnWidths(total: content.width - indent)
-        guard let header = table.rows.first, !widths.isEmpty else { return }
-        let headerHeight = table.height(of: header, widths: widths)
-        let repeatsHeader = headerHeight < content.height / 3
+        guard !table.rows.isEmpty, !widths.isEmpty else { return }
 
-        for (index, row) in table.rows.enumerated() {
+        // Build CoreText framesetters and measure row heights once per cell instead of 3-4x per row.
+        let preparedRows = table.rows.map { row -> PreparedRow in
+            let framesetters = row.map { CTFramesetterCreateWithAttributedString($0) }
+            return PreparedRow(
+                cells: row,
+                framesetters: framesetters,
+                height: table.height(of: framesetters, widths: widths)
+            )
+        }
+        let header = preparedRows[0]
+        let repeatsHeader = header.height < content.height / 3
+
+        for (index, row) in preparedRows.enumerated() {
             let repeated = index > 0 && repeatsHeader ? header : nil
-            var needed = table.height(of: row, widths: widths)
-            if index == 0, table.rows.count > 1 {
+            var needed = row.height
+            if index == 0, preparedRows.count > 1 {
                 // Keep the header with the first row under it.
-                needed += min(table.height(of: table.rows[1], widths: widths), content.height / 3)
+                needed += min(preparedRows[1].height, content.height / 3)
             }
-            if needed > remaining, !isEmpty, needed <= content.height - (repeated == nil ? 0 : headerHeight) {
+            if needed > remaining, !isEmpty, needed <= content.height - (repeated == nil ? 0 : header.height) {
                 newPage()
-                if let repeated { try draw(repeated, of: table, widths: widths, indent: indent, repeating: nil) }
+                if let repeated { try draw(repeated, widths: widths, indent: indent, repeating: nil) }
             }
-            try draw(row, of: table, widths: widths, indent: indent, repeating: repeated)
+            try draw(row, widths: widths, indent: indent, repeating: repeated)
         }
         y -= Self.blockSpacing
     }
 
     private func draw(
-        _ row: [NSAttributedString],
-        of table: PDFTable,
+        _ row: PreparedRow,
         widths: [CGFloat],
         indent: CGFloat,
-        repeating header: [NSAttributedString]?
+        repeating header: PreparedRow?
     ) throws {
-        let framesetters = row.map { CTFramesetterCreateWithAttributedString($0) }
-        var offsets = [Int](repeating: 0, count: row.count)
+        var offsets = [Int](repeating: 0, count: row.cells.count)
         // Where this row started on a page that holds nothing else it could give up.
         var freshTop: CGFloat?
         if isEmpty { freshTop = y }
@@ -85,14 +106,14 @@ extension PDFPageWriter {
             var finished = true
             for (column, width) in widths.enumerated() {
                 defer { x += width }
-                guard column < row.count, offsets[column] < row[column].length else { continue }
+                guard column < row.cells.count, offsets[column] < row.cells[column].length else { continue }
                 if space >= 1 {
                     let rect = CGRect(
                         x: x + PDFTable.padding, y: y - PDFTable.padding - space,
                         width: width - 2 * PDFTable.padding, height: space
                     )
                     let frame = CTFramesetterCreateFrame(
-                        framesetters[column], CFRange(location: offsets[column], length: 0),
+                        row.framesetters[column], CFRange(location: offsets[column], length: 0),
                         CGPath(rect: rect, transform: nil), nil
                     )
                     let visible = CTFrameGetVisibleStringRange(frame)
@@ -102,7 +123,7 @@ extension PDFPageWriter {
                         advanced = true
                     }
                 }
-                if offsets[column] < row[column].length { finished = false }
+                if offsets[column] < row.cells[column].length { finished = false }
             }
 
             let height = max(used, PDFTable.emptyRowHeight) + 2 * PDFTable.padding
@@ -115,7 +136,7 @@ extension PDFPageWriter {
                 throw MarkdownPDFRenderer.ConversionError.paginationStalled
             }
             newPage()
-            if let header { try draw(header, of: table, widths: widths, indent: indent, repeating: nil) }
+            if let header { try draw(header, widths: widths, indent: indent, repeating: nil) }
             freshTop = y
         }
     }

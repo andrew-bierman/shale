@@ -35,22 +35,97 @@ public enum TitleExtractor {
     /// 3. When `fallbackToAnyHeading` is `true`, the first ATX or Setext heading of any level.
     /// 4. Non-empty filename stem from `fileURL`.
     /// 5. `"Untitled"`.
+    /// Lazy line iterator matching `normalizedLines(_:)` without splitting the rest of the document
+    /// once a frontmatter title or first H1 heading has been resolved.
+    private struct StreamingLineReader {
+        private let source: String
+        private var start: String.Index
+        private var finished = false
+        private var isFirstLine = true
+
+        init(_ source: String) {
+            self.source = source
+            self.start = source.utf8.startIndex
+        }
+
+        mutating func nextLine() -> Substring? {
+            guard !finished else { return nil }
+            let bytes = source.utf8
+            var cursor = start
+            var lineEnd = bytes.endIndex
+            var nextStart = bytes.endIndex
+            var foundLF = false
+
+            while cursor < bytes.endIndex {
+                if bytes[cursor] == 0x0A {
+                    let prev = cursor == start ? cursor : bytes.index(before: cursor)
+                    lineEnd = bytes[prev] == 0x0D ? prev : cursor
+                    nextStart = bytes.index(after: cursor)
+                    foundLF = true
+                    break
+                }
+                cursor = bytes.index(after: cursor)
+            }
+
+            var content = source[start..<lineEnd]
+            if isFirstLine {
+                isFirstLine = false
+                if content.unicodeScalars.first == "\u{FEFF}" {
+                    content = content[content.unicodeScalars.index(after: content.startIndex)...]
+                }
+            }
+            if content.utf8.last == 0x0D {
+                content = content[..<content.utf8.index(before: content.endIndex)]
+            }
+
+            if foundLF {
+                start = nextStart
+            } else {
+                finished = true
+            }
+            return content
+        }
+    }
+
     public static func resolveTitle(
         from markdown: String,
         fileURL: URL? = nil,
         fallbackToAnyHeading: Bool = false
     ) -> ResolvedTitle {
-        let lines = normalizedLines(markdown)
-        var bodyStartIndex = 0
+        var reader = StreamingLineReader(markdown)
+        var pendingPrefix: [Substring] = []
 
-        if let frontmatter = frontmatterRange(in: lines) {
-            bodyStartIndex = frontmatter.bodyStartIndex
-            if let frontmatterTitle = parseFrontmatterTitle(from: frontmatter.content) {
-                return ResolvedTitle(title: frontmatterTitle, source: .frontmatter)
+        if let firstLine = reader.nextLine() {
+            if isFrontmatterOpening(firstLine) {
+                var frontmatterLines: [Substring] = []
+                var closed = false
+                while let line = reader.nextLine() {
+                    if isFrontmatterClosing(line) {
+                        closed = true
+                        break
+                    }
+                    frontmatterLines.append(line)
+                }
+                if closed {
+                    if let frontmatterTitle = parseFrontmatterTitle(from: frontmatterLines[...]) {
+                        return ResolvedTitle(title: frontmatterTitle, source: .frontmatter)
+                    }
+                } else {
+                    // Unclosed `---` is treated as body content (matching frontmatterRange returning nil).
+                    pendingPrefix.reserveCapacity(frontmatterLines.count + 1)
+                    pendingPrefix.append(firstLine)
+                    pendingPrefix.append(contentsOf: frontmatterLines)
+                }
+            } else {
+                pendingPrefix.append(firstLine)
             }
         }
 
-        if let heading = firstHeading(in: lines[bodyStartIndex...], fallbackToAnyHeading: fallbackToAnyHeading) {
+        if let heading = firstHeadingStreaming(
+            prefix: pendingPrefix,
+            reader: &reader,
+            fallbackToAnyHeading: fallbackToAnyHeading
+        ) {
             return heading
         }
 
@@ -67,9 +142,18 @@ public enum TitleExtractor {
 
     /// Extracts the top-level `title:` value from leading YAML frontmatter, if present and non-empty.
     public static func extractFrontmatterTitle(from markdown: String) -> String? {
-        let lines = normalizedLines(markdown)
-        guard let frontmatter = frontmatterRange(in: lines) else { return nil }
-        return parseFrontmatterTitle(from: frontmatter.content)
+        var reader = StreamingLineReader(markdown)
+        guard let firstLine = reader.nextLine(), isFrontmatterOpening(firstLine) else {
+            return nil
+        }
+        var frontmatterLines: [Substring] = []
+        while let line = reader.nextLine() {
+            if isFrontmatterClosing(line) {
+                return parseFrontmatterTitle(from: frontmatterLines[...])
+            }
+            frontmatterLines.append(line)
+        }
+        return nil
     }
 
     // MARK: - Shared Frontmatter & Line Helpers
@@ -275,8 +359,9 @@ public enum TitleExtractor {
 
     // MARK: - ATX & Setext Heading Extraction
 
-    private static func firstHeading(
-        in lines: ArraySlice<Substring>,
+    private static func firstHeadingStreaming(
+        prefix: [Substring],
+        reader: inout StreamingLineReader,
         fallbackToAnyHeading: Bool
     ) -> ResolvedTitle? {
         var activeFence: Character?
@@ -285,10 +370,10 @@ public enum TitleExtractor {
         var paragraphLines: [String] = []
         var firstNonH1: ResolvedTitle?
 
-        for line in lines {
+        func process(_ line: Substring) -> ResolvedTitle? {
             if activeFence == nil, comment.consume(line) {
                 paragraphLines.removeAll()
-                continue
+                return nil
             }
 
             if let fence = parseFence(line) {
@@ -302,17 +387,17 @@ public enum TitleExtractor {
                     activeFence = fence.char
                     activeFenceLength = fence.length
                 }
-                continue
+                return nil
             }
 
             if activeFence != nil {
-                continue
+                return nil
             }
 
             if let atx = parseATXHeading(line) {
                 paragraphLines.removeAll()
                 guard !atx.title.isEmpty else {
-                    continue
+                    return nil
                 }
                 let resolved = ResolvedTitle(title: plainText(atx.title), source: .atxHeading(level: atx.level))
                 if atx.level == 1 {
@@ -321,7 +406,7 @@ public enum TitleExtractor {
                 if firstNonH1 == nil {
                     firstNonH1 = resolved
                 }
-                continue
+                return nil
             }
 
             if !paragraphLines.isEmpty, let setextLevel = parseSetextUnderline(line) {
@@ -337,13 +422,25 @@ public enum TitleExtractor {
                 if firstNonH1 == nil {
                     firstNonH1 = resolved
                 }
-                continue
+                return nil
             }
 
             if isSetextParagraphCandidate(line) {
                 paragraphLines.append(line.trimmingCharacters(in: .whitespaces))
             } else {
                 paragraphLines.removeAll()
+            }
+            return nil
+        }
+
+        for line in prefix {
+            if let resolved = process(line) {
+                return resolved
+            }
+        }
+        while let line = reader.nextLine() {
+            if let resolved = process(line) {
+                return resolved
             }
         }
 
