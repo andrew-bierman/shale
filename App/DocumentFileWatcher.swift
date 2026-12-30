@@ -24,6 +24,8 @@ final class DocumentFileWatcher {
     /// Reads run one at a time: two at once could finish out of order and put old text back.
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var needsAnotherLook = false
+    /// Prevents continuous burst events after `maximumWait` from canceling an immediate flush before it starts.
+    @ObservationIgnored private var isDeadlineFlush = false
     /// Changes whenever `lastDiskText` is set from outside a read. A read that was under way then
     /// may hold the bytes from before a save, so it must not be compared with the new baseline.
     @ObservationIgnored private var baselineID = UUID()
@@ -115,6 +117,7 @@ final class DocumentFileWatcher {
         debounceTask?.cancel()
         debounceTask = nil
         debounce.reset()
+        isDeadlineFlush = false
         watchID = UUID()
         isReading = false
         needsAnotherLook = false
@@ -174,13 +177,24 @@ final class DocumentFileWatcher {
     }
 
     private func scheduleCheck() {
+        if isDeadlineFlush { return }
+        let action = debounce.action(forChangeAt: .now)
         debounceTask?.cancel()
-        let delay = debounce.delay(forChangeAt: .now)
-        debounceTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            self?.debounce.reset()
-            await self?.checkDisk()
+        switch action {
+        case .flushNow:
+            isDeadlineFlush = true
+            debounceTask = Task { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                self.isDeadlineFlush = false
+                await self.checkDisk()
+            }
+        case .wait(let delay):
+            debounceTask = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                self?.debounce.reset()
+                await self?.checkDisk()
+            }
         }
     }
 
