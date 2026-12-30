@@ -53,11 +53,49 @@ public enum MarkdownRichTextRenderer {
     }
 
     /// The same text for paged output, with tables and drawn diagrams set apart for their own layout.
-    static func segments(_ document: MarkdownExportDocument, figures: [String: Data]) -> [PDFSegment] {
+    static func segments(
+        _ document: MarkdownExportDocument,
+        figures: [String: Data],
+        includeTableOfContents: Bool = false
+    ) -> [PDFSegment] {
         let builder = Builder(figures: figures)
+        if includeTableOfContents {
+            appendTableOfContents(document.tableOfContents, to: builder)
+        }
         append(document.blocks, to: builder, indent: 0)
         builder.flush()
         return builder.segments
+    }
+
+    private static func appendTableOfContents(
+        _ entries: [MarkdownExportDocument.HeadingEntry],
+        to builder: Builder
+    ) {
+        guard !entries.isEmpty else { return }
+        let header = NSMutableAttributedString(
+            string: "Contents",
+            attributes: [.font: builder.headingFont(level: 2)]
+        )
+        appendParagraph(header, to: builder, indent: 0, spacing: 6)
+        for (index, entry) in entries.enumerated() {
+            let levelIndent = max(0, min(5, entry.level - 1))
+            let line = NSMutableAttributedString(
+                string: entry.title,
+                attributes: builder.bodyAttributes
+            )
+            let isLast = index == entries.count - 1
+            appendParagraph(line, to: builder, indent: levelIndent, spacing: isLast ? 14 : 3)
+        }
+    }
+
+    private static func alertAccentColor(for kind: AlertKind) -> ExportColor {
+        switch kind {
+        case .note: return ExportColor(red: 0.04, green: 0.41, blue: 0.85, alpha: 1)
+        case .tip: return ExportColor(red: 0.10, green: 0.50, blue: 0.22, alpha: 1)
+        case .important: return ExportColor(red: 0.51, green: 0.31, blue: 0.87, alpha: 1)
+        case .warning: return ExportColor(red: 0.60, green: 0.40, blue: 0.00, alpha: 1)
+        case .caution: return ExportColor(red: 0.81, green: 0.13, blue: 0.18, alpha: 1)
+        }
     }
 
     private final class Builder {
@@ -243,7 +281,11 @@ public enum MarkdownRichTextRenderer {
             case let .alert(kind, children):
                 if let prefix { appendParagraph(NSMutableAttributedString(string: prefix), to: builder, indent: indent) }
                 let title = NSMutableAttributedString(
-                    string: kind.displayTitle, attributes: builder.boldBodyAttributes
+                    string: kind.displayTitle,
+                    attributes: [
+                        .font: builder.boldBodyFont,
+                        .foregroundColor: alertAccentColor(for: kind)
+                    ]
                 )
                 appendParagraph(title, to: builder, indent: contentIndent + 1, spacing: 4)
                 append(children, to: builder, indent: contentIndent + 1)
@@ -377,7 +419,11 @@ public enum MarkdownRichTextRenderer {
         paragraph.beginEditing()
         if origLen > 0 {
             let fullOrig = NSRange(location: 0, length: origLen)
-            paragraph.addAttribute(.foregroundColor, value: ExportColor.black, range: fullOrig)
+            paragraph.enumerateAttribute(.foregroundColor, in: fullOrig, options: []) { value, range, _ in
+                if value == nil {
+                    paragraph.addAttribute(.foregroundColor, value: ExportColor.black, range: range)
+                }
+            }
             paragraph.addAttribute(.paragraphStyle, value: style, range: fullOrig)
             paragraph.enumerateAttribute(.font, in: fullOrig, options: []) { value, range, _ in
                 if value == nil {
@@ -465,44 +511,9 @@ public enum MarkdownRichTextRenderer {
     }
 
     private static func safeLink(_ destination: String?) -> URL? {
-        guard let destination, !destination.isEmpty else { return nil }
-        let utf8 = destination.utf8
-        if utf8.count >= 2 {
-            let i0 = utf8.startIndex
-            let i1 = utf8.index(after: i0)
-            if utf8[i0] == 0x2F && utf8[i1] == 0x2F { // "//"
-                return nil
-            }
-        }
-        var hasNonASCII = false
-        for byte in utf8 {
-            if byte < 0x20 || byte == 0x7F || byte == 0x5C { // ASCII control or '\\'
-                return nil
-            }
-            if byte >= 0x80 {
-                hasNonASCII = true
-            }
-        }
-        if hasNonASCII {
-            guard let first = destination.first, let last = destination.last,
-                  !first.isWhitespace, !first.isNewline, !last.isWhitespace, !last.isNewline,
-                  destination.rangeOfCharacter(from: .controlCharacters) == nil
-            else { return nil }
-        } else {
-            guard let first = utf8.first, let last = utf8.last,
-                  first != 0x20, last != 0x20
-            else { return nil }
-        }
-        guard let components = URLComponents(string: destination) else { return nil }
-
-        switch components.scheme?.lowercased() {
-        case "https", "http":
-            guard let host = components.host, !host.isEmpty else { return nil }
-        case "mailto", nil:
-            break
-        default:
+        guard let safe = MarkdownExportDocument.safeLinkDestination(destination) else {
             return nil
         }
-        return components.url
+        return URLComponents(string: safe)?.url
     }
 }
