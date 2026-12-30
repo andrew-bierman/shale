@@ -4,6 +4,29 @@ import Foundation
 
 /// Lays the export document out as PDF pages, block by block, with selectable Core Text.
 public enum MarkdownPDFRenderer {
+    /// Configurable PDF layout and metadata options.
+    public struct Options: Equatable, Sendable {
+        public var pageSize: CGSize?
+        public var margins: CGFloat
+        public var includeTableOfContents: Bool
+        public var showPageNumbers: Bool
+        public var author: String?
+
+        public init(
+            pageSize: CGSize? = nil,
+            margins: CGFloat = 48,
+            includeTableOfContents: Bool = false,
+            showPageNumbers: Bool = false,
+            author: String? = nil
+        ) {
+            self.pageSize = pageSize
+            self.margins = max(12, margins)
+            self.includeTableOfContents = includeTableOfContents
+            self.showPageNumbers = showPageNumbers
+            self.author = author
+        }
+    }
+
     public enum ConversionError: LocalizedError {
         case invalidContext
         case paginationStalled
@@ -28,16 +51,37 @@ public enum MarkdownPDFRenderer {
         pageSize: CGSize? = nil,
         figures: [String: Data] = [:]
     ) throws -> Data {
+        try render(document, options: Options(pageSize: pageSize), figures: figures)
+    }
+
+    /// Renders `document` to PDF using explicit layout, TOC, footer, and metadata options.
+    public static func render(
+        _ document: MarkdownExportDocument,
+        options: Options,
+        figures: [String: Data] = [:]
+    ) throws -> Data {
         let data = NSMutableData()
-        var page = CGRect(origin: .zero, size: pageSize ?? Self.pageSize())
-        let metadata = [kCGPDFContextTitle as String: document.title] as CFDictionary
+        var page = CGRect(origin: .zero, size: options.pageSize ?? Self.pageSize())
+        var metadataDict: [String: Any] = [kCGPDFContextTitle as String: document.title]
+        if let author = options.author?.trimmingCharacters(in: .whitespacesAndNewlines), !author.isEmpty {
+            metadataDict[kCGPDFContextAuthor as String] = author
+        }
+        let metadata = metadataDict as CFDictionary
         guard let consumer = CGDataConsumer(data: data),
               let context = CGContext(consumer: consumer, mediaBox: &page, metadata)
         else { throw ConversionError.invalidContext }
 
-        let writer = PDFPageWriter(context: context, content: page.insetBy(dx: 48, dy: 48))
+        let writer = PDFPageWriter(
+            context: context,
+            content: page.insetBy(dx: options.margins, dy: options.margins),
+            showPageNumbers: options.showPageNumbers
+        )
         context.beginPDFPage(nil)
-        for segment in MarkdownRichTextRenderer.segments(document, figures: figures) {
+        for segment in MarkdownRichTextRenderer.segments(
+            document,
+            figures: figures,
+            includeTableOfContents: options.includeTableOfContents
+        ) {
             switch segment {
             case let .text(text):
                 try writer.write(text)
@@ -49,7 +93,7 @@ public enum MarkdownPDFRenderer {
                 }
             }
         }
-        context.endPDFPage()
+        writer.finishCurrentPage()
         context.closePDF()
         return data as Data
     }
@@ -61,12 +105,15 @@ final class PDFPageWriter {
 
     let context: CGContext
     let content: CGRect
+    let showPageNumbers: Bool
     /// Top of the free space on the current page.
     var y: CGFloat
+    private var pageNumber = 1
 
-    init(context: CGContext, content: CGRect) {
+    init(context: CGContext, content: CGRect, showPageNumbers: Bool = false) {
         self.context = context
         self.content = content
+        self.showPageNumbers = showPageNumbers
         y = content.maxY
     }
 
@@ -74,9 +121,36 @@ final class PDFPageWriter {
     var isEmpty: Bool { y >= content.maxY }
 
     func newPage() {
-        context.endPDFPage()
+        finishCurrentPage()
+        pageNumber += 1
         context.beginPDFPage(nil)
         y = content.maxY
+    }
+
+    func finishCurrentPage() {
+        if showPageNumbers {
+            drawPageFooter()
+        }
+        context.endPDFPage()
+    }
+
+    private func drawPageFooter() {
+        let font = CTFontCreateWithName("Helvetica" as CFString, 9, nil)
+        let color = CGColor(gray: 0.45, alpha: 1)
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color
+        ]
+        let label = NSAttributedString(string: "Page \(pageNumber)", attributes: attributes)
+        let line = CTLineCreateWithAttributedString(label)
+        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        let x = content.midX - width / 2
+        let footerY = max(8, content.minY - 22)
+        context.saveGState()
+        context.textMatrix = .identity
+        context.textPosition = CGPoint(x: x, y: footerY)
+        CTLineDraw(line, context)
+        context.restoreGState()
     }
 
     func write(_ text: NSAttributedString) throws {

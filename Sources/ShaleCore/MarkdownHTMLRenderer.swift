@@ -2,30 +2,59 @@ import Foundation
 
 /// Renders the export document as a standalone UTF-8 HTML file.
 public enum MarkdownHTMLRenderer {
+    /// Visual color theme applied to exported standalone HTML.
+    public enum ExportTheme: String, CaseIterable, Equatable, Sendable {
+        case system
+        case light
+        case dark
+        case sepia
+    }
+
+    /// Configurable HTML export presentation options.
+    public struct Options: Equatable, Sendable {
+        public var theme: ExportTheme
+        public var includeTableOfContents: Bool
+        public var includePrintStyles: Bool
+        public var styledTaskLists: Bool
+
+        public init(
+            theme: ExportTheme = .system,
+            includeTableOfContents: Bool = false,
+            includePrintStyles: Bool = true,
+            styledTaskLists: Bool = false
+        ) {
+            self.theme = theme
+            self.includeTableOfContents = includeTableOfContents
+            self.includePrintStyles = includePrintStyles
+            self.styledTaskLists = styledTaskLists
+        }
+    }
+
     public static func render(_ document: MarkdownExportDocument) -> Data {
-        var renderer = Renderer()
+        render(document, options: Options())
+    }
+
+    public static func render(_ document: MarkdownExportDocument, options: Options) -> Data {
+        var renderer = Renderer(styledTaskLists: options.styledTaskLists)
         let body = renderer.renderBlocks(document.blocks)
+        let tocMarkup = options.includeTableOfContents ? renderTableOfContents(document.tableOfContents) : ""
+        let mainContent = tocMarkup.isEmpty ? body : "\(tocMarkup)\n\(body)"
+        let css = stylesheet(for: options)
         let html = """
         <!doctype html>
         <html>
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
         <title>\(escape(document.title))</title>
         <style>
-        :root { color-scheme: light dark; }
-        body { font: 1rem/1.6 system-ui, sans-serif; max-width: 72ch; margin: 2rem auto; padding: 0 1rem; }
-        pre, code { font-family: ui-monospace, monospace; }
-        pre { padding: 1rem; background: color-mix(in srgb, currentColor 8%, transparent); white-space: pre-wrap; }
-        pre, a { overflow-wrap: anywhere; }
-        blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 0.2rem solid; }
-        table { border-collapse: collapse; }
-        th, td { border: 1px solid; padding: 0.25rem 0.5rem; }
+        \(css)
         </style>
         </head>
         <body>
         <main>
-        \(body)
+        \(mainContent)
         </main>
         </body>
         </html>
@@ -33,9 +62,93 @@ public enum MarkdownHTMLRenderer {
         return Data(html.utf8)
     }
 
+    private static func renderTableOfContents(_ entries: [MarkdownExportDocument.HeadingEntry]) -> String {
+        guard !entries.isEmpty else { return "" }
+        var output = "<nav class=\"toc\" aria-label=\"Table of contents\">\n<h2>Contents</h2>\n<ul>"
+        for entry in entries {
+            let clamped = max(1, min(6, entry.level))
+            output.append("\n<li class=\"toc-level-")
+            output.append(String(clamped))
+            output.append("\"><a href=\"#")
+            appendEscaped(entry.id, to: &output)
+            output.append("\">")
+            appendEscaped(entry.title, to: &output)
+            output.append("</a></li>")
+        }
+        output.append("\n</ul>\n</nav>")
+        return output
+    }
+
+    private static func stylesheet(for options: Options) -> String {
+        let themeRules: String
+        switch options.theme {
+        case .system:
+            themeRules = """
+            :root { color-scheme: light dark; --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --border: #d1d9e0; --code-bg: color-mix(in srgb, currentColor 8%, transparent); --alert-note: #0969da; --alert-tip: #1a7f37; --alert-important: #8250df; --alert-warning: #9a6700; --alert-caution: #cf222e; }
+            @media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #30363d; --alert-note: #4493f8; --alert-tip: #3fb950; --alert-important: #ab7df8; --alert-warning: #d29922; --alert-caution: #f85149; } }
+            """
+        case .light:
+            themeRules = ":root { color-scheme: light; --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --border: #d1d9e0; --code-bg: #f6f8fa; --alert-note: #0969da; --alert-tip: #1a7f37; --alert-important: #8250df; --alert-warning: #9a6700; --alert-caution: #cf222e; }"
+        case .dark:
+            themeRules = ":root { color-scheme: dark; --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #30363d; --code-bg: #161b22; --alert-note: #4493f8; --alert-tip: #3fb950; --alert-important: #ab7df8; --alert-warning: #d29922; --alert-caution: #f85149; }"
+        case .sepia:
+            themeRules = ":root { color-scheme: light; --bg: #f8f1e3; --fg: #3b2f23; --muted: #6e5d4f; --border: #d8cbb8; --code-bg: #efe5d3; --alert-note: #1d5fa7; --alert-tip: #2d6a4f; --alert-important: #6b46a8; --alert-warning: #9c6615; --alert-caution: #b5302a; }"
+        }
+
+        var css = """
+        \(themeRules)
+        body { font: 1rem/1.6 system-ui, sans-serif; color: var(--fg); background: var(--bg); max-width: 72ch; margin: 2rem auto; padding: 0 1rem; }
+        pre, code { font-family: ui-monospace, monospace; }
+        pre { padding: 1rem; background: var(--code-bg); border-radius: 6px; white-space: pre-wrap; }
+        pre, a { overflow-wrap: anywhere; }
+        blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 0.2rem solid var(--border); }
+        blockquote.alert { padding: 0.75rem 1rem; border-radius: 6px; background: var(--code-bg); }
+        blockquote.alert .alert-title { margin-top: 0; }
+        blockquote.alert-note { border-inline-start-color: var(--alert-note); }
+        blockquote.alert-note .alert-title { color: var(--alert-note); }
+        blockquote.alert-tip { border-inline-start-color: var(--alert-tip); }
+        blockquote.alert-tip .alert-title { color: var(--alert-tip); }
+        blockquote.alert-important { border-inline-start-color: var(--alert-important); }
+        blockquote.alert-important .alert-title { color: var(--alert-important); }
+        blockquote.alert-warning { border-inline-start-color: var(--alert-warning); }
+        blockquote.alert-warning .alert-title { color: var(--alert-warning); }
+        blockquote.alert-caution { border-inline-start-color: var(--alert-caution); }
+        blockquote.alert-caution .alert-title { color: var(--alert-caution); }
+        li.task-item { list-style: none; }
+        .task-checkbox { margin-inline-end: 0.4rem; vertical-align: middle; }
+        nav.toc { padding: 0.75rem 1rem; margin-bottom: 1.5rem; border: 1px solid var(--border); border-radius: 8px; }
+        nav.toc h2 { margin-top: 0; font-size: 1rem; }
+        nav.toc ul { list-style: none; padding-inline-start: 0; margin: 0; }
+        nav.toc li.toc-level-2 { padding-inline-start: 1rem; }
+        nav.toc li.toc-level-3 { padding-inline-start: 2rem; }
+        nav.toc li.toc-level-4, nav.toc li.toc-level-5, nav.toc li.toc-level-6 { padding-inline-start: 3rem; }
+        table { border-collapse: collapse; }
+        th, td { border: 1px solid var(--border); padding: 0.25rem 0.5rem; }
+        """
+
+        if options.includePrintStyles {
+            css += """
+
+            @media print {
+              :root { color-scheme: light; --bg: #ffffff; --fg: #111111; --border: #cccccc; --code-bg: #f5f5f5; }
+              body { max-width: none; margin: 0; padding: 0; background: #ffffff; color: #111111; }
+              h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }
+              pre, blockquote, table, figure, nav.toc { break-inside: avoid; page-break-inside: avoid; }
+              a { color: inherit; text-decoration: underline; }
+            }
+            """
+        }
+        return css
+    }
+
     private struct Renderer {
+        let styledTaskLists: Bool
         private var headingIDs: Set<String> = []
         private var nextHeadingSuffix: [String: Int] = [:]
+
+        init(styledTaskLists: Bool = false) {
+            self.styledTaskLists = styledTaskLists
+        }
 
         mutating func renderBlocks(_ blocks: [MarkdownExportDocument.Block]) -> String {
             var output = ""
@@ -99,8 +212,13 @@ public enum MarkdownHTMLRenderer {
                 appendBlocks(blocks[...], to: &output)
                 output.append("\n</blockquote>")
             case let .alert(kind, blocks):
-                output.append("<blockquote class=\"alert\">\n<p><strong>")
-                output.append(kind.displayTitle)
+                let slug = kind.rawValue.lowercased()
+                output.append("<blockquote class=\"alert alert-")
+                output.append(slug)
+                output.append("\" role=\"note\" aria-label=\"")
+                appendEscaped(kind.displayTitle, to: &output)
+                output.append("\">\n<p class=\"alert-title\"><strong>")
+                appendEscaped(kind.displayTitle, to: &output)
                 output.append("</strong></p>\n")
                 appendBlocks(blocks[...], to: &output)
                 output.append("\n</blockquote>")
@@ -155,6 +273,33 @@ public enum MarkdownHTMLRenderer {
         private mutating func appendItems(_ items: [MarkdownExportDocument.Item], to output: inout String) {
             for (index, item) in items.enumerated() {
                 if index > 0 { output.append("\n") }
+                if styledTaskLists, let isChecked = item.isChecked {
+                    let stateClass = isChecked ? "task-checked" : "task-unchecked"
+                    let checkbox = isChecked
+                        ? "<input type=\"checkbox\" class=\"task-checkbox\" disabled checked aria-label=\"Completed task\"> "
+                        : "<input type=\"checkbox\" class=\"task-checkbox\" disabled aria-label=\"Incomplete task\"> "
+                    if case let .paragraph(content)? = item.blocks.first {
+                        output.append("<li class=\"task-item ")
+                        output.append(stateClass)
+                        output.append("\"><p>")
+                        output.append(checkbox)
+                        appendInline(content, to: &output)
+                        output.append("</p>")
+                        if item.blocks.count > 1 {
+                            output.append("\n")
+                            appendBlocks(item.blocks.dropFirst(), to: &output)
+                        }
+                        output.append("</li>")
+                    } else {
+                        output.append("<li class=\"task-item ")
+                        output.append(stateClass)
+                        output.append("\">")
+                        output.append(checkbox)
+                        appendBlocks(item.blocks[...], to: &output)
+                        output.append("</li>")
+                    }
+                    continue
+                }
                 let marker = item.isChecked.map { $0 ? "[x] " : "[ ] " } ?? ""
                 // Keep the task marker on the same line as the item's first paragraph.
                 if !marker.isEmpty, case let .paragraph(content)? = item.blocks.first {
@@ -177,29 +322,11 @@ public enum MarkdownHTMLRenderer {
         }
 
         private mutating func headingID(for content: [MarkdownExportDocument.Inline]) -> String {
-            let plain: String
-            if content.count == 1, case let .text(single) = content[0] {
-                plain = single
-            } else {
-                var buffer = ""
-                appendPlainText(content, to: &buffer)
-                plain = buffer
-            }
-            let slug = OutlineParser.slugify(plain)
-            let base = slug.isEmpty ? "heading" : slug
-            if headingIDs.insert(base).inserted {
-                return base
-            }
-
-            var suffix = nextHeadingSuffix[base, default: 1]
-            while true {
-                let id = "\(base)-\(suffix)"
-                suffix += 1
-                if headingIDs.insert(id).inserted {
-                    nextHeadingSuffix[base] = suffix
-                    return id
-                }
-            }
+            MarkdownExportDocument.allocateHeadingID(
+                for: content,
+                usedIDs: &headingIDs,
+                nextSuffix: &nextHeadingSuffix
+            )
         }
     }
 
@@ -244,54 +371,8 @@ public enum MarkdownHTMLRenderer {
         }
     }
 
-    private static func appendPlainText(_ content: [MarkdownExportDocument.Inline], to output: inout String) {
-        for inline in content {
-            switch inline {
-            case let .text(text), let .rawHTML(text), let .image(text, _), let .code(text):
-                output.append(text)
-            case let .emphasis(children), let .strong(children), let .strikethrough(children), let .link(_, children):
-                appendPlainText(children, to: &output)
-            case .softBreak, .lineBreak:
-                output.append(" ")
-            }
-        }
-    }
-
     private static func safeDestination(_ destination: String?) -> String? {
-        guard let destination, !destination.isEmpty else { return nil }
-        let utf8 = destination.utf8
-        var hasNonASCII = false
-        for byte in utf8 {
-            if byte < 0x20 || byte == 0x7F || byte == 0x5C { // ASCII control or '\\'
-                return nil
-            }
-            if byte >= 0x80 {
-                hasNonASCII = true
-            }
-        }
-        if hasNonASCII {
-            guard destination == destination.trimmingCharacters(in: .whitespacesAndNewlines),
-                  destination.rangeOfCharacter(from: .controlCharacters) == nil
-            else { return nil }
-        } else {
-            guard let first = utf8.first, let last = utf8.last,
-                  first != 0x20, last != 0x20
-            else { return nil }
-        }
-        guard let components = URLComponents(string: destination) else { return nil }
-
-        switch components.scheme?.lowercased() {
-        case "http", "https":
-            guard let host = components.host, !host.isEmpty else { return nil }
-        case "mailto":
-            guard !components.path.isEmpty else { return nil }
-        case nil:
-            guard utf8.first == 0x23 else { return nil } // '#'
-        default:
-            return nil
-        }
-
-        return destination
+        MarkdownExportDocument.safeLinkDestination(destination)
     }
 
     /// Single-pass UTF-8 HTML escaper with a zero-allocation fast path when no special characters appear.
