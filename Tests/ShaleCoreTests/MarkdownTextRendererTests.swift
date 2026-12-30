@@ -109,5 +109,41 @@ struct MarkdownTextRendererTests {
         #expect(pdf.pageCount == 1)
         #expect(try MarkdownRichTextRenderer.render(document).plainText.isEmpty)
     }
+
+    @Test func richTextPreservesBoldItalicNestedStylesAlignedTablesAndSafeLinks() throws {
+        let document = MarkdownExportDocument(snapshot: MarkdownExportSnapshot(markdown: """
+        ***BoldItalic*** and **Bold** and *Italic* with [backslash](https://example.com/a\\b) and [proto](//example.com) and [ok](https://example.com/ok).
+
+        Line one\\
+        Line two
+
+        | Left | Center | Right |
+        | :--- | :---: | ---: |
+        | a | b | c |
+        """))
+
+        let attributed = MarkdownRichTextRenderer.attributedText(document)
+        let ns = attributed.string as NSString
+        let biRange = ns.range(of: "BoldItalic")
+        let okRange = ns.range(of: "ok")
+        let backslashRange = ns.range(of: "backslash")
+        let protoRange = ns.range(of: "proto")
+        try #require([biRange, okRange, backslashRange, protoRange].allSatisfy { $0.location != NSNotFound })
+
+        let biFont = try #require(attributed.attribute(.font, at: biRange.location, effectiveRange: nil) as? NSFont)
+        #expect(biFont.fontDescriptor.symbolicTraits.contains(.bold))
+        #expect(biFont.fontDescriptor.symbolicTraits.contains(.italic))
+        #expect(attributed.attribute(.link, at: okRange.location, effectiveRange: nil) as? URL == URL(string: "https://example.com/ok"))
+        #expect(attributed.attribute(.link, at: backslashRange.location, effectiveRange: nil) == nil)
+        #expect(attributed.attribute(.link, at: protoRange.location, effectiveRange: nil) == nil)
+
+        let segments = MarkdownRichTextRenderer.segments(document, figures: [:])
+        #expect(segments.contains { segment in
+            if case .table(let table, _) = segment {
+                return table.rows.count == 2 && table.rows[0].count == 3
+            }
+            return false
+        })
+    }
 }
 #endif

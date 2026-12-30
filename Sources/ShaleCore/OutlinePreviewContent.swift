@@ -69,8 +69,37 @@ public enum OutlinePreviewContent {
                 continue
             }
 
-            let quoteDepth = components.count { if case .blockQuote = $0.kind { true } else { false } }
-            let quotePrefix = String(repeating: "> ", count: quoteDepth)
+            var quoteDepth = 0
+            var listItemIdentity: Int?
+            var listItemOrdinal = 0
+            var listDepth = 0
+            var isOrderedList = false
+            var sawListContainer = false
+            for component in components {
+                switch component.kind {
+                case .blockQuote:
+                    quoteDepth += 1
+                case .listItem(let ordinal):
+                    listDepth += 1
+                    if listItemIdentity == nil {
+                        listItemIdentity = component.identity
+                        listItemOrdinal = ordinal
+                    }
+                case .orderedList:
+                    if !sawListContainer {
+                        sawListContainer = true
+                        isOrderedList = true
+                    }
+                case .unorderedList:
+                    if !sawListContainer {
+                        sawListContainer = true
+                        isOrderedList = false
+                    }
+                default:
+                    break
+                }
+            }
+
             if let cell {
                 if tableRow == nil {
                     appendBlockBreak(to: &sections[section].body, blankLine: line > previousEndLine + 1)
@@ -92,30 +121,25 @@ public enum OutlinePreviewContent {
                 appendBlockBreak(to: &sections[section].body, blankLine: line > previousEndLine + 1)
             }
             if block != previousBlock || line != previousLine {
-                sections[section].body.append(AttributedString(quotePrefix))
-                if let item = components.first(where: {
-                    if case .listItem = $0.kind { return true }
-                    return false
-                }), case .listItem(let ordinal) = item.kind {
-                    let depth = components.count { if case .listItem = $0.kind { true } else { false } }
+                if quoteDepth > 0 {
+                    sections[section].body.append(quotePrefixAttributed(depth: quoteDepth))
+                }
+                if let itemIdentity = listItemIdentity {
                     let sourceLine = sourceLines.indices.contains(line - 1) ? sourceLines[line - 1] : ""
                     let sourceIndent = sourceLine.prefix { $0 == " " || $0 == "\t" }
-                    let indent = sourceIndent.isEmpty ? String(repeating: "  ", count: depth - 1) : String(sourceIndent)
-                    sections[section].body.append(AttributedString(indent))
-                    if startedListItems.insert(item.identity).inserted {
-                        let ordered = components.first(where: {
-                            switch $0.kind {
-                            case .orderedList, .unorderedList: true
-                            default: false
-                            }
-                        })?.kind == .orderedList
-                        sections[section].body.append(AttributedString(ordered ? "\(ordinal). " : "• "))
+                    if !sourceIndent.isEmpty {
+                        sections[section].body.append(AttributedString(String(sourceIndent)))
+                    } else if listDepth > 1 {
+                        sections[section].body.append(AttributedString(String(repeating: "  ", count: listDepth - 1)))
+                    }
+                    if startedListItems.insert(itemIdentity).inserted {
+                        sections[section].body.append(isOrderedList ? AttributedString("\(listItemOrdinal). ") : bulletAttributed)
                     }
                 }
             }
             if case .codeBlock = components.first?.kind { text.inlinePresentationIntent = .code }
             // Foundation represents a soft line break as a synthetic space in full mode.
-            if position == nil, text.characters.elementsEqual(" ") { text = AttributedString("\n") }
+            if position == nil, text.characters.elementsEqual(" ") { text = newlineAttributed }
             sections[section].body.append(text)
             previousBlock = block
             previousEndLine = max(previousEndLine, position?.endLine ?? previousEndLine)
@@ -134,10 +158,31 @@ public enum OutlinePreviewContent {
         return sections
     }
 
+    private static let newlineAttributed = AttributedString("\n")
+    private static let doubleNewlineAttributed = AttributedString("\n\n")
+    private static let bulletAttributed = AttributedString("• ")
+    private static let spaceAttributed = AttributedString(" ")
+    private static let pipeCloseAttributed = AttributedString(" |")
+    private static let quotePrefix1 = AttributedString("> ")
+    private static let quotePrefix2 = AttributedString("> > ")
+    private static let quotePrefix3 = AttributedString("> > > ")
+
+    private static func quotePrefixAttributed(depth: Int) -> AttributedString {
+        switch depth {
+        case 1: quotePrefix1
+        case 2: quotePrefix2
+        case 3: quotePrefix3
+        default: AttributedString(String(repeating: "> ", count: depth))
+        }
+    }
+
     private static func appendBlockBreak(to body: inout AttributedString, blankLine: Bool) {
         guard let last = body.characters.last else { return }
-        if !last.isNewline { body.append(AttributedString("\n")) }
-        if blankLine { body.append(AttributedString("\n")) }
+        if !last.isNewline {
+            body.append(blankLine ? doubleNewlineAttributed : newlineAttributed)
+        } else if blankLine {
+            body.append(newlineAttributed)
+        }
     }
 
     private struct TableCell {
@@ -171,12 +216,13 @@ public enum OutlinePreviewContent {
         let separator: String?
 
         func append(to body: inout AttributedString) {
-            let prefix = String(repeating: "> ", count: quoteDepth)
-            var row = AttributedString(prefix + "|")
+            var row = quoteDepth == 0
+                ? AttributedString("|")
+                : AttributedString(String(repeating: "> ", count: quoteDepth) + "|")
             for cell in cells {
-                row.append(AttributedString(" "))
+                row.append(OutlinePreviewContent.spaceAttributed)
                 row.append(cell)
-                row.append(AttributedString(" |"))
+                row.append(OutlinePreviewContent.pipeCloseAttributed)
             }
             if let separator { row.append(AttributedString("\n" + separator)) }
             body.append(row)
@@ -191,6 +237,7 @@ public enum OutlinePreviewContent {
         body: inout AttributedString, endLine: inout Int
     ) {
         let gapEnd = min(lines.count, nextLine - 1)
+        guard endLine < gapEnd else { return }
         var index = endLine
         var activeDepth = quoteDepth
         while index < gapEnd {
@@ -237,7 +284,7 @@ public enum OutlinePreviewContent {
                 content = content.dropFirst()
                 if content.first == " " || content.first == "\t" { content = content.dropFirst() }
             }
-            guard content.first != "\t", content.contains("|") else { return nil }
+            guard content.utf8.first != 0x09, content.utf8.contains(UInt8(ascii: "|")) else { return nil }
             self.content = content
             quoteDepth = depth
         }
