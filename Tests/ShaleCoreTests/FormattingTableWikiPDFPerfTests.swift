@@ -17,7 +17,7 @@ struct FormattingTableWikiPDFPerfTests {
         let rocketLoc = ns.range(of: "🚀").location
         let edit = try #require(MarkdownWritingTools.tabInTable(table, selection: NSRange(location: rocketLoc, length: 0)))
         #expect(edit.replacement.contains("| 🚀 `a|b` |"))
-        #expect(edit.replacement.contains("1\\|2 |"))
+        #expect(edit.replacement.contains("| 1\\|2  |"))
         #expect(!edit.fallsThrough)
 
         let updated = ns.replacingCharacters(in: edit.range, with: edit.replacement) as NSString
