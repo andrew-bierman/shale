@@ -26,23 +26,39 @@ public struct MarkdownEdit: Equatable, Sendable {
 
 public enum MarkdownWritingTools {
     public static func typePair(in source: String, selection: NSRange, input: String) -> MarkdownEdit? {
-        let pairs: [Character: Character] = ["(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'"]
-        guard selection.length == 0, let caret = source.editorRange(selection)?.lowerBound,
-              input.count == 1, let key = input.first, !source.isMarkdownEscaped(at: caret) else { return nil }
-
-        if pairs.values.contains(key), caret < source.endIndex, source[caret] == key {
-            return .selectionOnly(from: selection.location, to: selection.location + input.utf16.count)
+        guard selection.length == 0, input.utf8.count == 1, let byte = input.utf8.first else { return nil }
+        let closer: Character?
+        let isClosing: Bool
+        switch byte {
+        case UInt8(ascii: "("): closer = ")"; isClosing = false
+        case UInt8(ascii: "["): closer = "]"; isClosing = false
+        case UInt8(ascii: "{"): closer = "}"; isClosing = false
+        case UInt8(ascii: "\""): closer = "\""; isClosing = true
+        case UInt8(ascii: "'"): closer = "'"; isClosing = true
+        case UInt8(ascii: ")"), UInt8(ascii: "]"), UInt8(ascii: "}"): closer = nil; isClosing = true
+        default: return nil
         }
-        guard let closer = pairs[key] else { return nil }
+
+        guard let caret = source.editorRange(selection)?.lowerBound,
+              !source.isMarkdownEscaped(at: caret) else { return nil }
+
+        let key = Character(UnicodeScalar(byte))
+        if isClosing, caret < source.endIndex, source[caret] == key {
+            return .selectionOnly(from: selection.location, to: selection.location + 1)
+        }
+        guard let closer else { return nil }
         if key == closer {
-            let preceding = source[..<caret].last
-            let following = source[caret...].first
-            if [preceding, following].contains(where: { $0?.isLetter == true || $0?.isNumber == true || $0 == "_" }) {
-                return nil
+            if caret > source.startIndex {
+                let preceding = source[source.index(before: caret)]
+                if preceding.isLetter || preceding.isNumber || preceding == "_" { return nil }
+            }
+            if caret < source.endIndex {
+                let following = source[caret]
+                if following.isLetter || following.isNumber || following == "_" { return nil }
             }
         }
         return MarkdownEdit(range: selection, replacement: input + String(closer),
-                            caret: selection.location + input.utf16.count)
+                            caret: selection.location + 1)
     }
 
     public static func renumberList(in source: String, range: NSRange, replacement: String) -> MarkdownEdit? {
@@ -68,19 +84,38 @@ public enum MarkdownWritingTools {
         }
         var oldBlocksByNewIndex: [Int: [[OrderedMarker]]] = [:]
         for old in oldBlocks {
-            let survivors = old.compactMap { marker -> Int? in
-                if NSMaxRange(marker.range) <= range.location { return marker.range.location }
-                if marker.range.location >= NSMaxRange(range) { return marker.range.location + delta }
-                return nil
+            guard let oldStyle = old.first?.style else { continue }
+            var survivorCount = 0
+            var matchedIndex: Int?
+            var matchedStyleCount = 0
+            var ambiguous = false
+            for marker in old {
+                let shiftedLocation: Int
+                if NSMaxRange(marker.range) <= range.location {
+                    shiftedLocation = marker.range.location
+                } else if marker.range.location >= NSMaxRange(range) {
+                    shiftedLocation = marker.range.location + delta
+                } else {
+                    continue
+                }
+                survivorCount += 1
+                guard let candidateIndex = newBlockIndexByLocation[shiftedLocation] else { continue }
+                guard newBlocks[candidateIndex].first?.style == oldStyle else { continue }
+                if let existing = matchedIndex {
+                    if existing != candidateIndex {
+                        ambiguous = true
+                        break
+                    }
+                } else {
+                    matchedIndex = candidateIndex
+                }
+                matchedStyleCount += 1
             }
-            guard !survivors.isEmpty else { continue }
-            // Look survivors up by location; scanning every block per survivor is quadratic.
-            let located = survivors.compactMap { newBlockIndexByLocation[$0] }
-            let matches = Set(located.filter { newBlocks[$0].first?.style == old.first?.style })
+            guard survivorCount > 0 else { continue }
             // An edit dividing one existing list into separate blocks is ambiguous.
-            guard matches.count <= 1 else { return nil }
-            guard let index = matches.first else { continue }
-            guard located.filter({ $0 == index }).count == survivors.count else { return nil }
+            guard !ambiguous else { return nil }
+            guard let index = matchedIndex else { continue }
+            guard matchedStyleCount == survivorCount else { return nil }
             oldBlocksByNewIndex[index, default: []].append(old)
         }
         let changedIndices = oldBlocksByNewIndex.keys.filter { index in
@@ -125,8 +160,12 @@ public enum MarkdownWritingTools {
         let firstLoc = lines[0].location
         let lastEnd = lines[lines.count - 1].end
         var replacement = ""
+        replacement.reserveCapacity((lastEnd - firstLoc) + lines.count * spaces)
         for (idx, line) in lines.enumerated() {
-            replacement += line.text.isEmpty ? "" : (pad + line.text)
+            if !line.text.isEmpty {
+                replacement += pad
+                replacement += line.text
+            }
             if idx < lines.count - 1 { replacement += line.ending }
         }
         let caret: Int
@@ -146,13 +185,14 @@ public enum MarkdownWritingTools {
         let firstLoc = lines[0].location
         let lastEnd = lines[lines.count - 1].end
         var replacement = ""
+        replacement.reserveCapacity(lastEnd - firstLoc)
         var changed = false
         var firstRemoved = 0
         for (idx, line) in lines.enumerated() {
             let removed = leadingIndentCount(line.text, maxSpaces: spaces)
             if removed > 0 { changed = true }
             if idx == 0 { firstRemoved = removed }
-            replacement += String(line.text.dropFirst(removed))
+            replacement.append(contentsOf: line.text.dropFirst(removed))
             if idx < lines.count - 1 { replacement += line.ending }
         }
         guard changed else { return nil }
@@ -191,7 +231,7 @@ public enum MarkdownWritingTools {
     /// Inserts a GitHub-style alert callout (`> [!NOTE]`, etc.) at `selection`, wrapping any selected text.
     public static func insertCallout(_ kind: AlertKind, in source: String, selection: NSRange) -> MarkdownEdit? {
         guard let range = source.editorRange(selection) else { return nil }
-        let nl = source.contains("\r\n") ? "\r\n" : "\n"
+        let nl = containsCRLFBytes(source) ? "\r\n" : "\n"
         let header = "> [!\(kind.rawValue)]"
         let needsLeadingNewline = selection.location > 0 && {
             let prev = source.index(before: range.lowerBound)
@@ -213,19 +253,55 @@ public enum MarkdownWritingTools {
     }
 }
 
+private func containsCRLFBytes(_ source: String) -> Bool {
+    var sawCR = false
+    for byte in source.utf8 {
+        if byte == 0x0A && sawCR { return true }
+        sawCR = byte == 0x0D
+    }
+    return false
+}
+
 private func overlappingLines(in source: String, selection: NSRange) -> [WritingSourceLine]? {
     guard source.editorRange(selection) != nil else { return nil }
     let all = WritingSourceLine.read(source)
     guard !all.isEmpty else { return nil }
     let selStart = selection.location
-    let selEnd = NSMaxRange(selection)
-    let matched = all.filter { line in
-        if selection.length == 0 {
-            return line.location <= selStart && selStart <= line.end
+    if selection.length == 0 {
+        var low = 0
+        var high = all.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if all[mid].location <= selStart {
+                low = mid + 1
+            } else {
+                high = mid
+            }
         }
-        return line.end >= selStart && line.location < selEnd
+        let idx = low - 1
+        guard idx >= 0, selStart <= all[idx].end else { return nil }
+        return [all[idx]]
     }
-    return matched.isEmpty ? nil : matched
+
+    let selEnd = NSMaxRange(selection)
+    // First line whose `end >= selStart`
+    var low = 0
+    var high = all.count
+    while low < high {
+        let mid = low + (high - low) / 2
+        if all[mid].end < selStart {
+            low = mid + 1
+        } else {
+            high = mid
+        }
+    }
+    let firstIdx = low
+    guard firstIdx < all.count, all[firstIdx].location < selEnd else { return nil }
+    var lastIdx = firstIdx
+    while lastIdx + 1 < all.count && all[lastIdx + 1].location < selEnd {
+        lastIdx += 1
+    }
+    return Array(all[firstIdx...lastIdx])
 }
 
 private func isListLine(_ line: WritingSourceLine) -> Bool {
