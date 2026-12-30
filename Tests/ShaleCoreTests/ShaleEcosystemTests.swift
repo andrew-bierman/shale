@@ -115,7 +115,7 @@ struct ShaleEcosystemTests {
     func spotlightBuilderExtractsMetadata() throws {
         let markdown = """
         ---
-        title: Ignored Frontmatter
+        author: Ignored Frontmatter
         ---
         # **Shale** Architecture
 
@@ -169,6 +169,19 @@ struct ShaleEcosystemTests {
             from: JSONEncoder().encode(record)
         )
         #expect(decoded == record)
+
+        // Frontmatter `title:` takes precedence over body H1 while remaining excluded from snippet.
+        let frontmatterDoc = """
+        ---
+        title: Frontmatter Title
+        ---
+        # Body Heading
+
+        Searchable body text.
+        """
+        let fmRecord = SpotlightDocumentIndexBuilder.build(markdown: frontmatterDoc)
+        #expect(fmRecord.title == "Frontmatter Title")
+        #expect(fmRecord.snippet == "Searchable body text.")
     }
 
     @Test("Spotlight snippet truncates on word boundary and falls back to title for heading-only docs")
