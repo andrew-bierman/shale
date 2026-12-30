@@ -39,7 +39,7 @@ public enum OutlineParser {
     private static let sharedCache = CacheBox()
     private static let hyphenCharacterSet = CharacterSet(charactersIn: "-")
 
-    /// Extracts headings from Markdown text, ignoring lines inside fenced code blocks.
+    /// Extracts headings from Markdown text, ignoring YAML front matter and lines inside fenced code blocks.
     public static func parse(_ markdown: String) -> [OutlineHeading] {
         let key = markdown as NSString
         if let cached = sharedCache.cache.object(forKey: key) {
@@ -68,12 +68,15 @@ public enum OutlineParser {
         var activeFence: UInt8 = 0
         var activeFenceLength = 0
         var inHTMLComment = false
+        // A `# comment` in YAML front matter is not a heading.
+        let frontMatterLineCount = frontMatterLineCount(in: markdown)
 
         let bytes = markdown.utf8
         var start = bytes.startIndex
         var lineIndex = 0
 
         func processLine(_ rawContent: Substring, index: Int) {
+            if index < frontMatterLineCount { return }
             var content = rawContent
             // A UTF-8 byte order mark is not part of the first line's Markdown.
             if index == 0, content.unicodeScalars.first == "\u{FEFF}" {
@@ -156,6 +159,17 @@ public enum OutlineParser {
         processLine(markdown[start...], index: lineIndex)
 
         return headings
+    }
+
+    /// The number of leading lines that are YAML front matter, or 0 when the document has none.
+    private static func frontMatterLineCount(in markdown: String) -> Int {
+        // Only a document that opens with `---` can have front matter, so every other one skips the split.
+        var scalars = markdown.unicodeScalars[...]
+        if scalars.first == "\u{FEFF}" { scalars = scalars.dropFirst() }
+        guard scalars.starts(with: "---".unicodeScalars) else { return 0 }
+        // Split on LF in UTF-8, as the parser below does: CRLF is one Swift Character.
+        let lines = markdown.utf8.split(separator: 0x0A, omittingEmptySubsequences: false)
+        return MarkdownFrontMatter.detect(in: lines.lazy.map { Substring($0) })?.lineCount ?? 0
     }
 
     /// Returns the heading's line in the original UTF-16 source coordinates.
