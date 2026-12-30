@@ -43,7 +43,7 @@ private final class EditorChanges {
     func synchronize(native: String, marked: Bool, replace: (String) -> Void) {
         guard !replacing, !marked, !composing else { return }
         let value = text.wrappedValue
-        guard !native.utf8.elementsEqual(value.utf8) else { return }
+        guard !native.hasSameUTF8(as: value) else { return }
         replacing = true
         replace(value)
         replacing = false
@@ -56,7 +56,7 @@ private final class EditorChanges {
     func nativeChanged(_ value: String, marked: Bool) {
         guard !replacing else { return }
         composing = marked
-        if !marked && !value.utf8.elementsEqual(text.wrappedValue.utf8) {
+        if !marked && !value.hasSameUTF8(as: text.wrappedValue) {
             text.wrappedValue = value
         }
     }
@@ -93,6 +93,21 @@ private final class EditorChanges {
             return NSRange(location: insertion, length: 0)
         }
         return string.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: length))
+    }
+}
+
+private extension String {
+    func hasSameUTF8(as other: String) -> Bool {
+        let lhsUTF8 = utf8
+        let rhsUTF8 = other.utf8
+        guard lhsUTF8.count == rhsUTF8.count else { return false }
+        let shared = lhsUTF8.withContiguousStorageIfAvailable { lhsBuf in
+            rhsUTF8.withContiguousStorageIfAvailable { rhsBuf in
+                lhsBuf.baseAddress == rhsBuf.baseAddress
+            }
+        }
+        if shared == true { return true }
+        return lhsUTF8.elementsEqual(rhsUTF8)
     }
 }
 

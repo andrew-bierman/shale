@@ -83,7 +83,7 @@ struct OutlineEditor: NSViewRepresentable {
                 revealScheduled = false
                 guard let view, let token = editor.token,
                       view.window != nil, view.visibleRect.width > 0, view.visibleRect.height > 0,
-                      !view.hasMarkedText(), view.string.utf8.elementsEqual(editor.text.utf8) else { return }
+                      !view.hasMarkedText(), view.string.hasSameUTF8(as: editor.text) else { return }
                 editor.reveal(token) { range in
                     view.scrollRangeToVisible(range)
                     return true
@@ -109,7 +109,7 @@ final class OutlineTextView: NSTextView {
     }
 
     fileprivate func reloadSource(_ source: String) {
-        guard !string.utf8.elementsEqual(source.utf8) else { return }
+        guard !string.hasSameUTF8(as: source) else { return }
         let selection = selectedRange()
         string = source
         setSelectedRange(clampedSelection(selection, in: source))
@@ -185,7 +185,7 @@ struct OutlineEditor: UIViewRepresentable {
                 revealScheduled = false
                 guard let view, let token = editor.token,
                       view.window != nil, !view.bounds.isEmpty,
-                      view.markedTextRange == nil, view.text.utf8.elementsEqual(editor.text.utf8) else { return }
+                      view.markedTextRange == nil, view.text.hasSameUTF8(as: editor.text) else { return }
                 editor.reveal(token) { range in
                     view.scrollRangeToVisible(range)
                     return true
@@ -209,7 +209,7 @@ final class OutlineTextView: UITextView {
     }
 
     fileprivate func reloadSource(_ source: String) {
-        guard !text.utf8.elementsEqual(source.utf8) else { return }
+        guard !text.hasSameUTF8(as: source) else { return }
         let selection = selectedRange
         text = source
         selectedRange = clampedSelection(selection, in: source)
@@ -221,4 +221,19 @@ private func clampedSelection(_ selection: NSRange, in source: String) -> NSRang
     let length = source.utf16.count
     let start = min(selection.location, length)
     return NSRange(location: start, length: min(selection.length, length - start))
+}
+
+private extension String {
+    func hasSameUTF8(as other: String) -> Bool {
+        let lhsUTF8 = utf8
+        let rhsUTF8 = other.utf8
+        guard lhsUTF8.count == rhsUTF8.count else { return false }
+        let shared = lhsUTF8.withContiguousStorageIfAvailable { lhsBuf in
+            rhsUTF8.withContiguousStorageIfAvailable { rhsBuf in
+                lhsBuf.baseAddress == rhsBuf.baseAddress
+            }
+        }
+        if shared == true { return true }
+        return lhsUTF8.elementsEqual(rhsUTF8)
+    }
 }

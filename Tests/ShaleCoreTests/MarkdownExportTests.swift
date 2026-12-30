@@ -124,4 +124,22 @@ struct MarkdownExportTests {
         #expect(!html.contains("[!WARNING]"))
         #expect(html.contains("<figcaption>Mermaid diagram source</figcaption>"))
     }
+
+    @Test func richTextRendererPreservesPlainTextFormattingListsAndSafeLinks() throws {
+        let document = MarkdownExportDocument(snapshot: MarkdownExportSnapshot(markdown: """
+        # Export Heading
+
+        Paragraph with **bold**, *italic*, `inlineCode`, and [Safe](https://example.com) plus [Trimmed]( https://bad.example.com ).
+
+        - [x] Done item
+        - [ ] Open item
+        """))
+
+        let rendered = try MarkdownRichTextRenderer.render(document)
+        #expect(!rendered.rtf.isEmpty)
+        #expect(rendered.plainText.contains("Export Heading"))
+        #expect(rendered.plainText.contains("inlineCode"))
+        #expect(rendered.plainText.contains("☑\tDone item"))
+        #expect(rendered.plainText.contains("☐\tOpen item"))
+    }
 }

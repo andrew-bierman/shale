@@ -63,11 +63,29 @@ public enum MarkdownRichTextRenderer {
     private final class Builder {
         /// Nil for flowing text, where a table is lines of cells.
         let figures: [String: Data]?
+        let bodyFont = ExportFont.systemFont(ofSize: 12)
+        let boldBodyFont = ExportFont.boldSystemFont(ofSize: 12)
+        let codeAttributes: [NSAttributedString.Key: Any] = [
+            .font: ExportFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+            .backgroundColor: ExportColor(white: 0.93, alpha: 1)
+        ]
+        private var headingFontCache: [Int: ExportFont] = [:]
         var text = NSMutableAttributedString()
         var segments: [PDFSegment] = []
 
         init(figures: [String: Data]?) {
             self.figures = figures
+        }
+
+        func headingFont(level: Int) -> ExportFont {
+            let clamped = max(1, min(6, level))
+            if let cached = headingFontCache[clamped] {
+                return cached
+            }
+            let size = CGFloat(max(13, 25 - 2 * clamped))
+            let font = ExportFont.boldSystemFont(ofSize: size)
+            headingFontCache[clamped] = font
+            return font
         }
 
         func flush() {
@@ -96,7 +114,7 @@ public enum MarkdownRichTextRenderer {
         marker: String? = nil
     ) {
         if blocks.isEmpty, let marker {
-            appendParagraph(NSAttributedString(string: marker), to: builder.text, indent: indent)
+            appendParagraph(NSAttributedString(string: marker), to: builder.text, defaultFont: builder.bodyFont, indent: indent)
             return
         }
 
@@ -109,40 +127,39 @@ public enum MarkdownRichTextRenderer {
 
             switch block {
             case let .heading(level, content):
-                let size = CGFloat(max(13, 25 - 2 * min(6, level)))
-                append(content, to: paragraph, attributes: [.font: ExportFont.boldSystemFont(ofSize: size)])
+                append(content, to: paragraph, builder: builder, attributes: [.font: builder.headingFont(level: level)])
                 spacing = 10
             case let .paragraph(content):
-                append(content, to: paragraph, attributes: [.font: ExportFont.systemFont(ofSize: 12)])
+                append(content, to: paragraph, builder: builder, attributes: [.font: builder.bodyFont])
             case let .codeBlock(language, code):
                 if let figure = builder.figure(language: language, code: code) {
-                    if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
+                    if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, defaultFont: builder.bodyFont, indent: indent) }
                     builder.flush()
                     builder.segments.append(.figure(figure, indent: offset(of: contentIndent)))
                     continue
                 }
-                paragraph.append(NSAttributedString(string: droppingFinalLineBreak(code), attributes: codeAttributes))
+                paragraph.append(NSAttributedString(string: droppingFinalLineBreak(code), attributes: builder.codeAttributes))
                 lineBreakMode = .byCharWrapping
             case let .blockQuote(children):
-                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
+                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, defaultFont: builder.bodyFont, indent: indent) }
                 append(children, to: builder, indent: contentIndent + 1)
                 continue
             case let .alert(kind, children):
-                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
+                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, defaultFont: builder.bodyFont, indent: indent) }
                 let title = NSAttributedString(
-                    string: kind.displayTitle, attributes: [.font: ExportFont.boldSystemFont(ofSize: 12)]
+                    string: kind.displayTitle, attributes: [.font: builder.boldBodyFont]
                 )
-                appendParagraph(title, to: builder.text, indent: contentIndent + 1, spacing: 4)
+                appendParagraph(title, to: builder.text, defaultFont: builder.bodyFont, indent: contentIndent + 1, spacing: 4)
                 append(children, to: builder, indent: contentIndent + 1)
                 continue
             case let .unorderedList(items):
-                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
+                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, defaultFont: builder.bodyFont, indent: indent) }
                 for item in items {
                     append(item.blocks, to: builder, indent: contentIndent, marker: listMarker(item, bullet: "•"))
                 }
                 continue
             case let .orderedList(start, items):
-                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
+                if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, defaultFont: builder.bodyFont, indent: indent) }
                 for (itemIndex, item) in items.enumerated() {
                     let (number, overflow) = start.addingReportingOverflow(UInt(itemIndex))
                     append(item.blocks, to: builder, indent: contentIndent, marker: listMarker(item, bullet: "\(overflow ? UInt.max : number)."))
@@ -154,18 +171,18 @@ public enum MarkdownRichTextRenderer {
                 paragraph.append(NSAttributedString(string: droppingFinalLineBreak(html)))
             case let .table(alignments, header, rows):
                 if builder.figures != nil {
-                    if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, indent: indent) }
+                    if let prefix { appendParagraph(NSAttributedString(string: prefix), to: builder.text, defaultFont: builder.bodyFont, indent: indent) }
                     builder.flush()
-                    builder.segments.append(.table(table(alignments, header, rows), indent: offset(of: contentIndent)))
+                    builder.segments.append(.table(table(alignments, header, rows, builder: builder), indent: offset(of: contentIndent)))
                     continue
                 }
                 // One line per row, one tab between cells.
                 for (rowIndex, row) in ([header] + rows).enumerated() {
                     if rowIndex > 0 { paragraph.append(NSAttributedString(string: "\n")) }
-                    let font = rowIndex == 0 ? ExportFont.boldSystemFont(ofSize: 12) : ExportFont.systemFont(ofSize: 12)
+                    let font = rowIndex == 0 ? builder.boldBodyFont : builder.bodyFont
                     for (cellIndex, cell) in row.enumerated() {
                         if cellIndex > 0 { paragraph.append(NSAttributedString(string: "\t")) }
-                        append(cell, to: paragraph, attributes: [.font: font])
+                        append(cell, to: paragraph, builder: builder, attributes: [.font: font])
                     }
                 }
             }
@@ -174,7 +191,7 @@ public enum MarkdownRichTextRenderer {
                 paragraph.insert(NSAttributedString(string: prefix + "\t"), at: 0)
             }
             appendParagraph(
-                paragraph, to: builder.text, indent: contentIndent, hasMarker: prefix != nil,
+                paragraph, to: builder.text, defaultFont: builder.bodyFont, indent: contentIndent, hasMarker: prefix != nil,
                 lineBreakMode: lineBreakMode, spacing: spacing
             )
         }
@@ -183,13 +200,14 @@ public enum MarkdownRichTextRenderer {
     private static func table(
         _ alignments: [MarkdownExportDocument.ColumnAlignment?],
         _ header: [[MarkdownExportDocument.Inline]],
-        _ rows: [[[MarkdownExportDocument.Inline]]]
+        _ rows: [[[MarkdownExportDocument.Inline]]],
+        builder: Builder
     ) -> PDFTable {
         PDFTable(rows: ([header] + rows).enumerated().map { rowIndex, row in
             row.enumerated().map { column, cell in
                 let text = NSMutableAttributedString()
-                let font = rowIndex == 0 ? ExportFont.boldSystemFont(ofSize: 12) : ExportFont.systemFont(ofSize: 12)
-                append(cell, to: text, attributes: [.font: font])
+                let font = rowIndex == 0 ? builder.boldBodyFont : builder.bodyFont
+                append(cell, to: text, builder: builder, attributes: [.font: font])
                 let style = NSMutableParagraphStyle()
                 switch column < alignments.count ? alignments[column] : nil {
                 case .center: style.alignment = .center
@@ -223,6 +241,7 @@ public enum MarkdownRichTextRenderer {
     private static func appendParagraph(
         _ paragraph: NSAttributedString,
         to text: NSMutableAttributedString,
+        defaultFont: ExportFont,
         indent: Int,
         hasMarker: Bool = false,
         lineBreakMode: NSLineBreakMode = .byWordWrapping,
@@ -237,10 +256,11 @@ public enum MarkdownRichTextRenderer {
         style.lineBreakMode = lineBreakMode
         style.paragraphSpacing = spacing
 
+        let paragraphString = paragraph.string
         let result = NSMutableAttributedString(
-            string: paragraph.string + "\n",
+            string: paragraphString + "\n",
             attributes: [
-                .font: ExportFont.systemFont(ofSize: 12),
+                .font: defaultFont,
                 .foregroundColor: ExportColor.black,
                 .paragraphStyle: style
             ]
@@ -248,35 +268,33 @@ public enum MarkdownRichTextRenderer {
         paragraph.enumerateAttributes(in: NSRange(location: 0, length: paragraph.length)) { attributes, range, _ in
             result.addAttributes(attributes, range: range)
         }
-        // A multi-line block is one text paragraph per line: only its first line carries the marker,
-        // and only its last line is followed by block spacing.
-        let source = result.string as NSString
-        var location = 0
-        while location < source.length {
-            let line = source.paragraphRange(for: NSRange(location: location, length: 0))
-            let isLast = NSMaxRange(line) >= source.length
-            if location > 0 || !isLast {
-                let lineStyle = NSMutableParagraphStyle()
-                lineStyle.setParagraphStyle(style)
-                if location > 0 { lineStyle.firstLineHeadIndent = style.headIndent }
-                if !isLast { lineStyle.paragraphSpacing = 0 }
-                result.addAttribute(.paragraphStyle, value: lineStyle, range: line)
+        // Single-line blocks need no per-line paragraph style rewrite.
+        let hasInternalLineBreak = paragraphString.unicodeScalars.contains { scalar in
+            scalar == "\n" || scalar == "\r" || scalar == "\u{2028}" || scalar == "\u{2029}"
+        }
+        if hasInternalLineBreak {
+            let source = result.string as NSString
+            var location = 0
+            while location < source.length {
+                let line = source.paragraphRange(for: NSRange(location: location, length: 0))
+                let isLast = NSMaxRange(line) >= source.length
+                if location > 0 || !isLast {
+                    let lineStyle = NSMutableParagraphStyle()
+                    lineStyle.setParagraphStyle(style)
+                    if location > 0 { lineStyle.firstLineHeadIndent = style.headIndent }
+                    if !isLast { lineStyle.paragraphSpacing = 0 }
+                    result.addAttribute(.paragraphStyle, value: lineStyle, range: line)
+                }
+                location = NSMaxRange(line)
             }
-            location = NSMaxRange(line)
         }
         text.append(result)
-    }
-
-    private static var codeAttributes: [NSAttributedString.Key: Any] {
-        [
-            .font: ExportFont.monospacedSystemFont(ofSize: 11, weight: .regular),
-            .backgroundColor: ExportColor(white: 0.93, alpha: 1)
-        ]
     }
 
     private static func append(
         _ content: [MarkdownExportDocument.Inline],
         to text: NSMutableAttributedString,
+        builder: Builder,
         attributes: [NSAttributedString.Key: Any]
     ) {
         func appendText(_ string: String) {
@@ -285,7 +303,7 @@ public enum MarkdownRichTextRenderer {
 
         for inline in content {
             var nested = attributes
-            let font = attributes[.font] as? ExportFont ?? ExportFont.systemFont(ofSize: 12)
+            let font = attributes[.font] as? ExportFont ?? builder.bodyFont
 
             switch inline {
             case let .text(string), let .rawHTML(string):
@@ -303,22 +321,22 @@ public enum MarkdownRichTextRenderer {
             case .lineBreak:
                 appendText("\u{2028}")
             case let .code(code):
-                text.append(NSAttributedString(string: code, attributes: attributes.merging(codeAttributes) { _, code in code }))
+                text.append(NSAttributedString(string: code, attributes: attributes.merging(builder.codeAttributes) { _, code in code }))
             case let .emphasis(children):
                 nested[.font] = adding(exportItalic, to: font)
-                append(children, to: text, attributes: nested)
+                append(children, to: text, builder: builder, attributes: nested)
             case let .strong(children):
                 nested[.font] = adding(exportBold, to: font)
-                append(children, to: text, attributes: nested)
+                append(children, to: text, builder: builder, attributes: nested)
             case let .strikethrough(children):
                 nested[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-                append(children, to: text, attributes: nested)
+                append(children, to: text, builder: builder, attributes: nested)
             case let .link(destination, children):
                 if let url = safeLink(destination) {
                     nested[.link] = url
                     nested[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 }
-                append(children, to: text, attributes: nested)
+                append(children, to: text, builder: builder, attributes: nested)
             }
         }
     }
@@ -335,8 +353,8 @@ public enum MarkdownRichTextRenderer {
     }
 
     private static func safeLink(_ destination: String?) -> URL? {
-        guard let destination, !destination.isEmpty,
-              destination == destination.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard let destination, let first = destination.first, let last = destination.last,
+              !first.isWhitespace, !first.isNewline, !last.isWhitespace, !last.isNewline,
               destination.rangeOfCharacter(from: .controlCharacters) == nil,
               !destination.contains("\\"), !destination.hasPrefix("//"),
               let components = URLComponents(string: destination)
