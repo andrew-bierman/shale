@@ -21,8 +21,58 @@ public struct TaskListItem: Identifiable, Hashable, Sendable {
 
 /// Non-destructively inspects and toggles `- [ ]` / `- [x]` task list checkboxes in raw Markdown.
 public enum TaskListEditor {
+    private final class CachedTasks: NSObject {
+        let items: [TaskListItem]
+        init(_ items: [TaskListItem]) {
+            self.items = items
+        }
+    }
+
+    private final class CacheBox: @unchecked Sendable {
+        let cache: NSCache<NSString, CachedTasks> = {
+            let cache = NSCache<NSString, CachedTasks>()
+            cache.countLimit = 64
+            cache.totalCostLimit = 4 * 1024 * 1024
+            return cache
+        }()
+    }
+
+    private static let sharedCache = CacheBox()
+
+    /// Fast zero-allocation UTF-8 prefilter checking whether `[ ]`, `[x]`, or `[X]` appears anywhere.
+    private static func containsTaskCheckbox(_ markdown: String) -> Bool {
+        var state = 0 // 0 = idle, 1 = saw '[', 2 = saw state byte
+        for byte in markdown.utf8 {
+            switch state {
+            case 0:
+                if byte == 0x5B { state = 1 } // '['
+            case 1:
+                if byte == 0x20 || byte == 0x78 || byte == 0x58 { // ' ', 'x', 'X'
+                    state = 2
+                } else {
+                    state = (byte == 0x5B) ? 1 : 0
+                }
+            default:
+                if byte == 0x5D { return true } // ']'
+                state = (byte == 0x5B) ? 1 : 0
+            }
+        }
+        return false
+    }
+
     /// Lists all task list items outside fenced code and HTML comment blocks.
     public static func parse(_ markdown: String) -> [TaskListItem] {
+        guard !markdown.isEmpty, containsTaskCheckbox(markdown) else { return [] }
+        let key = markdown as NSString
+        if let cached = sharedCache.cache.object(forKey: key) {
+            return cached.items
+        }
+        let items = parseUncached(markdown)
+        sharedCache.cache.setObject(CachedTasks(items), forKey: key, cost: markdown.utf8.count)
+        return items
+    }
+
+    private static func parseUncached(_ markdown: String) -> [TaskListItem] {
         var items: [TaskListItem] = []
         var activeFence: Character?
         var activeFenceLength = 0
