@@ -367,7 +367,7 @@ public enum TitleExtractor {
         var activeFence: Character?
         var activeFenceLength = 0
         var comment = HTMLCommentBlock()
-        var paragraphLines: [String] = []
+        var paragraphLines: [Substring] = []
         var firstNonH1: ResolvedTitle?
 
         func process(_ line: Substring) -> ResolvedTitle? {
@@ -426,7 +426,7 @@ public enum TitleExtractor {
             }
 
             if isSetextParagraphCandidate(line) {
-                paragraphLines.append(line.trimmingCharacters(in: .whitespaces))
+                paragraphLines.append(trimHorizontalSpaces(line))
             } else {
                 paragraphLines.removeAll()
             }
@@ -466,19 +466,18 @@ public enum TitleExtractor {
             return nil
         }
 
-        var content = String(line[idx...]).trimmingCharacters(in: .whitespaces)
+        var content = trimHorizontalSpaces(line[idx...])
         var hashStart = content.endIndex
         while hashStart > content.startIndex, content[content.index(before: hashStart)] == "#" {
             hashStart = content.index(before: hashStart)
         }
         if hashStart == content.startIndex {
-            content = ""
+            return (level, "")
         } else if hashStart < content.endIndex, content[content.index(before: hashStart)].isWhitespace {
-            content = String(content[..<hashStart])
+            content = trimHorizontalSpaces(content[..<hashStart])
         }
 
-        let title = content.trimmingCharacters(in: .whitespaces)
-        return (level, title)
+        return (level, String(content))
     }
 
     private static func parseSetextUnderline(_ line: Substring) -> Int? {
@@ -563,10 +562,43 @@ public enum TitleExtractor {
         return (first, count, rest.isEmpty)
     }
 
+    private static func trimHorizontalSpaces(_ slice: Substring) -> Substring {
+        var start = slice.startIndex
+        var end = slice.endIndex
+        while start < end {
+            let ch = slice[start]
+            if ch == " " || ch == "\t" || ch.isWhitespace {
+                start = slice.index(after: start)
+            } else {
+                break
+            }
+        }
+        while end > start {
+            let prev = slice.index(before: end)
+            let ch = slice[prev]
+            if ch == " " || ch == "\t" || ch.isWhitespace {
+                end = prev
+            } else {
+                break
+            }
+        }
+        return slice[start..<end]
+    }
+
     /// Drops inline Markdown syntax (`**bold**`, `[text](url)`, `` `code` ``) so the title reads as rendered.
     private static func plainText(_ title: String) -> String {
-        // Titles without inline syntax characters are returned untouched.
-        guard title.contains(where: { "*_`[]\\&~".contains($0) }),
+        // Titles without inline syntax bytes are returned untouched without invoking cmark/AttributedString.
+        let hasInlineByte = title.utf8.contains { byte in
+            switch byte {
+            case UInt8(ascii: "*"), UInt8(ascii: "_"), UInt8(ascii: "`"),
+                 UInt8(ascii: "["), UInt8(ascii: "]"), UInt8(ascii: "\\"),
+                 UInt8(ascii: "&"), UInt8(ascii: "~"):
+                return true
+            default:
+                return false
+            }
+        }
+        guard hasInlineByte,
               let rendered = try? AttributedString(
             markdown: title,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)

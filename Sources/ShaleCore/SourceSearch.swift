@@ -224,6 +224,25 @@ public enum SourceSearch: Sendable {
             query: Query,
             source: String,
             scope: NSRange,
+            literalRanges: [NSRange]
+        ) {
+            self.status = status
+            self.error = error
+            self.query = query
+            self.source = source
+            self.scope = scope
+            self.regex = nil
+            self.ranges = literalRanges
+            self.hasZeroWidthMatches = false
+            self.storedCaptureRanges = []
+        }
+
+        fileprivate init(
+            status: Status,
+            error: SearchError? = nil,
+            query: Query,
+            source: String,
+            scope: NSRange,
             regex: NSRegularExpression? = nil,
             matches: [NSTextCheckingResult] = []
         ) {
@@ -805,6 +824,23 @@ public enum SourceSearch: Sendable {
             searchRange = fullRange
         }
 
+        guard timeout > .zero else {
+            return Result(status: .timedOut, error: .timedOut, query: query, source: source, scope: searchRange)
+        }
+
+        // Fast path for literal searches where both document and query are pure 7-bit ASCII:
+        // UTF-8 byte offsets map 1:1 to UTF-16 code units, avoiding ICU NSRegularExpression
+        // compilation and per-match NSTextCheckingResult heap allocations.
+        if !query.regularExpression,
+           let asciiResult = performPureASCIILiteralSearch(
+               source,
+               for: query,
+               in: searchRange,
+               timeout: timeout
+           ) {
+            return asciiResult
+        }
+
         let compiled: CompiledPattern
         switch compilePattern(for: query) {
         case let .success(pattern):
@@ -817,10 +853,6 @@ public enum SourceSearch: Sendable {
                 source: source,
                 scope: searchRange
             )
-        }
-
-        guard timeout > .zero else {
-            return Result(status: .timedOut, error: .timedOut, query: query, source: source, scope: searchRange)
         }
 
         let clock = ContinuousClock()
@@ -889,6 +921,168 @@ public enum SourceSearch: Sendable {
             regex: query.regularExpression ? compiled.regex : nil,
             matches: matches
         )
+    }
+
+    private enum ASCIIScanOutcome {
+        case matched([NSRange])
+        case timedOut
+    }
+
+    private static func performPureASCIILiteralSearch(
+        _ source: String,
+        for query: Query,
+        in searchRange: NSRange,
+        timeout: Duration
+    ) -> Result? {
+        guard let needleBytes = query.text.utf8.withContiguousStorageIfAvailable({ buf -> [UInt8]? in
+            for b in buf where b >= 0x80 { return nil }
+            return Array(buf)
+        }) ?? pureASCIIBytes(of: query.text),
+              !needleBytes.isEmpty else {
+            return nil
+        }
+
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+
+        let scanOutcome: ASCIIScanOutcome? = source.utf8.withContiguousStorageIfAvailable { haystack in
+            for b in haystack where b >= 0x80 { return nil }
+            return scanPureASCIILiteral(
+                haystack: haystack,
+                needle: needleBytes,
+                query: query,
+                searchRange: searchRange,
+                clock: clock,
+                deadline: deadline
+            )
+        } ?? nil
+
+        guard let outcome = scanOutcome else { return nil }
+        switch outcome {
+        case .matched(let ranges):
+            if clock.now >= deadline {
+                return Result(status: .timedOut, error: .timedOut, query: query, source: source, scope: searchRange)
+            }
+            return Result(
+                status: .valid,
+                error: nil,
+                query: query,
+                source: source,
+                scope: searchRange,
+                literalRanges: ranges
+            )
+        case .timedOut:
+            return Result(status: .timedOut, error: .timedOut, query: query, source: source, scope: searchRange)
+        }
+    }
+
+    private static func pureASCIIBytes(of text: String) -> [UInt8]? {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(text.utf8.count)
+        for b in text.utf8 {
+            if b >= 0x80 { return nil }
+            bytes.append(b)
+        }
+        return bytes
+    }
+
+    private static func scanPureASCIILiteral(
+        haystack: UnsafeBufferPointer<UInt8>,
+        needle: [UInt8],
+        query: Query,
+        searchRange: NSRange,
+        clock: ContinuousClock,
+        deadline: ContinuousClock.Instant
+    ) -> ASCIIScanOutcome {
+        let nLen = needle.count
+        let scopeStart = searchRange.location
+        let scopeEnd = min(haystack.count, NSMaxRange(searchRange))
+        guard scopeEnd - scopeStart >= nLen else {
+            return .matched([])
+        }
+
+        let caseSensitive = query.caseSensitive
+        let wholeWord = query.wholeWord
+        let lastStart = scopeEnd - nLen
+        var ranges: [NSRange] = []
+        var pos = scopeStart
+        var probes = 0
+
+        if caseSensitive {
+            let firstByte = needle[0]
+            while pos <= lastStart {
+                probes &+= 1
+                if (probes & 16_383) == 0, clock.now >= deadline {
+                    return .timedOut
+                }
+                if haystack[pos] == firstByte {
+                    var k = 1
+                    while k < nLen, haystack[pos + k] == needle[k] {
+                        k += 1
+                    }
+                    if k == nLen {
+                        let matchEnd = pos + nLen
+                        if !wholeWord || isPureASCIIWholeWord(in: haystack, start: pos, end: matchEnd) {
+                            ranges.append(NSRange(location: pos, length: nLen))
+                            pos = matchEnd
+                            continue
+                        }
+                    }
+                }
+                pos += 1
+            }
+        } else {
+            let loweredNeedle = needle.map(asciiLowerByte)
+            let firstLower = loweredNeedle[0]
+            while pos <= lastStart {
+                probes &+= 1
+                if (probes & 16_383) == 0, clock.now >= deadline {
+                    return .timedOut
+                }
+                if asciiLowerByte(haystack[pos]) == firstLower {
+                    var k = 1
+                    while k < nLen, asciiLowerByte(haystack[pos + k]) == loweredNeedle[k] {
+                        k += 1
+                    }
+                    if k == nLen {
+                        let matchEnd = pos + nLen
+                        if !wholeWord || isPureASCIIWholeWord(in: haystack, start: pos, end: matchEnd) {
+                            ranges.append(NSRange(location: pos, length: nLen))
+                            pos = matchEnd
+                            continue
+                        }
+                    }
+                }
+                pos += 1
+            }
+        }
+
+        return .matched(ranges)
+    }
+
+    private static func asciiLowerByte(_ b: UInt8) -> UInt8 {
+        (b >= 0x41 && b <= 0x5A) ? (b + 0x20) : b
+    }
+
+    private static func isPureASCIIWordByte(_ b: UInt8) -> Bool {
+        (b >= 0x41 && b <= 0x5A)
+            || (b >= 0x61 && b <= 0x7A)
+            || (b >= 0x30 && b <= 0x39)
+            || b == 0x5F
+    }
+
+    private static func isPureASCIIWholeWord(
+        in haystack: UnsafeBufferPointer<UInt8>,
+        start: Int,
+        end: Int
+    ) -> Bool {
+        if start > 0, isPureASCIIWordByte(haystack[start - 1]) {
+            return false
+        }
+        if end < haystack.count, isPureASCIIWordByte(haystack[end]) {
+            return false
+        }
+        return true
     }
 
     private static func compilePattern(for query: Query) -> Swift.Result<CompiledPattern, PatternDiagnostic> {
