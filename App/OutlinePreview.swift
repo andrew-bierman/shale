@@ -94,6 +94,9 @@ struct OutlinePreview: View {
                 .padding(contentPadding)
                 .frame(maxWidth: maxReadingWidth ?? .infinity, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
+                .environment(\.openURL, OpenURLAction { url in
+                    openLink(url, proxy: proxy)
+                })
             }
             .task(id: token) {
                 guard let token else { return }
@@ -119,6 +122,17 @@ struct OutlinePreview: View {
             .nativeTopScrollEdgeStyle(titleBarStyle)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Scrolls to the heading a link such as `[Install](#install)` names. Other links open as usual.
+    private func openLink(_ url: URL, proxy: ScrollViewProxy) -> OpenURLAction.Result {
+        guard AnchorLinkResolver.isSameDocumentAnchor(url) else { return .systemAction }
+        guard let heading = AnchorLinkResolver.heading(for: url, in: headings) else { return .discarded }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+            _ = activeCollapsedSectionIDs.wrappedValue.remove(heading.id)
+            proxy.scrollTo(heading.id, anchor: .top)
+        }
+        return .handled
     }
 
     private func toggleLabel(for section: PreviewSection, isCollapsed: Bool) -> String {
