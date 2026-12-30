@@ -47,7 +47,7 @@ struct WritingSourceAndPDFTablePerfTests {
         ```
 
         Second paragraph with [[Alpha]] and
-        [[Beta|Display]] across lines.
+        [[ Beta ]] across lines.
 
         Third plain paragraph.
         """
@@ -55,7 +55,7 @@ struct WritingSourceAndPDFTablePerfTests {
         #expect(links.map(\.target) == ["Alpha", "Beta"])
         let ns = source as NSString
         #expect(ns.substring(with: links[0].range) == "[[Alpha]]")
-        #expect(ns.substring(with: links[1].range) == "[[Beta|Display]]")
+        #expect(ns.substring(with: links[1].range) == "[[ Beta ]]")
     }
 
     @Test func pdfTableColumnWidthsHandlesEmptyAndSqueezedCells() {
