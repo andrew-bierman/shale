@@ -1,5 +1,25 @@
 import Foundation
 
+/// User-configured external file reload preference mapped from `ShaleConfig.externalReloadBehavior`.
+public enum ExternalFileReloadMode: String, Equatable, Hashable, CaseIterable, Sendable {
+    case autoReloadWhenClean = "Auto-reload when clean"
+    case alwaysAsk = "Always ask before reloading"
+    case disabled = "Disabled"
+
+    /// Resolves a config string, defaulting safely to `.autoReloadWhenClean`.
+    public init(configValue: String) {
+        self = ExternalFileReloadMode(rawValue: configValue) ?? .autoReloadWhenClean
+    }
+}
+
+/// Detected newline convention for a Markdown file.
+public enum LineEndingStyle: String, Equatable, Hashable, Sendable {
+    case none
+    case lf
+    case crlf
+    case mixed
+}
+
 /// Outcome of comparing an incoming on-disk change against the editor's last known disk state.
 public enum ExternalFileSyncDecision: Equatable, Sendable {
     case unchanged
@@ -33,6 +53,88 @@ public enum ExternalFileSyncPolicy {
             return .reload(incomingDiskText)
         }
         return .conflict(diskText: incomingDiskText)
+    }
+
+    /// Policy evaluation incorporating the user's `ExternalFileReloadMode` preference.
+    public static func evaluate(
+        lastDiskText: String,
+        currentText: String,
+        incomingDiskText: String,
+        reloadMode: ExternalFileReloadMode,
+        isOwnWrite: Bool = false,
+        mayReload: Bool = true
+    ) -> ExternalFileSyncDecision {
+        switch reloadMode {
+        case .disabled:
+            if sameBytes(incomingDiskText, currentText) || sameBytes(incomingDiskText, lastDiskText) {
+                return .unchanged
+            }
+            return isOwnWrite ? .ownWrite(incomingDiskText) : .unchanged
+        case .alwaysAsk:
+            return evaluate(
+                lastDiskText: lastDiskText,
+                currentText: currentText,
+                incomingDiskText: incomingDiskText,
+                isOwnWrite: isOwnWrite,
+                mayReload: false
+            )
+        case .autoReloadWhenClean:
+            return evaluate(
+                lastDiskText: lastDiskText,
+                currentText: currentText,
+                incomingDiskText: incomingDiskText,
+                isOwnWrite: isOwnWrite,
+                mayReload: mayReload
+            )
+        }
+    }
+
+    /// Detects whether `text` uses LF, CRLF, mixed, or no line endings in a single UTF-8 pass.
+    public static func detectLineEndingStyle(_ text: String) -> LineEndingStyle {
+        var hasLF = false
+        var hasCRLF = false
+        var prevWasCR = false
+        for byte in text.utf8 {
+            if byte == 0x0A {
+                if prevWasCR {
+                    hasCRLF = true
+                } else {
+                    hasLF = true
+                }
+                if hasLF && hasCRLF {
+                    return .mixed
+                }
+                prevWasCR = false
+            } else {
+                prevWasCR = (byte == 0x0D)
+            }
+        }
+        if hasCRLF { return .crlf }
+        if hasLF { return .lf }
+        return .none
+    }
+
+    /// Returns `true` when `lhs` and `rhs` differ in raw UTF-8 bytes solely due to `\r\n` vs `\n`.
+    public static func isLineEndingOnlyDifference(_ lhs: String, _ rhs: String) -> Bool {
+        guard !sameBytes(lhs, rhs) else { return false }
+        let lhsBytes = Array(lhs.utf8)
+        let rhsBytes = Array(rhs.utf8)
+        var i = 0
+        var j = 0
+        while i < lhsBytes.count || j < rhsBytes.count {
+            if i + 1 < lhsBytes.count && lhsBytes[i] == 0x0D && lhsBytes[i + 1] == 0x0A {
+                i += 1
+            }
+            if j + 1 < rhsBytes.count && rhsBytes[j] == 0x0D && rhsBytes[j + 1] == 0x0A {
+                j += 1
+            }
+            guard i < lhsBytes.count && j < rhsBytes.count, lhsBytes[i] == rhsBytes[j] else {
+                return false
+            }
+            i += 1
+            j += 1
+        }
+        return true
     }
 
     /// Whether the document holds nothing that still has to be written.
