@@ -178,14 +178,14 @@ struct EditorFoldingTests {
         #expect(!EditorFolding.isOffsetFolded(headerEnd, in: markdown, folded: foldedSub))
         #expect(!EditorFolding.isOffsetFolded(afterOffset, in: markdown, folded: foldedSub))
 
-        // Folding the outer H1 snaps nested cursors to the outermost folded header end.
+        // Folding all H1s folds both line 1 (# Section) and line 5 (# After), snapping nested cursors to line 1's header end.
         let foldedBoth = EditorFolding.foldHeadingLevel(1, in: markdown, folded: foldedSub)
-        #expect(foldedBoth == [1, 3])
+        #expect(foldedBoth == [1, 3, 5])
         let snapped = EditorFolding.visibleOffset(for: nestedBodyOffset, in: markdown, folded: foldedBoth)
         #expect(snapped == headerEnd)
         #expect(!EditorFolding.isOffsetFolded(snapped, in: markdown, folded: foldedBoth))
         #expect(EditorFolding.isRangeFolded(NSRange(location: nestedBodyOffset, length: 6), in: markdown, folded: foldedBoth))
-        #expect(EditorFolding.foldedBodyRanges(in: markdown, folded: foldedBoth).count == 2)
+        #expect(EditorFolding.foldedBodyRanges(in: markdown, folded: foldedBoth).count == 3)
     }
 
     @Test("Persistent fold-state string and JSON serialization round-trip and prune stale lines")
