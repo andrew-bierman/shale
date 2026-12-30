@@ -8,14 +8,19 @@ final class DocumentEditors {
     static let shared = DocumentEditors()
 
     private var owners: [URL: [UUID]] = [:]
+    @ObservationIgnored private var urlsByOwner: [UUID: Set<URL>] = [:]
 
     func register(_ owner: UUID, at url: URL) {
         let key = WikiLinkResolver.canonicalURL(url)
-        if !owners[key, default: []].contains(owner) { owners[key, default: []].append(owner) }
+        if !owners[key, default: []].contains(owner) {
+            owners[key, default: []].append(owner)
+            urlsByOwner[owner, default: []].insert(key)
+        }
     }
 
     func unregister(_ owner: UUID) {
-        for key in Array(owners.keys) {
+        guard let keys = urlsByOwner.removeValue(forKey: owner) else { return }
+        for key in keys {
             owners[key]?.removeAll { $0 == owner }
             if owners[key]?.isEmpty == true { owners[key] = nil }
         }
@@ -146,15 +151,28 @@ struct WikiPreview: View {
     }
 
     private func rendered() -> (text: AttributedString, links: [URL: String]) {
-        var links: [URL: String] = [:]
+        guard text.utf8.contains(UInt8(ascii: "[")) else {
+            let plain = try? AttributedString(
+                markdown: text,
+                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            )
+            return (plain ?? AttributedString(text), [:])
+        }
+        let tokens = WikiLink.parse(text)
+        guard !tokens.isEmpty else {
+            let plain = try? AttributedString(
+                markdown: text,
+                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            )
+            return (plain ?? AttributedString(text), [:])
+        }
+
+        var links: [URL: String] = Dictionary(minimumCapacity: tokens.count)
         let markdown = NSMutableString(string: text)
-        for token in WikiLink.parse(text).reversed() {
-            let id = UUID().uuidString
-            guard let url = URL(string: "shale-preview://wiki/\(id)") else { continue }
+        for (index, token) in tokens.enumerated().reversed() {
+            guard let url = URL(string: "shale-preview://wiki/\(index)") else { continue }
             links[url] = token.target
-            let escaped = token.target.map { character in
-                character.isASCII && character.isPunctuation ? "\\" + String(character) : String(character)
-            }.joined()
+            let escaped = Self.escapeMarkdownLinkLabel(token.target)
             markdown.replaceCharacters(in: token.range, with: "[\(escaped)](\(url.absoluteString))")
         }
         let rendered = try? AttributedString(
@@ -162,6 +180,25 @@ struct WikiPreview: View {
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         )
         return (rendered ?? AttributedString(text), links)
+    }
+
+    /// Escapes ASCII punctuation for Markdown link labels in a single pass, returning `target` unchanged when none is present.
+    private static func escapeMarkdownLinkLabel(_ target: String) -> String {
+        var needsEscape = false
+        for character in target where character.isASCII && character.isPunctuation {
+            needsEscape = true
+            break
+        }
+        guard needsEscape else { return target }
+        var output = ""
+        output.reserveCapacity(target.utf8.count + 8)
+        for character in target {
+            if character.isASCII && character.isPunctuation {
+                output.append("\\")
+            }
+            output.append(character)
+        }
+        return output
     }
 
     private func beginOpening(_ token: String, folder: URL? = nil) {
