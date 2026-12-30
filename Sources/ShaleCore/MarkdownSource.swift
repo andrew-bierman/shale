@@ -10,58 +10,88 @@ struct WritingSourceLine {
 
     static func read(_ source: String) -> [Self] {
         var lines: [Self] = []
+        forEach(in: source) { content, location, ending, isFenced in
+            lines.append(Self(text: String(content), location: location, ending: String(ending), isFenced: isFenced))
+            return true
+        }
+        return lines
+    }
+
+    /// Streams source lines with exact UTF-16 start offsets and fence tracking without allocating
+    /// a `[WritingSourceLine]` array or per-line `String`s. Return `false` from `body` to stop early.
+    static func forEach(
+        in source: String,
+        _ body: (_ content: Substring, _ location: Int, _ ending: Substring, _ isFenced: Bool) -> Bool
+    ) {
         var start = source.startIndex
         var offset = 0
-        var fence: (marker: Character, count: Int)?
-        let hasFenceByte = source.utf8.contains(UInt8(ascii: "`")) || source.utf8.contains(UInt8(ascii: "~"))
+        var fence: (marker: UInt8, count: Int)?
+        let utf8 = source.utf8
+        let hasFenceByte = utf8.contains(UInt8(ascii: "`")) || utf8.contains(UInt8(ascii: "~"))
 
-        func append(_ content: Substring, ending: String) {
+        func emit(_ content: Substring, ending: Substring, endingUTF16: Int) -> Bool {
             var fenced = fence != nil
             if hasFenceByte {
-                let trimmed = content.drop(while: { $0 == " " || $0 == "\t" })
-                if let firstByte = trimmed.utf8.first,
-                   firstByte == UInt8(ascii: "`") || firstByte == UInt8(ascii: "~") {
-                    let marker: Character = firstByte == UInt8(ascii: "`") ? "`" : "~"
-                    let run = trimmed.prefix(while: { $0 == marker })
-                    if run.count >= 3 {
-                        let rest = trimmed.dropFirst(run.count)
-                        if let active = fence {
-                            if active.marker == marker, run.count >= active.count,
-                               rest.allSatisfy({ $0 == " " || $0 == "\t" }) {
-                                fence = nil
+                let cBytes = content.utf8
+                var trimIdx = cBytes.startIndex
+                while trimIdx < cBytes.endIndex && (cBytes[trimIdx] == 0x20 || cBytes[trimIdx] == 0x09) {
+                    trimIdx = cBytes.index(after: trimIdx)
+                }
+                if trimIdx < cBytes.endIndex {
+                    let firstByte = cBytes[trimIdx]
+                    if firstByte == UInt8(ascii: "`") || firstByte == UInt8(ascii: "~") {
+                        var runCount = 0
+                        var runIdx = trimIdx
+                        while runIdx < cBytes.endIndex && cBytes[runIdx] == firstByte {
+                            runCount += 1
+                            runIdx = cBytes.index(after: runIdx)
+                        }
+                        if runCount >= 3 {
+                            let rest = cBytes[runIdx...]
+                            if let active = fence {
+                                var onlySpaces = true
+                                for b in rest where b != 0x20 && b != 0x09 {
+                                    onlySpaces = false
+                                    break
+                                }
+                                if active.marker == firstByte && runCount >= active.count && onlySpaces {
+                                    fence = nil
+                                }
+                            } else if firstByte == UInt8(ascii: "~") || !rest.contains(UInt8(ascii: "`")) {
+                                fence = (firstByte, runCount)
+                                fenced = true
                             }
-                        } else if marker == "~" || !rest.utf8.contains(UInt8(ascii: "`")) {
-                            fence = (marker, run.count)
-                            fenced = true
                         }
                     }
                 }
             }
-            lines.append(Self(text: String(content), location: offset, ending: ending, isFenced: fenced))
-            offset += content.utf16.count + ending.utf16.count
+            let keepGoing = body(content, offset, ending, fenced)
+            offset += content.utf16.count + endingUTF16
+            return keepGoing
         }
 
-        let utf8 = source.utf8
         var cursor = utf8.startIndex
         while cursor < utf8.endIndex {
             let byte = utf8[cursor]
             if byte == 0x0A { // \n
-                append(source[start..<cursor], ending: "\n")
-                cursor = utf8.index(after: cursor)
+                let next = utf8.index(after: cursor)
+                guard emit(source[start..<cursor], ending: source[cursor..<next], endingUTF16: 1) else { return }
+                cursor = next
                 start = cursor
             } else if byte == 0x0D { // \r or \r\n
                 let next = utf8.index(after: cursor)
                 if next < utf8.endIndex && utf8[next] == 0x0A {
-                    append(source[start..<cursor], ending: "\r\n")
-                    cursor = utf8.index(after: next)
+                    let after = utf8.index(after: next)
+                    guard emit(source[start..<cursor], ending: source[cursor..<after], endingUTF16: 2) else { return }
+                    cursor = after
                 } else {
-                    append(source[start..<cursor], ending: "\r")
+                    guard emit(source[start..<cursor], ending: source[cursor..<next], endingUTF16: 1) else { return }
                     cursor = next
                 }
                 start = cursor
             } else if byte == 0x0B || byte == 0x0C {
                 let next = utf8.index(after: cursor)
-                append(source[start..<cursor], ending: String(source[cursor..<next]))
+                guard emit(source[start..<cursor], ending: source[cursor..<next], endingUTF16: 1) else { return }
                 cursor = next
                 start = cursor
             } else if byte == 0xC2 {
@@ -69,7 +99,7 @@ struct WritingSourceLine {
                 let next = utf8.index(after: cursor)
                 if next < utf8.endIndex && utf8[next] == 0x85 {
                     let after = utf8.index(after: next)
-                    append(source[start..<cursor], ending: "\u{0085}")
+                    guard emit(source[start..<cursor], ending: source[cursor..<after], endingUTF16: 1) else { return }
                     cursor = after
                     start = cursor
                 } else {
@@ -82,7 +112,7 @@ struct WritingSourceLine {
                     let b2 = utf8.index(after: b1)
                     if b2 < utf8.endIndex && (utf8[b2] == 0xA8 || utf8[b2] == 0xA9) {
                         let after = utf8.index(after: b2)
-                        append(source[start..<cursor], ending: utf8[b2] == 0xA8 ? "\u{2028}" : "\u{2029}")
+                        guard emit(source[start..<cursor], ending: source[cursor..<after], endingUTF16: 1) else { return }
                         cursor = after
                         start = cursor
                         continue
@@ -93,8 +123,7 @@ struct WritingSourceLine {
                 cursor = utf8.index(after: cursor)
             }
         }
-        append(source[start...], ending: "")
-        return lines
+        _ = emit(source[start...], ending: source[source.endIndex..<source.endIndex], endingUTF16: 0)
     }
 }
 

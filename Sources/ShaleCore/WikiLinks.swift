@@ -5,34 +5,41 @@ public struct WikiLink: Equatable, Sendable {
     public let range: NSRange
 
     public static func parse(_ source: String) -> [Self] {
-        guard containsDoubleOpenBracket(source) else { return [] }
+        guard containsDoubleOpenBracket(source[...]) else { return [] }
         var links: [Self] = []
-        var paragraph = ""
+        var paragraphStart: String.Index?
+        var paragraphEnd = source.startIndex
         var paragraphLocation = 0
         var paragraphHasDoubleOpen = false
-        for line in WritingSourceLine.read(source) {
-            if line.isFenced || line.text.allSatisfy(\.isWhitespace) {
-                if paragraphHasDoubleOpen {
-                    links.append(contentsOf: tokens(in: paragraph, startingAt: paragraphLocation))
-                    paragraphHasDoubleOpen = false
-                }
-                paragraph.removeAll(keepingCapacity: true)
+
+        func flushParagraph() {
+            if let start = paragraphStart, paragraphHasDoubleOpen {
+                links.append(contentsOf: tokens(in: String(source[start..<paragraphEnd]), startingAt: paragraphLocation))
+            }
+            paragraphStart = nil
+            paragraphHasDoubleOpen = false
+        }
+
+        WritingSourceLine.forEach(in: source) { content, location, ending, isFenced in
+            if isFenced || content.allSatisfy(\.isWhitespace) {
+                flushParagraph()
             } else {
-                if paragraph.isEmpty { paragraphLocation = line.location }
-                if !paragraphHasDoubleOpen && containsDoubleOpenBracket(line.text) {
+                if paragraphStart == nil {
+                    paragraphStart = content.startIndex
+                    paragraphLocation = location
+                }
+                if !paragraphHasDoubleOpen && containsDoubleOpenBracket(content) {
                     paragraphHasDoubleOpen = true
                 }
-                paragraph += line.text
-                paragraph += line.ending
+                paragraphEnd = ending.endIndex
             }
+            return true
         }
-        if paragraphHasDoubleOpen {
-            links.append(contentsOf: tokens(in: paragraph, startingAt: paragraphLocation))
-        }
+        flushParagraph()
         return links
     }
 
-    private static func containsDoubleOpenBracket(_ source: String) -> Bool {
+    private static func containsDoubleOpenBracket(_ source: Substring) -> Bool {
         var previousWasOpenBracket = false
         for byte in source.utf8 {
             if byte == UInt8(ascii: "[") {
