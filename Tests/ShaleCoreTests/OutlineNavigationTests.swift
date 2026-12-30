@@ -331,6 +331,25 @@ struct OutlineNavigationTests {
         let transferred = await Task.detached { issues }.value
         #expect(transferred == issues)
     }
+
+    @Test("Binary-searched navigation handles duplicate-line headings and hash-free lint fast path")
+    func duplicateLineNavigationAndHashFreeLint() {
+        #expect(OutlineNavigation.lint("Plain prose paragraph without any heading markers.\nSecond line.").isEmpty)
+
+        let first = OutlineHeading(level: 2, title: "Alpha", slug: "alpha", lineNumber: 10)
+        let secondSameLine = OutlineHeading(level: 2, title: "Beta", slug: "beta", lineNumber: 10)
+        let child = OutlineHeading(level: 3, title: "Detail", slug: "detail", lineNumber: 15)
+        let next = OutlineHeading(level: 2, title: "Gamma", slug: "gamma", lineNumber: 20)
+        let headings = [first, secondSameLine, child, next]
+
+        #expect(OutlineNavigation.nextSibling(of: first, in: headings) == secondSameLine)
+        #expect(OutlineNavigation.nextSibling(of: secondSameLine, in: headings) == next)
+        #expect(OutlineNavigation.previousSibling(of: secondSameLine, in: headings) == first)
+        #expect(OutlineNavigation.parentHeading(of: child, in: headings) == secondSameLine)
+        #expect(OutlineNavigation.nextHeading(afterLine: 10, in: headings) == child)
+        #expect(OutlineNavigation.previousHeading(beforeLine: 10, in: headings) == nil)
+        #expect(OutlineNavigation.previousHeading(beforeLine: 15, in: headings) == secondSameLine)
+    }
 }
 
 @Suite("TitleExtractor")

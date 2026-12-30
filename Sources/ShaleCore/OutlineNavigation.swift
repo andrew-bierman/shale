@@ -135,14 +135,15 @@ public struct OutlineNavigation: Sendable {
 
     /// Returns the enclosing heading breadcrumb trail (for example `[H1, H2, H3]`) for a 1-based cursor line.
     public static func breadcrumbs(forLine lineNumber: Int, in headings: [OutlineHeading]) -> [OutlineHeading] {
-        guard lineNumber > 0 else { return [] }
+        guard lineNumber > 0, !headings.isEmpty else { return [] }
         let ordered = orderedHeadings(headings)
+        let upper = upperBoundIndex(forLine: lineNumber, in: ordered)
+        guard upper > 0 else { return [] }
         var trail: [OutlineHeading] = []
+        trail.reserveCapacity(min(6, upper))
 
-        for heading in ordered {
-            if heading.lineNumber > lineNumber {
-                break
-            }
+        for index in 0..<upper {
+            let heading = ordered[index]
             while let last = trail.last, last.level >= heading.level {
                 trail.removeLast()
             }
@@ -192,7 +193,7 @@ public struct OutlineNavigation: Sendable {
     /// Returns the nearest enclosing parent heading (preceding heading with a strictly smaller level).
     public static func parentHeading(of heading: OutlineHeading, in headings: [OutlineHeading]) -> OutlineHeading? {
         let ordered = orderedHeadings(headings)
-        guard let index = ordered.firstIndex(of: heading), index > 0 else { return nil }
+        guard let index = indexOfHeading(heading, in: ordered), index > 0 else { return nil }
         for candidateIndex in stride(from: index - 1, through: 0, by: -1) {
             if ordered[candidateIndex].level < heading.level {
                 return ordered[candidateIndex]
@@ -216,7 +217,7 @@ public struct OutlineNavigation: Sendable {
     /// Returns the next heading at the same level within the same parent section, skipping descendants.
     public static func nextSibling(of heading: OutlineHeading, in headings: [OutlineHeading]) -> OutlineHeading? {
         let ordered = orderedHeadings(headings)
-        guard let index = ordered.firstIndex(of: heading), index + 1 < ordered.count else { return nil }
+        guard let index = indexOfHeading(heading, in: ordered), index + 1 < ordered.count else { return nil }
         for candidateIndex in (index + 1)..<ordered.count {
             let candidate = ordered[candidateIndex]
             if candidate.level < heading.level {
@@ -244,7 +245,7 @@ public struct OutlineNavigation: Sendable {
     /// Returns the previous heading at the same level within the same parent section, skipping descendants.
     public static func previousSibling(of heading: OutlineHeading, in headings: [OutlineHeading]) -> OutlineHeading? {
         let ordered = orderedHeadings(headings)
-        guard let index = ordered.firstIndex(of: heading), index > 0 else { return nil }
+        guard let index = indexOfHeading(heading, in: ordered), index > 0 else { return nil }
         for candidateIndex in stride(from: index - 1, through: 0, by: -1) {
             let candidate = ordered[candidateIndex]
             if candidate.level < heading.level {
@@ -271,12 +272,18 @@ public struct OutlineNavigation: Sendable {
 
     /// Returns the next heading appearing strictly after the 1-based `lineNumber`.
     public static func nextHeading(afterLine lineNumber: Int, in headings: [OutlineHeading]) -> OutlineHeading? {
-        orderedHeadings(headings).first(where: { $0.lineNumber > lineNumber })
+        guard !headings.isEmpty else { return nil }
+        let ordered = orderedHeadings(headings)
+        let index = upperBoundIndex(forLine: lineNumber, in: ordered)
+        return index < ordered.count ? ordered[index] : nil
     }
 
     /// Returns the nearest heading appearing strictly before the 1-based `lineNumber`.
     public static func previousHeading(beforeLine lineNumber: Int, in headings: [OutlineHeading]) -> OutlineHeading? {
-        orderedHeadings(headings).last(where: { $0.lineNumber < lineNumber })
+        guard !headings.isEmpty else { return nil }
+        let ordered = orderedHeadings(headings)
+        let index = lowerBoundIndex(forLine: lineNumber, in: ordered)
+        return index > 0 ? ordered[index - 1] : nil
     }
 
     // MARK: - Outline Hierarchy Diagnostics
@@ -284,6 +291,7 @@ public struct OutlineNavigation: Sendable {
     /// Audits raw Markdown for heading hierarchy issues: skipped levels, multiple H1s,
     /// empty heading titles (including empty ATX lines omitted by `OutlineParser`), and duplicate titles.
     public static func lint(_ markdown: String) -> [OutlineLintIssue] {
+        guard markdown.utf8.contains(UInt8(ascii: "#")) else { return [] }
         let lines = TitleExtractor.normalizedLines(markdown)
         let startIndex = TitleExtractor.frontmatterRange(in: lines)?.bodyStartIndex ?? 0
         var activeFence: Character?
@@ -294,6 +302,14 @@ public struct OutlineNavigation: Sendable {
         for index in startIndex..<lines.count {
             let line = lines[index]
             if activeFence == nil, comment.consume(line) {
+                continue
+            }
+
+            let leadingByte = line.utf8.drop(while: { $0 == UInt8(ascii: " ") }).first
+            if activeFence == nil,
+               leadingByte != UInt8(ascii: "#"),
+               leadingByte != UInt8(ascii: "`"),
+               leadingByte != UInt8(ascii: "~") {
                 continue
             }
 
@@ -346,6 +362,47 @@ public struct OutlineNavigation: Sendable {
             break
         }
         return isSorted ? headings : headings.sorted { $0.lineNumber < $1.lineNumber }
+    }
+
+    /// First index in `ordered` whose `lineNumber >= targetLine`.
+    private static func lowerBoundIndex(forLine targetLine: Int, in ordered: [OutlineHeading]) -> Int {
+        var low = 0
+        var high = ordered.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if ordered[mid].lineNumber < targetLine {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+
+    /// First index in `ordered` whose `lineNumber > targetLine`.
+    private static func upperBoundIndex(forLine targetLine: Int, in ordered: [OutlineHeading]) -> Int {
+        var low = 0
+        var high = ordered.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if ordered[mid].lineNumber <= targetLine {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+
+    private static func indexOfHeading(_ heading: OutlineHeading, in ordered: [OutlineHeading]) -> Int? {
+        var index = lowerBoundIndex(forLine: heading.lineNumber, in: ordered)
+        while index < ordered.count, ordered[index].lineNumber == heading.lineNumber {
+            if ordered[index] == heading {
+                return index
+            }
+            index += 1
+        }
+        return nil
     }
 
     private static func lintEntries(_ entries: [LintHeading]) -> [OutlineLintIssue] {
