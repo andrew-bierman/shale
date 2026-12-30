@@ -8,9 +8,58 @@ public enum CodeFenceLanguage: String, CaseIterable, Sendable {
 
     public init?(fenceTag: String) {
         // Only the first word of an info string names the language: `swift {1,3}`, `js title="x"`.
-        let tag = fenceTag.trimmingCharacters(in: .whitespacesAndNewlines)
-            .prefix { !$0.isWhitespace && $0 != "{" && $0 != "," }
-            .lowercased()
+        let tag: String
+        let utf8 = fenceTag.utf8
+        var start = utf8.startIndex
+        let end = utf8.endIndex
+        var usedFallback = false
+        var fallbackTag = ""
+        while start < end {
+            let b = utf8[start]
+            if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x0B || b == 0x0C {
+                start = utf8.index(after: start)
+            } else if b >= 0x80 {
+                usedFallback = true
+                fallbackTag = fenceTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .prefix { !$0.isWhitespace && $0 != "{" && $0 != "," }
+                    .lowercased()
+                break
+            } else {
+                break
+            }
+        }
+        if usedFallback {
+            tag = fallbackTag
+        } else {
+            // Longest valid language tag or alias is 12 ASCII bytes ("shellsession", "postgresql").
+            var lowerBytes: [UInt8] = []
+            lowerBytes.reserveCapacity(12)
+            var cursor = start
+            while cursor < end {
+                let b = utf8[cursor]
+                if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x0B || b == 0x0C ||
+                    b == 0x7B || b == 0x2C { // '{' or ','
+                    break
+                }
+                if b >= 0x80 {
+                    // Non-ASCII byte inside token: check if it's Unicode whitespace (stops token) or non-matching char.
+                    guard let scalarIdx = cursor.samePosition(in: fenceTag.unicodeScalars) else {
+                        return nil
+                    }
+                    if fenceTag.unicodeScalars[scalarIdx].properties.isWhitespace {
+                        break
+                    }
+                    return nil
+                }
+                if lowerBytes.count >= 12 {
+                    return nil
+                }
+                lowerBytes.append((b >= 0x41 && b <= 0x5A) ? (b + 0x20) : b)
+                cursor = utf8.index(after: cursor)
+            }
+            guard !lowerBytes.isEmpty else { return nil }
+            tag = String(decoding: lowerBytes, as: UTF8.self)
+        }
         switch tag {
         case "py", "python3": self = .python
         case "ts", "tsx", "mts", "cts": self = .typescript
@@ -131,7 +180,7 @@ public struct CodeFenceHighlighter: Sendable {
                 )
                 guard !result.isUndefined,
                       !result.hasIllegal,
-                      String(result.attributedText.characters).utf8.elementsEqual(source.utf8)
+                      result.attributedText.unicodeScalars.elementsEqual(source.unicodeScalars)
                 else { return nil }
 
                 let computed = Result(

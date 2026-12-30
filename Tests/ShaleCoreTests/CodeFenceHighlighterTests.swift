@@ -64,6 +64,10 @@ struct CodeFenceHighlighterTests {
         for (tag, language) in aliases {
             #expect(CodeFenceLanguage(fenceTag: tag) == language)
         }
+        #expect(CodeFenceLanguage(fenceTag: "  SWIFT {1,3} ") == .swift)
+        #expect(CodeFenceLanguage(fenceTag: "js,title=demo") == .javascript)
+        #expect(CodeFenceLanguage(fenceTag: "postgresql title=\"q\"") == .sql)
+        #expect(CodeFenceLanguage(fenceTag: "waytoolongunknowntag") == nil)
     }
 
     @Test("Unknown, absent and cancelled requests preserve the exact source as plain text")

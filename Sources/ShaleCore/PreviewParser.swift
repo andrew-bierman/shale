@@ -106,7 +106,6 @@ private final class LazySourceLines: @unchecked Sendable {
 private struct Adapter: Sendable {
     let math: PreviewMathSource
     private let lazySource: LazySourceLines
-    let linkDetector: NSDataDetector?
 
     private static let threadDetectorKey = "ShaleCore.PreviewParser.linkDetector"
 
@@ -117,41 +116,89 @@ private struct Adapter: Sendable {
     init(_ math: PreviewMathSource) {
         self.math = math
         lazySource = LazySourceLines(math.markdown)
+    }
+
+    private static func sharedLinkDetector() -> NSDataDetector? {
         if let existing = Thread.current.threadDictionary[Self.threadDetectorKey] as? NSDataDetector {
-            linkDetector = existing
-        } else {
-            let created = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-            if let created {
-                Thread.current.threadDictionary[Self.threadDetectorKey] = created
-            }
-            linkDetector = created
+            return existing
         }
+        let created = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        if let created {
+            Thread.current.threadDictionary[Self.threadDetectorKey] = created
+        }
+        return created
+    }
+
+    private static let mermaidBytes: [UInt8] = [0x6D, 0x65, 0x72, 0x6D, 0x61, 0x69, 0x64]
+
+    private static func isMermaidLanguage(_ language: String?) -> Bool {
+        guard let language, !language.isEmpty else { return false }
+        let utf8 = language.utf8
+        var start = utf8.startIndex
+        let end = utf8.endIndex
+        while start < end {
+            let b = utf8[start]
+            if b == 0x20 || b == 0x09 || b == 0x0D || b == 0x0A {
+                start = utf8.index(after: start)
+            } else if b >= 0x80 {
+                return language.split(whereSeparator: \.isWhitespace).first?.lowercased() == "mermaid"
+            } else {
+                break
+            }
+        }
+        var cursor = start
+        var matched = 0
+        while cursor < end && matched < mermaidBytes.count {
+            let b = utf8[cursor]
+            let lower = (b >= 0x41 && b <= 0x5A) ? (b + 0x20) : b
+            if lower != mermaidBytes[matched] { return false }
+            matched += 1
+            cursor = utf8.index(after: cursor)
+        }
+        guard matched == mermaidBytes.count else { return false }
+        if cursor == end { return true }
+        let trailing = utf8[cursor]
+        if trailing == 0x20 || trailing == 0x09 || trailing == 0x0D || trailing == 0x0A {
+            return true
+        }
+        if trailing < 0x80 { return false }
+        return language.split(whereSeparator: \.isWhitespace).first?.lowercased() == "mermaid"
     }
 
     func blocks(in markup: any Markup) -> [PreviewBlock] {
-        markup.children.flatMap { child in
+        var result: [PreviewBlock] = []
+        appendBlocks(in: markup, into: &result)
+        return result
+    }
+
+    private func appendBlocks(in markup: any Markup, into result: inout [PreviewBlock]) {
+        for child in markup.children {
             if let paragraph = child as? Paragraph {
-                return paragraphBlocks(in: paragraph)
+                appendParagraphBlocks(in: paragraph, into: &result)
+            } else if let converted = block(child) {
+                result.append(converted)
             }
-            return block(child).map { [$0] } ?? []
         }
     }
 
-    func paragraphBlocks(in paragraph: Paragraph) -> [PreviewBlock] {
-        var blocks: [PreviewBlock] = []
+    private func appendParagraphBlocks(in paragraph: Paragraph, into blocks: inout [PreviewBlock]) {
         var prose: [PreviewInline] = []
+        var emittedForParagraph = false
         for span in inlines(in: paragraph) {
             if case .math(let body, let original) = span, original.hasPrefix("$$") {
                 while prose.last == .softBreak || prose.last == .hardBreak { prose.removeLast() }
-                if !prose.isEmpty { blocks.append(.paragraph(prose)) }
-                prose.removeAll()
+                if !prose.isEmpty {
+                    blocks.append(.paragraph(prose))
+                    emittedForParagraph = true
+                    prose.removeAll(keepingCapacity: true)
+                }
                 blocks.append(.displayMath(body: body, source: original))
-            } else if !prose.isEmpty || blocks.isEmpty || (span != .softBreak && span != .hardBreak) {
+                emittedForParagraph = true
+            } else if !prose.isEmpty || !emittedForParagraph || (span != .softBreak && span != .hardBreak) {
                 prose.append(span)
             }
         }
         if !prose.isEmpty { blocks.append(.paragraph(prose)) }
-        return blocks
     }
 
     func block(_ markup: any Markup) -> PreviewBlock? {
@@ -177,7 +224,7 @@ private struct Adapter: Sendable {
             let rows = node.body.children.map { row in row.children.map { inlines(in: $0) } }
             return .table(PreviewTable(alignments: alignments, header: header, rows: rows))
         case let node as CodeBlock:
-            if node.language?.split(whereSeparator: \.isWhitespace).first?.lowercased() == "mermaid",
+            if Self.isMermaidLanguage(node.language),
                let range = node.range.flatMap(source.offsets) {
                 return .mermaid(body: node.code, source: math.originalText(in: range))
             }
@@ -251,52 +298,63 @@ private struct Adapter: Sendable {
     }
 
     func inlines(in markup: any Markup, detectLinks: Bool = true) -> [PreviewInline] {
-        markup.children.flatMap { child in
+        var result: [PreviewInline] = []
+        appendInlines(in: markup, detectLinks: detectLinks, into: &result)
+        return result
+    }
+
+    private func appendInlines(in markup: any Markup, detectLinks: Bool, into result: inout [PreviewInline]) {
+        for child in markup.children {
             switch child {
             case let node as Markdown.Text:
-                return textSpans(node.string, detectLinks: detectLinks)
+                appendTextSpans(node.string, detectLinks: detectLinks, into: &result)
             case let node as Emphasis:
-                return [.emphasis(inlines(in: node, detectLinks: detectLinks))]
+                result.append(.emphasis(inlines(in: node, detectLinks: detectLinks)))
             case let node as Strong:
-                return [.strong(inlines(in: node, detectLinks: detectLinks))]
+                result.append(.strong(inlines(in: node, detectLinks: detectLinks)))
             case let node as Strikethrough:
-                return [.strikethrough(inlines(in: node, detectLinks: detectLinks))]
+                result.append(.strikethrough(inlines(in: node, detectLinks: detectLinks)))
             case let node as Link:
-                return [.link(destination: node.destination, label: inlines(in: node, detectLinks: false))]
+                result.append(.link(destination: node.destination, label: inlines(in: node, detectLinks: false)))
             case let node as Image:
-                return [.image(source: node.source, alt: inlines(in: node, detectLinks: false))]
+                result.append(.image(source: node.source, alt: inlines(in: node, detectLinks: false)))
             case let node as InlineCode:
-                return [.code(node.code)]
+                result.append(.code(node.code))
             case let node as InlineHTML:
-                return [.text(node.rawHTML)]
+                result.append(.text(node.rawHTML))
             case is SoftBreak:
-                return [.softBreak]
+                result.append(.softBreak)
             case is LineBreak:
-                return [.hardBreak]
+                result.append(.hardBreak)
             default:
-                return inlines(in: child, detectLinks: detectLinks)
+                appendInlines(in: child, detectLinks: detectLinks, into: &result)
             }
         }
     }
 
-    func textSpans(_ text: String, detectLinks: Bool) -> [PreviewInline] {
-        func prose(_ value: String) -> [PreviewInline] {
-            detectLinks ? autolinks(in: value) : [.text(value)]
+    private func appendTextSpans(_ text: String, detectLinks: Bool, into spans: inout [PreviewInline]) {
+        func appendProse(_ value: String) {
+            if detectLinks {
+                appendAutolinks(in: value, into: &spans)
+            } else {
+                spans.append(.text(value))
+            }
         }
-        guard !math.edits.isEmpty, text.contains(math.prefix) else { return prose(text) }
-        var spans: [PreviewInline] = []
+        guard !math.edits.isEmpty, text.contains(math.prefix) else {
+            appendProse(text)
+            return
+        }
         var cursor = text.startIndex
         while let prefix = text.range(of: math.prefix, range: cursor..<text.endIndex),
               let end = text[prefix.upperBound...].firstIndex(of: "Z"),
               let index = Int(text[prefix.upperBound..<end]),
               math.edits.indices.contains(index) {
             let edit = math.edits[index]
-            if cursor < prefix.lowerBound { spans += prose(String(text[cursor..<prefix.lowerBound])) }
+            if cursor < prefix.lowerBound { appendProse(String(text[cursor..<prefix.lowerBound])) }
             spans.append(.math(body: edit.body, source: edit.source))
             cursor = text.index(after: end)
         }
-        if cursor < text.endIndex { spans += prose(String(text[cursor...])) }
-        return spans
+        if cursor < text.endIndex { appendProse(String(text[cursor...])) }
     }
 
     /// Zero-allocation UTF-8 prefilter avoiding lowercased String copies on every text node.
@@ -335,12 +393,12 @@ private struct Adapter: Sendable {
     }
 
     // Swift Markdown enables several GFM extensions, with bare links handled here on text nodes.
-    func autolinks(in text: String) -> [PreviewInline] {
-        guard let linkDetector, Self.mayContainAutolink(text) else {
-            return [.text(text)]
+    private func appendAutolinks(in text: String, into spans: inout [PreviewInline]) {
+        guard Self.mayContainAutolink(text), let linkDetector = Self.sharedLinkDetector() else {
+            spans.append(.text(text))
+            return
         }
         let matches = linkDetector.matches(in: text, range: NSRange(text.startIndex..., in: text))
-        var spans: [PreviewInline] = []
         var cursor = text.startIndex
         for match in matches {
             guard let range = Range(match.range, in: text), let url = match.url else { continue }
@@ -366,7 +424,6 @@ private struct Adapter: Sendable {
         if cursor < text.endIndex {
             spans.append(.text(String(text[cursor...])))
         }
-        return spans
     }
 }
 
@@ -378,6 +435,7 @@ struct SourceLines: Sendable {
         let bytes = Array(markdown.utf8)
         self.bytes = bytes
         var lines: [Range<Int>] = []
+        lines.reserveCapacity(max(16, bytes.count / 40))
         var start = 0
         var cursor = 0
         while cursor < bytes.count {
