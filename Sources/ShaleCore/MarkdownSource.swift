@@ -100,9 +100,9 @@ struct WritingSourceLine {
 
 extension String {
     func isMarkdownEscaped(at index: Index) -> Bool {
+        guard var cursor = index.samePosition(in: utf8) else { return false }
         var backslashes = 0
-        var cursor = index
-        while cursor > startIndex {
+        while cursor > utf8.startIndex {
             let prev = utf8.index(before: cursor)
             guard utf8[prev] == UInt8(ascii: "\\") else { break }
             backslashes += 1
@@ -161,13 +161,15 @@ extension String {
     /// O(1) grapheme-cluster boundary check avoiding O(N) `indices.contains(_:)` scans on large documents.
     private func isCharacterBoundary(_ idx: Index) -> Bool {
         if idx == startIndex || idx == endIndex { return true }
-        let byte = utf8[idx]
-        let prevByte = utf8[utf8.index(before: idx)]
+        // Reject UTF-16 mid-surrogate indices before indexing into `utf8`.
+        guard let utf8Idx = idx.samePosition(in: utf8) else { return false }
+        let byte = utf8[utf8Idx]
+        let prevByte = utf8[utf8.index(before: utf8Idx)]
         // Between two ASCII bytes, CRLF is the only multi-scalar extended grapheme cluster (UAX #29).
         if byte < 0x80 && prevByte < 0x80 {
             return !(byte == 0x0A && prevByte == 0x0D)
         }
-        return rangeOfComposedCharacterSequence(at: idx).lowerBound == idx
+        return rangeOfComposedCharacterSequence(at: utf8Idx).lowerBound == utf8Idx
     }
 
     func editorRange(_ range: NSRange) -> Range<Index>? {
