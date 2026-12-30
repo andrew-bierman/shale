@@ -126,6 +126,10 @@ final class PDFPageWriter {
         var origins = [CGPoint](repeating: .zero, count: lines.count)
         CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
 
+        let bgKey = Unmanaged.passUnretained(NSAttributedString.Key.backgroundColor.rawValue as CFString).toOpaque()
+        let strikeKey = Unmanaged.passUnretained(NSAttributedString.Key.strikethroughStyle.rawValue as CFString).toOpaque()
+        let linkKey = Unmanaged.passUnretained(NSAttributedString.Key.link.rawValue as CFString).toOpaque()
+
         var shading: [CGRect] = []
         var strikes: [CGRect] = []
         var links: [(URL, CGRect)] = []
@@ -135,6 +139,19 @@ final class PDFPageWriter {
             _ = CTLineGetTypographicBounds(line, nil, &lineDescent, nil)
             bottom = origin.y - lineDescent
             for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+                let attributes = CTRunGetAttributes(run)
+                let hasBackground = CFDictionaryGetValue(attributes, bgKey) != nil
+                let hasStrike = CFDictionaryGetValue(attributes, strikeKey) != nil
+                let linkURL: URL?
+                if let rawLink = CFDictionaryGetValue(attributes, linkKey),
+                   let url = Unmanaged<AnyObject>.fromOpaque(rawLink).takeUnretainedValue() as? URL,
+                   url.scheme != nil {
+                    linkURL = url
+                } else {
+                    linkURL = nil
+                }
+                guard hasBackground || hasStrike || linkURL != nil else { continue }
+
                 var ascent: CGFloat = 0
                 var descent: CGFloat = 0
                 let width = CGFloat(CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &ascent, &descent, nil))
@@ -144,29 +161,32 @@ final class PDFPageWriter {
                     x: rect.minX + origin.x + position.x, y: rect.minY + origin.y - descent,
                     width: width, height: ascent + descent
                 )
-                let attributes = CTRunGetAttributes(run) as NSDictionary
-                if attributes[NSAttributedString.Key.backgroundColor.rawValue] != nil {
+                if hasBackground {
                     shading.append(bounds)
                 }
-                if attributes[NSAttributedString.Key.strikethroughStyle.rawValue] != nil {
+                if hasStrike {
                     strikes.append(CGRect(x: bounds.minX, y: rect.minY + origin.y + ascent * 0.3, width: width, height: 0.8))
                 }
-                if let url = attributes[NSAttributedString.Key.link.rawValue] as? URL, url.scheme != nil {
-                    links.append((url, bounds))
+                if let linkURL {
+                    links.append((linkURL, bounds))
                 }
             }
         }
 
-        context.saveGState()
-        context.setFillColor(gray: 0.93, alpha: 1)
-        context.fill(shading)
-        context.restoreGState()
+        if !shading.isEmpty {
+            context.saveGState()
+            context.setFillColor(gray: 0.93, alpha: 1)
+            context.fill(shading)
+            context.restoreGState()
+        }
         context.textMatrix = .identity
         CTFrameDraw(frame, context)
-        context.saveGState()
-        context.setFillColor(gray: 0, alpha: 1)
-        context.fill(strikes)
-        context.restoreGState()
+        if !strikes.isEmpty {
+            context.saveGState()
+            context.setFillColor(gray: 0, alpha: 1)
+            context.fill(strikes)
+            context.restoreGState()
+        }
         for (url, bounds) in links {
             context.setURL(url as CFURL, for: bounds)
         }

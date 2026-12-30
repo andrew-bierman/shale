@@ -9,16 +9,26 @@ public struct WikiLink: Equatable, Sendable {
         var links: [Self] = []
         var paragraph = ""
         var paragraphLocation = 0
+        var paragraphHasDoubleOpen = false
         for line in WritingSourceLine.read(source) {
             if line.isFenced || line.text.allSatisfy(\.isWhitespace) {
-                links += tokens(in: paragraph, startingAt: paragraphLocation)
-                paragraph = ""
+                if paragraphHasDoubleOpen {
+                    links.append(contentsOf: tokens(in: paragraph, startingAt: paragraphLocation))
+                    paragraphHasDoubleOpen = false
+                }
+                paragraph.removeAll(keepingCapacity: true)
             } else {
                 if paragraph.isEmpty { paragraphLocation = line.location }
-                paragraph += line.text + line.ending
+                if !paragraphHasDoubleOpen && containsDoubleOpenBracket(line.text) {
+                    paragraphHasDoubleOpen = true
+                }
+                paragraph += line.text
+                paragraph += line.ending
             }
         }
-        links += tokens(in: paragraph, startingAt: paragraphLocation)
+        if paragraphHasDoubleOpen {
+            links.append(contentsOf: tokens(in: paragraph, startingAt: paragraphLocation))
+        }
         return links
     }
 
@@ -36,7 +46,7 @@ public struct WikiLink: Equatable, Sendable {
     }
 
     private static func tokens(in text: String, startingAt location: Int) -> [Self] {
-        let code = text.markdownCodeSpans()
+        let code = text.utf8.contains(UInt8(ascii: "`")) ? text.markdownCodeSpans() : []
         var tokens: [Self] = []
         // Spans are in source order and every query moves forward, so finished spans are dropped.
         var nextSpan = 0
@@ -44,13 +54,36 @@ public struct WikiLink: Equatable, Sendable {
             while nextSpan < code.count, code[nextSpan].upperBound <= position { nextSpan += 1 }
             return nextSpan < code.count && code[nextSpan].contains(position)
         }
-        var index = text.startIndex
-        while index < text.endIndex {
-            let start = index
-            index = text.index(after: index)
-            guard text[start...].hasPrefix("[["), !text.isMarkdownEscaped(at: start),
-                  !isCode(start) else { continue }
-            let payloadStart = text.index(after: index)
+        var utf16CursorIndex = text.startIndex
+        var utf16CursorOffset = 0
+        func utf16Offset(of target: String.Index) -> Int {
+            utf16CursorOffset += text[utf16CursorIndex..<target].utf16.count
+            utf16CursorIndex = target
+            return utf16CursorOffset
+        }
+
+        let utf8 = text.utf8
+        let openBracket = UInt8(ascii: "[")
+        var byteIndex = utf8.startIndex
+        while byteIndex < utf8.endIndex {
+            guard utf8[byteIndex] == openBracket else {
+                byteIndex = utf8.index(after: byteIndex)
+                continue
+            }
+            let nextByte = utf8.index(after: byteIndex)
+            guard nextByte < utf8.endIndex, utf8[nextByte] == openBracket else {
+                byteIndex = nextByte
+                continue
+            }
+            guard let start = byteIndex.samePosition(in: text),
+                  text[start...].hasPrefix("[["),
+                  !text.isMarkdownEscaped(at: start),
+                  !isCode(start) else {
+                byteIndex = nextByte
+                continue
+            }
+            let secondOpen = text.index(after: start)
+            let payloadStart = text.index(after: secondOpen)
             // A target holds no bracket or line break, so stop at the first one instead of
             // scanning the rest of the line for every `[[` (quadratic on long lines).
             var payloadEnd = payloadStart
@@ -59,16 +92,26 @@ public struct WikiLink: Equatable, Sendable {
                 if character == "[" || character == "]" || character.isNewline { break }
                 payloadEnd = text.index(after: payloadEnd)
             }
-            guard payloadEnd < text.endIndex, text[payloadEnd] == "]" else { continue }
+            guard payloadEnd < text.endIndex, text[payloadEnd] == "]" else {
+                byteIndex = nextByte
+                continue
+            }
             let secondBracket = text.index(after: payloadEnd)
             guard secondBracket < text.endIndex, text[secondBracket] == "]",
-                  !isCode(payloadEnd) else { continue }
+                  !isCode(payloadEnd) else {
+                byteIndex = nextByte
+                continue
+            }
             let closeEnd = text.index(after: secondBracket)
             let target = text[payloadStart..<payloadEnd].trimmingCharacters(in: .whitespaces)
-            guard !target.isEmpty else { continue }
-            let range = NSRange(start..<closeEnd, in: text)
-            tokens.append(Self(target: target, range: NSRange(location: location + range.location, length: range.length)))
-            index = closeEnd
+            guard !target.isEmpty else {
+                byteIndex = nextByte
+                continue
+            }
+            let startUTF16 = utf16Offset(of: start)
+            let endUTF16 = utf16Offset(of: closeEnd)
+            tokens.append(Self(target: target, range: NSRange(location: location + startUTF16, length: endUTF16 - startUTF16)))
+            byteIndex = closeEnd
         }
         return tokens
     }
