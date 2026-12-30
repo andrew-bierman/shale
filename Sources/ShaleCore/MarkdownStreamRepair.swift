@@ -27,11 +27,13 @@ public enum MarkdownStreamRepair {
 
     public static func repair(_ markdown: String) -> String {
         guard !markdown.isEmpty else { return markdown }
+        // Zero-bridging byte precheck: plain text without fence, math, or inline opener bytes
+        // never needs NSCache locking, NSString bridging, or fixed-point iteration.
+        guard mayRequireAnyRepair(markdown) else { return markdown }
 
         let byteCount = markdown.utf8.count
-        let canCache = byteCount <= maxCachedBytes
-        let cacheKey = markdown as NSString
-        if canCache, let cached = sharedCache.cache.object(forKey: cacheKey) {
+        let cacheKey: NSString? = byteCount <= maxCachedBytes ? (markdown as NSString) : nil
+        if let cacheKey, let cached = sharedCache.cache.object(forKey: cacheKey) {
             return cached.value
         }
 
@@ -49,10 +51,52 @@ public enum MarkdownStreamRepair {
             current = next
         }
         let result = settled ?? markdown
-        if canCache {
+        if let cacheKey {
             sharedCache.cache.setObject(CachedRepair(result), forKey: cacheKey, cost: byteCount)
         }
         return result
+    }
+
+    private static func mayRequireAnyRepair(_ markdown: String) -> Bool {
+        if let hit = markdown.utf8.withContiguousStorageIfAvailable({ buf -> Bool in
+            var prevDollar = false
+            for i in 0..<buf.count {
+                let b = buf[i]
+                if b == UInt8(ascii: "`") ||
+                   b == UInt8(ascii: "~") ||
+                   b == UInt8(ascii: "*") ||
+                   b == UInt8(ascii: "_") ||
+                   b == UInt8(ascii: "[") {
+                    return true
+                }
+                if b == UInt8(ascii: "$") {
+                    if prevDollar { return true }
+                    prevDollar = true
+                } else {
+                    prevDollar = false
+                }
+            }
+            return false
+        }) {
+            return hit
+        }
+        var prevDollar = false
+        for b in markdown.utf8 {
+            if b == UInt8(ascii: "`") ||
+               b == UInt8(ascii: "~") ||
+               b == UInt8(ascii: "*") ||
+               b == UInt8(ascii: "_") ||
+               b == UInt8(ascii: "[") {
+                return true
+            }
+            if b == UInt8(ascii: "$") {
+                if prevDollar { return true }
+                prevDollar = true
+            } else {
+                prevDollar = false
+            }
+        }
+        return false
     }
 
     private static func repairOnce(_ markdown: String) -> String {
@@ -67,19 +111,20 @@ public enum MarkdownStreamRepair {
         return repairTrailingLineInlineSyntax(markdown)
     }
 
-    /// Iterates LF-delimited lines as zero-copy `Substring` slices without allocating a `[String]` array.
+    /// Iterates LF-delimited lines as zero-copy `Substring` slices over UTF-8 without `[String]` allocation.
     private static func forEachLine(in markdown: String, _ body: (Substring) -> Void) {
-        let scalars = markdown.unicodeScalars
-        var lineStart = scalars.startIndex
+        let bytes = markdown.utf8
+        var lineStart = bytes.startIndex
         var cursor = lineStart
-        while cursor < scalars.endIndex {
-            if scalars[cursor] == "\n" {
-                body(markdown[lineStart..<cursor])
-                lineStart = scalars.index(after: cursor)
+        while cursor < bytes.endIndex {
+            if bytes[cursor] == 0x0A {
+                // Slice via `unicodeScalars` so a `\r` immediately before `\n` is preserved cleanly.
+                body(Substring(markdown.unicodeScalars[lineStart..<cursor]))
+                lineStart = bytes.index(after: cursor)
             }
-            cursor = scalars.index(after: cursor)
+            cursor = bytes.index(after: cursor)
         }
-        body(markdown[lineStart..<scalars.endIndex])
+        body(Substring(markdown.unicodeScalars[lineStart..<bytes.endIndex]))
     }
 
     private static func closeTrailingCodeFenceIfNeeded(_ markdown: String) -> String? {
@@ -123,6 +168,53 @@ public enum MarkdownStreamRepair {
         return false
     }
 
+    private static func countASCIIUnescapedDollarPairs(_ bytes: UnsafeBufferPointer<UInt8>) -> Int? {
+        for i in 0..<bytes.count where bytes[i] >= 0x80 {
+            return nil
+        }
+        var pairs = 0
+        var idx = 0
+        var openCodeBackticks: Int?
+        while idx < bytes.count {
+            let b = bytes[idx]
+            if let openRun = openCodeBackticks {
+                if b == UInt8(ascii: "`") {
+                    let run = backtickRunLengthASCII(in: bytes, at: idx)
+                    if run == openRun {
+                        openCodeBackticks = nil
+                    }
+                    idx += run
+                } else {
+                    idx += 1
+                }
+                continue
+            }
+            if b == UInt8(ascii: "\\") {
+                idx += 2
+                continue
+            }
+            if b == UInt8(ascii: "`") {
+                let run = backtickRunLengthASCII(in: bytes, at: idx)
+                openCodeBackticks = run
+                idx += run
+                continue
+            }
+            if b == UInt8(ascii: "$") {
+                var run = 0
+                while idx + run < bytes.count, bytes[idx + run] == UInt8(ascii: "$") {
+                    run += 1
+                }
+                if run == 2 {
+                    pairs += 1
+                }
+                idx += run
+                continue
+            }
+            idx += 1
+        }
+        return pairs
+    }
+
     private static func closeTrailingDisplayMathIfNeeded(_ markdown: String) -> String? {
         guard containsDoubleDollar(markdown.utf8) else {
             return nil
@@ -146,6 +238,11 @@ public enum MarkdownStreamRepair {
                 }
             }
             guard activeFence == nil, containsDoubleDollar(line.utf8) else { return }
+
+            if let asciiPairs = line.utf8.withContiguousStorageIfAvailable({ countASCIIUnescapedDollarPairs($0) }) ?? nil {
+                dollarPairCount += asciiPairs
+                return
+            }
 
             let chars = Array(line)
             var idx = 0
@@ -193,7 +290,7 @@ public enum MarkdownStreamRepair {
         return markdown + (endsWithLineFeed(markdown) ? "$$" : "\n$$")
     }
 
-    private static func repairTrailingLineInlineSyntax(_ markdown: String) -> String {
+    static func repairTrailingLineInlineSyntax(_ markdown: String) -> String {
         // Search scalars, not Characters: "\r\n" is a single Character that never equals "\n",
         // so a Character search would treat a whole CRLF document as one line.
         let scalars = markdown.unicodeScalars
@@ -213,18 +310,52 @@ public enum MarkdownStreamRepair {
 
         // Fast path: without an inline opener byte, no delimiter stack/code/link repair can trigger.
         var hasInlineOpener = false
+        var isPureSingleByteASCII = true
         for byte in trailingContent.utf8 {
+            if byte >= 0x80 || byte == 0x0D {
+                isPureSingleByteASCII = false
+            }
             if byte == UInt8(ascii: "`") ||
                byte == UInt8(ascii: "*") ||
                byte == UInt8(ascii: "_") ||
                byte == UInt8(ascii: "~") ||
                byte == UInt8(ascii: "[") {
                 hasInlineOpener = true
-                break
             }
         }
         guard hasInlineOpener else { return markdown }
 
+        if isPureSingleByteASCII,
+           let suffix = trailingContent.utf8.withContiguousStorageIfAvailable({ repairTrailingInlineASCIISuffix($0) }) {
+            guard !suffix.isEmpty else { return markdown }
+            if hasTrailingCR {
+                return String(markdown.dropLast()) + suffix + "\r"
+            }
+            return markdown + suffix
+        }
+
+        return repairTrailingInlineCharacters(markdown, trailingContent: trailingContent, hasTrailingCR: hasTrailingCR)
+    }
+
+    static func repairTrailingLineInlineCharacterFallback(_ markdown: String) -> String {
+        let scalars = markdown.unicodeScalars
+        let lastNewline = scalars.lastIndex(of: "\n")
+        let lastLineStart = lastNewline.map { scalars.index(after: $0) } ?? markdown.startIndex
+        let rawLastLine = markdown[lastLineStart...]
+        let hasTrailingCR = rawLastLine.utf8.last == UInt8(ascii: "\r")
+        let lastLineSlice = hasTrailingCR ? rawLastLine.dropLast() : rawLastLine
+        guard !lastLineSlice.isEmpty, parseFence(lastLineSlice) == nil else { return markdown }
+        let scanStart = skipLeadingBlockPrefix(in: lastLineSlice)
+        let trailingContent = lastLineSlice[scanStart...]
+        guard !trailingContent.isEmpty else { return markdown }
+        return repairTrailingInlineCharacters(markdown, trailingContent: trailingContent, hasTrailingCR: hasTrailingCR)
+    }
+
+    private static func repairTrailingInlineCharacters(
+        _ markdown: String,
+        trailingContent: Substring,
+        hasTrailingCR: Bool
+    ) -> String {
         let chars = Array(trailingContent)
 
         var openCodeBackticks: Int?
@@ -290,10 +421,8 @@ public enum MarkdownStreamRepair {
                 let nextChar: Character? = nextIndex < chars.count ? chars[nextIndex] : nil
 
                 if let matchIdx = stack.lastIndex(where: { $0.token == token }) {
-                    // Close matching delimiter if not immediately adjacent to opener
                     stack.removeSubrange(matchIdx...)
                 } else if let last = stack.last, token.count > last.token.count, token.hasPrefix(last.token) {
-                    // A run like `***` can close an inner `*` followed by an outer `**`
                     stack.removeLast()
                     idx += last.token.count
                     continue
@@ -316,8 +445,6 @@ public enum MarkdownStreamRepair {
 
         var suffix = ""
         if let openRun = openCodeBackticks {
-            // A closer glued onto trailing backticks (a bare opener, or a shorter/longer run inside
-            // the span) would merge into one longer run and close nothing; separate it with a space.
             if chars.last == "`" {
                 suffix += " "
             }
@@ -335,6 +462,200 @@ public enum MarkdownStreamRepair {
             return String(markdown.dropLast()) + suffix + "\r"
         }
         return markdown + suffix
+    }
+
+    private enum InlineASCIIDelimiter: Equatable {
+        case star1, star2, star3
+        case tilde2
+        case under1, under2, under3
+
+        var length: Int {
+            switch self {
+            case .star1, .under1: 1
+            case .star2, .tilde2, .under2: 2
+            case .star3, .under3: 3
+            }
+        }
+
+        var isUnderscore: Bool {
+            switch self {
+            case .under1, .under2, .under3: true
+            default: false
+            }
+        }
+
+        var literal: String {
+            switch self {
+            case .star1: "*"
+            case .star2: "**"
+            case .star3: "***"
+            case .tilde2: "~~"
+            case .under1: "_"
+            case .under2: "__"
+            case .under3: "___"
+            }
+        }
+
+        func hasPrefix(_ shorter: InlineASCIIDelimiter) -> Bool {
+            switch (self, shorter) {
+            case (.star2, .star1), (.star3, .star1), (.star3, .star2),
+                 (.under2, .under1), (.under3, .under1), (.under3, .under2):
+                true
+            default:
+                false
+            }
+        }
+    }
+
+    private static func isASCIIWhitespaceByte(_ byte: UInt8) -> Bool {
+        byte == 0x20 || (byte >= 0x09 && byte <= 0x0D)
+    }
+
+    private static func isASCIILetterOrNumberByte(_ byte: UInt8) -> Bool {
+        (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z")) ||
+        (byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z")) ||
+        (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9"))
+    }
+
+    private static func backtickRunLengthASCII(in bytes: UnsafeBufferPointer<UInt8>, at idx: Int) -> Int {
+        var run = 0
+        while idx + run < bytes.count, bytes[idx + run] == UInt8(ascii: "`") {
+            run += 1
+        }
+        return run
+    }
+
+    private static func matchDelimiterASCII(
+        in bytes: UnsafeBufferPointer<UInt8>,
+        at idx: Int
+    ) -> InlineASCIIDelimiter? {
+        let b = bytes[idx]
+        if b == UInt8(ascii: "*") {
+            if idx + 2 < bytes.count, bytes[idx + 1] == UInt8(ascii: "*"), bytes[idx + 2] == UInt8(ascii: "*") {
+                return .star3
+            }
+            if idx + 1 < bytes.count, bytes[idx + 1] == UInt8(ascii: "*") {
+                return .star2
+            }
+            return .star1
+        }
+        if b == UInt8(ascii: "~"), idx + 1 < bytes.count, bytes[idx + 1] == UInt8(ascii: "~") {
+            return .tilde2
+        }
+        if b == UInt8(ascii: "_") {
+            if idx + 2 < bytes.count, bytes[idx + 1] == UInt8(ascii: "_"), bytes[idx + 2] == UInt8(ascii: "_") {
+                return .under3
+            }
+            if idx + 1 < bytes.count, bytes[idx + 1] == UInt8(ascii: "_") {
+                return .under2
+            }
+            return .under1
+        }
+        return nil
+    }
+
+    private static func repairTrailingInlineASCIISuffix(_ bytes: UnsafeBufferPointer<UInt8>) -> String {
+        var openCodeBackticks: Int?
+        var stack: [(token: InlineASCIIDelimiter, hasNonWhitespaceContent: Bool)] = []
+        var openLinkParenDepth = 0
+        var sawBracketOpen = false
+
+        var idx = 0
+        let count = bytes.count
+        while idx < count {
+            let b = bytes[idx]
+
+            if let openRun = openCodeBackticks {
+                if b == UInt8(ascii: "`") {
+                    let run = backtickRunLengthASCII(in: bytes, at: idx)
+                    if run == openRun {
+                        openCodeBackticks = nil
+                    }
+                    idx += run
+                } else {
+                    idx += 1
+                }
+                continue
+            }
+
+            if b == UInt8(ascii: "\\") {
+                if let last = stack.indices.last {
+                    stack[last].hasNonWhitespaceContent = true
+                }
+                idx += 2
+                continue
+            }
+
+            if b == UInt8(ascii: "`") {
+                let run = backtickRunLengthASCII(in: bytes, at: idx)
+                openCodeBackticks = run
+                if let last = stack.indices.last {
+                    stack[last].hasNonWhitespaceContent = true
+                }
+                idx += run
+                continue
+            }
+
+            if b == UInt8(ascii: "[") {
+                sawBracketOpen = true
+            } else if b == UInt8(ascii: "]") {
+                if sawBracketOpen, idx + 1 < count, bytes[idx + 1] == UInt8(ascii: "(") {
+                    openLinkParenDepth += 1
+                    sawBracketOpen = false
+                    idx += 2
+                    continue
+                }
+                sawBracketOpen = false
+            } else if b == UInt8(ascii: "("), openLinkParenDepth > 0 {
+                openLinkParenDepth += 1
+            } else if b == UInt8(ascii: ")"), openLinkParenDepth > 0 {
+                openLinkParenDepth -= 1
+            }
+
+            if openLinkParenDepth == 0, let token = matchDelimiterASCII(in: bytes, at: idx) {
+                let prevByte: UInt8? = idx > 0 ? bytes[idx - 1] : nil
+                let nextIdx = idx + token.length
+                let nextByte: UInt8? = nextIdx < count ? bytes[nextIdx] : nil
+
+                if let matchIdx = stack.lastIndex(where: { $0.token == token }) {
+                    stack.removeSubrange(matchIdx...)
+                } else if let last = stack.last, token.length > last.token.length, token.hasPrefix(last.token) {
+                    stack.removeLast()
+                    idx += last.token.length
+                    continue
+                } else if let nextByte,
+                          !isASCIIWhitespaceByte(nextByte),
+                          !(token.isUnderscore && (prevByte.map(isASCIILetterOrNumberByte) ?? false)) {
+                    stack.append((token: token, hasNonWhitespaceContent: false))
+                } else if let last = stack.indices.last {
+                    stack[last].hasNonWhitespaceContent = true
+                }
+                idx += token.length
+                continue
+            }
+
+            if !isASCIIWhitespaceByte(b) {
+                for sIdx in stack.indices {
+                    stack[sIdx].hasNonWhitespaceContent = true
+                }
+            }
+            idx += 1
+        }
+
+        var suffix = ""
+        if let openRun = openCodeBackticks {
+            if count > 0, bytes[count - 1] == UInt8(ascii: "`") {
+                suffix += " "
+            }
+            suffix += String(repeating: "`", count: openRun)
+        }
+        if openLinkParenDepth > 0 {
+            suffix += String(repeating: ")", count: openLinkParenDepth)
+        }
+        for item in stack.reversed() where item.hasNonWhitespaceContent {
+            suffix += item.token.literal
+        }
+        return suffix
     }
 
     /// Byte-level check: `String.hasSuffix("\n")` compares Characters and misses a trailing "\r\n".
@@ -427,12 +748,12 @@ public enum MarkdownStreamRepair {
         }
         if ch == "_" {
             if idx + 2 < chars.count, chars[idx + 1] == "_", chars[idx + 2] == "_" {
-                return "___"
+                return .init("___")
             }
             if idx + 1 < chars.count, chars[idx + 1] == "_" {
-                return "__"
+                return .init("__")
             }
-            return "_"
+            return .init("_")
         }
         return nil
     }
@@ -453,23 +774,36 @@ public enum MarkdownStreamRepair {
         let isClosing: Bool
     }
 
+    /// Pure-UTF8 fence scanner avoiding `Character` decoding across every line of fenced documents.
     private static func parseFence(_ line: Substring) -> FenceInfo? {
-        var idx = line.startIndex
+        let bytes = line.utf8
+        var cursor = bytes.startIndex
         var leadingSpaces = 0
-        while idx < line.endIndex, line[idx] == " " {
+        while cursor < bytes.endIndex, bytes[cursor] == 0x20 {
             leadingSpaces += 1
             if leadingSpaces > 3 { return nil }
-            idx = line.index(after: idx)
+            cursor = bytes.index(after: cursor)
         }
-        let trimmedLeading = line[idx...]
-        guard let first = trimmedLeading.first, first == "`" || first == "~" else { return nil }
-        let count = trimmedLeading.prefix(while: { $0 == first }).count
+        guard cursor < bytes.endIndex else { return nil }
+        let firstByte = bytes[cursor]
+        guard firstByte == UInt8(ascii: "`") || firstByte == UInt8(ascii: "~") else { return nil }
+        var count = 0
+        while cursor < bytes.endIndex, bytes[cursor] == firstByte {
+            count += 1
+            cursor = bytes.index(after: cursor)
+        }
         guard count >= 3 else { return nil }
-        let rest = trimmedLeading.dropFirst(count)
-        if first == "`", rest.contains("`") {
-            return nil
+        var isClosing = true
+        while cursor < bytes.endIndex {
+            let b = bytes[cursor]
+            if firstByte == UInt8(ascii: "`"), b == UInt8(ascii: "`") {
+                return nil
+            }
+            if b != 0x20 && b != 0x09 && b != 0x0D {
+                isClosing = false
+            }
+            cursor = bytes.index(after: cursor)
         }
-        let isClosing = rest.allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
-        return FenceInfo(char: first, length: count, isClosing: isClosing)
+        return FenceInfo(char: firstByte == UInt8(ascii: "`") ? "`" : "~", length: count, isClosing: isClosing)
     }
 }

@@ -45,7 +45,9 @@ struct ShaleGitHubCodeBlockStyle: StructuredText.CodeBlockStyle {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .sensoryFeedback(.success, trigger: copied) { _, isCopied in isCopied }
                 .accessibilityIdentifier("shale.codeBlock.copyButton")
+                .accessibilityValue(copied ? "Copied to clipboard" : "")
                 .help("Copy code block")
             }
             .padding(.horizontal, 12)
@@ -70,6 +72,10 @@ struct ShaleGitHubCodeBlockStyle: StructuredText.CodeBlockStyle {
             cardShape
                 .strokeBorder(.separator.opacity(0.45), lineWidth: 1)
         )
+        .onDisappear {
+            resetTask?.cancel()
+            resetTask = nil
+        }
         .textual.blockSpacing(.init(top: 0, bottom: 16))
     }
 }
