@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Preview rendering style preset shared between the main app and Quick Look extension.
 public enum PreviewStylePreset: String, CaseIterable, Identifiable, Sendable {
@@ -54,6 +55,26 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public static let allowedTitleBarStyles: [String] = [
         "Soft Blur", "Frosted Blur", "Solid", "Transparent"
     ]
+
+    /// Shared immutable default configuration instance.
+    public static let defaultConfig = ShaleConfig()
+
+    private static let allowedDefaultViewModeSet = Set(allowedDefaultViewModes)
+    private static let allowedToolbarModeStyleSet = Set(allowedToolbarModeStyles)
+    private static let allowedThemeSet = Set(allowedThemes)
+    private static let allowedReadingWidthSet = Set(allowedReadingWidths)
+    private static let allowedLineSpacingSet = Set(allowedLineSpacings)
+    private static let allowedPreviewStyleSet = Set(allowedPreviewStyles)
+    private static let allowedVibrancyMaterialSet = Set(allowedVibrancyMaterials)
+    private static let allowedExternalReloadBehaviorSet = Set(allowedExternalReloadBehaviors)
+    private static let allowedTitleBarStyleSet = Set(allowedTitleBarStyles)
+
+    private static let sharedDecoder = Mutex(JSONDecoder())
+    private static let sharedEncoder: Mutex<JSONEncoder> = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return Mutex(encoder)
+    }()
 
     /// A single configuration validation issue.
     public struct ValidationIssue: Equatable, Sendable {
@@ -179,7 +200,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let d = ShaleConfig()
+        let d = Self.defaultConfig
         defaultViewMode = c.decodeLenient(.defaultViewMode, fallback: d.defaultViewMode)
         toolbarModeStyle = c.decodeLenient(.toolbarModeStyle, fallback: d.toolbarModeStyle)
         showOutlineByDefault = c.decodeLenient(.showOutlineByDefault, fallback: d.showOutlineByDefault)
@@ -208,23 +229,26 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     }
 
     public static func decode(_ data: Data) throws -> ShaleConfig {
-        try JSONDecoder().decode(ShaleConfig.self, from: data)
+        try sharedDecoder.withLock { decoder in
+            try decoder.decode(ShaleConfig.self, from: data)
+        }
     }
 
     public func encodedJSON() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(self)
+        let snapshot = self
+        return try Self.sharedEncoder.withLock { encoder in
+            try encoder.encode(snapshot)
+        }
     }
 
     /// Validates all configurable values against supported UI options and numeric bounds.
     public func validate() -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
 
-        for (key, value, allowed) in stringEnumRules() where !allowed.contains(value) {
+        for rule in stringEnumRules() where !rule.allowedSet.contains(rule.value) {
             issues.append(ValidationIssue(
-                key: key,
-                message: "Unsupported value '\(value)'. Allowed: \(allowed.joined(separator: ", "))."
+                key: rule.key,
+                message: "Unsupported value '\(rule.value)'. Allowed: \(rule.allowed.joined(separator: ", "))."
             ))
         }
 
@@ -248,17 +272,17 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     /// Returns a copy with invalid enum strings reset to defaults, non-finite numbers
     /// replaced with defaults, and out-of-range finite numbers clamped into bounds.
     public func sanitized() -> ShaleConfig {
-        let defaults = ShaleConfig()
+        let defaults = Self.defaultConfig
         var copy = self
-        copy.defaultViewMode = Self.sanitizeEnum(defaultViewMode, allowed: Self.allowedDefaultViewModes, fallback: defaults.defaultViewMode)
-        copy.toolbarModeStyle = Self.sanitizeEnum(toolbarModeStyle, allowed: Self.allowedToolbarModeStyles, fallback: defaults.toolbarModeStyle)
-        copy.theme = Self.sanitizeEnum(theme, allowed: Self.allowedThemes, fallback: defaults.theme)
-        copy.readingWidth = Self.sanitizeEnum(readingWidth, allowed: Self.allowedReadingWidths, fallback: defaults.readingWidth)
-        copy.lineSpacing = Self.sanitizeEnum(lineSpacing, allowed: Self.allowedLineSpacings, fallback: defaults.lineSpacing)
-        copy.previewStyle = Self.sanitizeEnum(previewStyle, allowed: Self.allowedPreviewStyles, fallback: defaults.previewStyle)
-        copy.vibrancyMaterial = Self.sanitizeEnum(vibrancyMaterial, allowed: Self.allowedVibrancyMaterials, fallback: defaults.vibrancyMaterial)
-        copy.externalReloadBehavior = Self.sanitizeEnum(externalReloadBehavior, allowed: Self.allowedExternalReloadBehaviors, fallback: defaults.externalReloadBehavior)
-        copy.titleBarStyle = Self.sanitizeEnum(titleBarStyle, allowed: Self.allowedTitleBarStyles, fallback: defaults.titleBarStyle)
+        copy.defaultViewMode = Self.sanitizeEnum(defaultViewMode, allowed: Self.allowedDefaultViewModeSet, fallback: defaults.defaultViewMode)
+        copy.toolbarModeStyle = Self.sanitizeEnum(toolbarModeStyle, allowed: Self.allowedToolbarModeStyleSet, fallback: defaults.toolbarModeStyle)
+        copy.theme = Self.sanitizeEnum(theme, allowed: Self.allowedThemeSet, fallback: defaults.theme)
+        copy.readingWidth = Self.sanitizeEnum(readingWidth, allowed: Self.allowedReadingWidthSet, fallback: defaults.readingWidth)
+        copy.lineSpacing = Self.sanitizeEnum(lineSpacing, allowed: Self.allowedLineSpacingSet, fallback: defaults.lineSpacing)
+        copy.previewStyle = Self.sanitizeEnum(previewStyle, allowed: Self.allowedPreviewStyleSet, fallback: defaults.previewStyle)
+        copy.vibrancyMaterial = Self.sanitizeEnum(vibrancyMaterial, allowed: Self.allowedVibrancyMaterialSet, fallback: defaults.vibrancyMaterial)
+        copy.externalReloadBehavior = Self.sanitizeEnum(externalReloadBehavior, allowed: Self.allowedExternalReloadBehaviorSet, fallback: defaults.externalReloadBehavior)
+        copy.titleBarStyle = Self.sanitizeEnum(titleBarStyle, allowed: Self.allowedTitleBarStyleSet, fallback: defaults.titleBarStyle)
 
         copy.fontSize = Self.sanitizeNumber(fontSize, range: Self.fontSizeRange, fallback: defaults.fontSize)
         copy.contentPadding = Self.sanitizeNumber(contentPadding, range: Self.contentPaddingRange, fallback: defaults.contentPadding)
@@ -270,7 +294,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     /// `encodedJSON()` throw) are replaced with defaults and finite values are clamped into bounds.
     /// String settings are left untouched, unlike `sanitized()`.
     public func sanitizingNumbers() -> ShaleConfig {
-        let defaults = ShaleConfig()
+        let defaults = Self.defaultConfig
         var copy = self
         copy.fontSize = Self.sanitizeNumber(fontSize, range: Self.fontSizeRange, fallback: defaults.fontSize)
         copy.contentPadding = Self.sanitizeNumber(contentPadding, range: Self.contentPaddingRange, fallback: defaults.contentPadding)
@@ -278,17 +302,24 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         return copy
     }
 
-    private func stringEnumRules() -> [(key: String, value: String, allowed: [String])] {
+    private struct StringEnumRule {
+        let key: String
+        let value: String
+        let allowed: [String]
+        let allowedSet: Set<String>
+    }
+
+    private func stringEnumRules() -> [StringEnumRule] {
         [
-            ("defaultViewMode", defaultViewMode, Self.allowedDefaultViewModes),
-            ("toolbarModeStyle", toolbarModeStyle, Self.allowedToolbarModeStyles),
-            ("theme", theme, Self.allowedThemes),
-            ("readingWidth", readingWidth, Self.allowedReadingWidths),
-            ("lineSpacing", lineSpacing, Self.allowedLineSpacings),
-            ("previewStyle", previewStyle, Self.allowedPreviewStyles),
-            ("vibrancyMaterial", vibrancyMaterial, Self.allowedVibrancyMaterials),
-            ("externalReloadBehavior", externalReloadBehavior, Self.allowedExternalReloadBehaviors),
-            ("titleBarStyle", titleBarStyle, Self.allowedTitleBarStyles)
+            StringEnumRule(key: "defaultViewMode", value: defaultViewMode, allowed: Self.allowedDefaultViewModes, allowedSet: Self.allowedDefaultViewModeSet),
+            StringEnumRule(key: "toolbarModeStyle", value: toolbarModeStyle, allowed: Self.allowedToolbarModeStyles, allowedSet: Self.allowedToolbarModeStyleSet),
+            StringEnumRule(key: "theme", value: theme, allowed: Self.allowedThemes, allowedSet: Self.allowedThemeSet),
+            StringEnumRule(key: "readingWidth", value: readingWidth, allowed: Self.allowedReadingWidths, allowedSet: Self.allowedReadingWidthSet),
+            StringEnumRule(key: "lineSpacing", value: lineSpacing, allowed: Self.allowedLineSpacings, allowedSet: Self.allowedLineSpacingSet),
+            StringEnumRule(key: "previewStyle", value: previewStyle, allowed: Self.allowedPreviewStyles, allowedSet: Self.allowedPreviewStyleSet),
+            StringEnumRule(key: "vibrancyMaterial", value: vibrancyMaterial, allowed: Self.allowedVibrancyMaterials, allowedSet: Self.allowedVibrancyMaterialSet),
+            StringEnumRule(key: "externalReloadBehavior", value: externalReloadBehavior, allowed: Self.allowedExternalReloadBehaviors, allowedSet: Self.allowedExternalReloadBehaviorSet),
+            StringEnumRule(key: "titleBarStyle", value: titleBarStyle, allowed: Self.allowedTitleBarStyles, allowedSet: Self.allowedTitleBarStyleSet)
         ]
     }
 
@@ -300,7 +331,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         ]
     }
 
-    private static func sanitizeEnum(_ value: String, allowed: [String], fallback: String) -> String {
+    private static func sanitizeEnum(_ value: String, allowed: Set<String>, fallback: String) -> String {
         allowed.contains(value) ? value : fallback
     }
 
@@ -339,8 +370,7 @@ public enum ShaleConfigFileState: Equatable, Sendable {
         guard let data else {
             return fileExists ? .unreadable : .missing
         }
-        let whitespace: [UInt8] = [0x20, 0x09, 0x0A, 0x0D]
-        if data.allSatisfy({ whitespace.contains($0) }) {
+        if data.allSatisfy({ $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }) {
             return .missing
         }
         guard let config = try? ShaleConfig.decode(data) else {
