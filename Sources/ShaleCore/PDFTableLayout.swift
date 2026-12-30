@@ -11,21 +11,40 @@ struct PDFTable {
 
     /// Columns take their natural width when the table fits, and share the squeeze when it does not.
     func columnWidths(total: CGFloat) -> [CGFloat] {
-        let count = rows.map(\.count).max() ?? 0
+        var count = 0
+        for row in rows where row.count > count {
+            count = row.count
+        }
         guard count > 0 else { return [] }
         let minimum = min(total / CGFloat(count), 40)
-        let natural = (0..<count).map { column in
-            rows.reduce(minimum) { widest, row in
-                guard column < row.count else { return widest }
-                let line = CTLineCreateWithAttributedString(row[column])
-                let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-                return max(widest, ceil(width) + 2 * Self.padding + 1)
+        let emptyCellWidth = 2 * Self.padding + 1
+        var natural = [CGFloat](repeating: minimum, count: count)
+        for row in rows {
+            for column in 0..<row.count {
+                let cell = row[column]
+                let candidate: CGFloat
+                if cell.length == 0 {
+                    candidate = emptyCellWidth
+                } else {
+                    let line = CTLineCreateWithAttributedString(cell)
+                    let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+                    candidate = ceil(width) + emptyCellWidth
+                }
+                if candidate > natural[column] {
+                    natural[column] = candidate
+                }
             }
         }
-        let sum = natural.reduce(0, +)
+        var sum: CGFloat = 0
+        for width in natural {
+            sum += width
+        }
         guard sum > total else { return natural }
         let share = (total - minimum * CGFloat(count)) / (sum - minimum * CGFloat(count))
-        return natural.map { minimum + ($0 - minimum) * share }
+        for i in 0..<count {
+            natural[i] = minimum + (natural[i] - minimum) * share
+        }
+        return natural
     }
 
     func height(of row: [NSAttributedString], widths: [CGFloat]) -> CGFloat {

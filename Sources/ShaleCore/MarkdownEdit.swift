@@ -64,12 +64,11 @@ public enum MarkdownWritingTools {
     public static func renumberList(in source: String, range: NSRange, replacement: String) -> MarkdownEdit? {
         guard let replaced = source.editorRange(range) else { return nil }
         // Ordinary body typing does not need to scan both copies of the document.
-        let localLine = (source as NSString).lineRange(for: NSRange(location: range.location, length: 0))
-        let column = range.location - localLine.location
-        let prefix = (source as NSString).substring(with: NSRange(location: localLine.location, length: column))
-        let body = prefix.drop(while: { $0 == " " || $0 == "\t" })
-        guard replacement.contains(where: \.isNewline) || source[replaced].contains(where: \.isNewline)
-            || (body.count <= 11 && !body.contains(where: { $0.isLetter })) else { return nil }
+        if !containsNewlineBytes(replacement[...]) && !containsNewlineBytes(source[replaced]) {
+            let prefix = linePrefix(in: source, upTo: replaced.lowerBound)
+            let body = prefix.drop(while: { $0 == " " || $0 == "\t" })
+            guard body.count <= 11 && !body.contains(where: { $0.isLetter }) else { return nil }
+        }
         let candidate = source.replacingCharacters(in: replaced, with: replacement)
         let oldBlocks = orderedBlocks(source)
         let newBlocks = orderedBlocks(candidate)
@@ -253,6 +252,63 @@ public enum MarkdownWritingTools {
     }
 }
 
+private func containsNewlineBytes(_ slice: Substring) -> Bool {
+    let utf8 = slice.utf8
+    var idx = utf8.startIndex
+    while idx < utf8.endIndex {
+        let byte = utf8[idx]
+        if byte == 0x0A || byte == 0x0D || byte == 0x0B || byte == 0x0C {
+            return true
+        }
+        if byte == 0xC2 {
+            let next = utf8.index(after: idx)
+            if next < utf8.endIndex && utf8[next] == 0x85 {
+                return true
+            }
+        } else if byte == 0xE2 {
+            let b1 = utf8.index(after: idx)
+            if b1 < utf8.endIndex && utf8[b1] == 0x80 {
+                let b2 = utf8.index(after: b1)
+                if b2 < utf8.endIndex && (utf8[b2] == 0xA8 || utf8[b2] == 0xA9) {
+                    return true
+                }
+            }
+        }
+        idx = utf8.index(after: idx)
+    }
+    return false
+}
+
+/// Returns the zero-copy slice from the start of the line containing `index` up to `index`,
+/// matching `NSString.lineRange(for:)` line breaks without bridging to `NSString`.
+private func linePrefix(in source: String, upTo index: String.Index) -> Substring {
+    let utf8 = source.utf8
+    var cursor = index
+    while cursor > utf8.startIndex {
+        let prev = utf8.index(before: cursor)
+        let byte = utf8[prev]
+        if byte == 0x0A || byte == 0x0D {
+            return source[cursor..<index]
+        }
+        if byte == 0x85 && prev > utf8.startIndex {
+            let b0 = utf8.index(before: prev)
+            if utf8[b0] == 0xC2 {
+                return source[cursor..<index]
+            }
+        } else if (byte == 0xA8 || byte == 0xA9) && prev > utf8.startIndex {
+            let b1 = utf8.index(before: prev)
+            if utf8[b1] == 0x80 && b1 > utf8.startIndex {
+                let b0 = utf8.index(before: b1)
+                if utf8[b0] == 0xE2 {
+                    return source[cursor..<index]
+                }
+            }
+        }
+        cursor = prev
+    }
+    return source[utf8.startIndex..<index]
+}
+
 private func containsCRLFBytes(_ source: String) -> Bool {
     var sawCR = false
     for byte in source.utf8 {
@@ -264,44 +320,42 @@ private func containsCRLFBytes(_ source: String) -> Bool {
 
 private func overlappingLines(in source: String, selection: NSRange) -> [WritingSourceLine]? {
     guard source.editorRange(selection) != nil else { return nil }
-    let all = WritingSourceLine.read(source)
-    guard !all.isEmpty else { return nil }
     let selStart = selection.location
     if selection.length == 0 {
-        var low = 0
-        var high = all.count
-        while low < high {
-            let mid = low + (high - low) / 2
-            if all[mid].location <= selStart {
-                low = mid + 1
-            } else {
-                high = mid
+        var matched: WritingSourceLine?
+        WritingSourceLine.forEach(in: source) { content, location, ending, isFenced in
+            if location > selStart { return false }
+            let end = location + content.utf16.count
+            if selStart <= end {
+                matched = WritingSourceLine(
+                    text: String(content),
+                    location: location,
+                    ending: String(ending),
+                    isFenced: isFenced
+                )
+                return false
             }
+            return true
         }
-        let idx = low - 1
-        guard idx >= 0, selStart <= all[idx].end else { return nil }
-        return [all[idx]]
+        return matched.map { [$0] }
     }
 
     let selEnd = NSMaxRange(selection)
-    // First line whose `end >= selStart`
-    var low = 0
-    var high = all.count
-    while low < high {
-        let mid = low + (high - low) / 2
-        if all[mid].end < selStart {
-            low = mid + 1
-        } else {
-            high = mid
+    var matched: [WritingSourceLine] = []
+    WritingSourceLine.forEach(in: source) { content, location, ending, isFenced in
+        if location >= selEnd { return false }
+        let end = location + content.utf16.count
+        if end >= selStart {
+            matched.append(WritingSourceLine(
+                text: String(content),
+                location: location,
+                ending: String(ending),
+                isFenced: isFenced
+            ))
         }
+        return true
     }
-    let firstIdx = low
-    guard firstIdx < all.count, all[firstIdx].location < selEnd else { return nil }
-    var lastIdx = firstIdx
-    while lastIdx + 1 < all.count && all[lastIdx + 1].location < selEnd {
-        lastIdx += 1
-    }
-    return Array(all[firstIdx...lastIdx])
+    return matched.isEmpty ? nil : matched
 }
 
 private func isListLine(_ line: WritingSourceLine) -> Bool {
@@ -360,50 +414,67 @@ private struct OrderedMarker {
     let range: NSRange
     let ordinal: Int
 
-    init?(_ line: WritingSourceLine, indentation: Substring) {
-        let body = line.text.dropFirst(indentation.count)
+    init?(_ content: Substring, location: Int, indentation: Substring) {
+        let body = content[indentation.endIndex...]
         let digits = body.prefix(while: { $0.isASCII && $0.isNumber })
-        let suffix = body.dropFirst(digits.count)
+        let suffix = body[digits.endIndex...]
         guard (1...9).contains(digits.count), let ordinal = Int(digits),
               let delimiter = suffix.first, delimiter == "." || delimiter == ")",
               let space = suffix.dropFirst().first, space == " " || space == "\t" else { return nil }
         self.style = Style(indentation: String(indentation), delimiter: delimiter)
         self.ordinal = ordinal
-        self.range = NSRange(location: line.location + indentation.utf16.count, length: digits.count)
+        self.range = NSRange(location: location + indentation.utf16.count, length: digits.count)
     }
 }
 
 private func orderedBlocks(_ source: String) -> [[OrderedMarker]] {
     var blocks: [[OrderedMarker]] = []
     var active: [(indent: Int, block: Int)] = []
-    for line in WritingSourceLine.read(source) {
-        let indentation = line.text.prefix(while: { $0 == " " || $0 == "\t" })
-        let columns = indentation.reduce(0) { $1 == "\t" ? ($0 / 4 + 1) * 4 : $0 + 1 }
-        if line.isFenced {
+    WritingSourceLine.forEach(in: source) { content, location, _, isFenced in
+        let bytes = content.utf8
+        var indentEnd = bytes.startIndex
+        var columns = 0
+        while indentEnd < bytes.endIndex {
+            let b = bytes[indentEnd]
+            if b == 0x20 {
+                columns += 1
+                indentEnd = bytes.index(after: indentEnd)
+            } else if b == 0x09 {
+                columns = (columns / 4 + 1) * 4
+                indentEnd = bytes.index(after: indentEnd)
+            } else {
+                break
+            }
+        }
+        if isFenced {
             // An indented fence can be content within a list item.
             while let last = active.last, last.indent >= columns { active.removeLast() }
-            continue
+            return true
         }
-        if indentation.count == line.text.count {
+        if indentEnd == bytes.endIndex {
             active.removeAll()
-            continue
+            return true
         }
         while let last = active.last, last.indent > columns { active.removeLast() }
-        guard let marker = OrderedMarker(line, indentation: indentation) else {
+        // Fast reject lines that cannot begin an ordered list marker (`0`–`9`).
+        let firstBodyByte = bytes[indentEnd]
+        guard firstBodyByte >= 0x30 && firstBodyByte <= 0x39,
+              let marker = OrderedMarker(content, location: location, indentation: content[..<indentEnd]) else {
             if active.last?.indent == columns { active.removeLast() }
-            continue
+            return true
         }
         if let last = active.last, last.indent == columns {
             if blocks[last.block][0].style == marker.style {
                 blocks[last.block].append(marker)
-                continue
+                return true
             }
             active.removeLast()
         }
         // A top-level item cannot start inside an indented code block.
-        guard columns < 4 || !active.isEmpty else { continue }
+        guard columns < 4 || !active.isEmpty else { return true }
         active.append((columns, blocks.count))
         blocks.append([marker])
+        return true
     }
     return blocks
 }
