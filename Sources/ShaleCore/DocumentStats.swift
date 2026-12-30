@@ -7,6 +7,70 @@ public struct DocumentStats: Equatable, Sendable {
     /// Default spoken presentation speed in words per minute.
     public static let defaultSpeakingWordsPerMinute = 130
 
+    private static let maxCachedSourceUTF8Bytes = 1_048_576
+
+    private final class SnapshotCacheKey: NSObject {
+        let source: String
+        let readingWPM: Int
+        let speakingWPM: Int
+        private let cachedHash: Int
+
+        init(source: String, readingWPM: Int, speakingWPM: Int) {
+            self.source = source
+            self.readingWPM = readingWPM
+            self.speakingWPM = speakingWPM
+
+            var hasher = Hasher()
+            hasher.combine(readingWPM)
+            hasher.combine(speakingWPM)
+            let utf16 = source.utf16
+            let count = utf16.count
+            hasher.combine(count)
+            var sampled = 0
+            for unit in utf16 {
+                hasher.combine(unit)
+                sampled += 1
+                if sampled == 64 { break }
+            }
+            if count > 64 {
+                for unit in utf16.suffix(min(64, count - 64)) {
+                    hasher.combine(unit)
+                }
+            }
+            self.cachedHash = hasher.finalize()
+        }
+
+        override var hash: Int { cachedHash }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? SnapshotCacheKey else { return false }
+            if self === other { return true }
+            return cachedHash == other.cachedHash
+                && readingWPM == other.readingWPM
+                && speakingWPM == other.speakingWPM
+                && source.utf16.count == other.source.utf16.count
+                && source.utf16.elementsEqual(other.source.utf16)
+        }
+    }
+
+    private final class SnapshotBox: NSObject {
+        let snapshot: Snapshot
+        init(_ snapshot: Snapshot) {
+            self.snapshot = snapshot
+        }
+    }
+
+    private final class SnapshotCacheHolder: @unchecked Sendable {
+        let cache: NSCache<SnapshotCacheKey, SnapshotBox> = {
+            let cache = NSCache<SnapshotCacheKey, SnapshotBox>()
+            cache.countLimit = 32
+            cache.totalCostLimit = 4 * 1024 * 1024
+            return cache
+        }()
+    }
+
+    private static let snapshotCache = SnapshotCacheHolder()
+
     /// Comprehensive, immutable document analytics snapshot.
     public struct Snapshot: Equatable, Hashable, Sendable {
         /// CJK-aware total word count (`proseWords + codeWords`).
@@ -170,6 +234,20 @@ public struct DocumentStats: Equatable, Sendable {
             return Snapshot()
         }
 
+        let effectiveReadingWPM = max(1, readingWordsPerMinute)
+        let effectiveSpeakingWPM = max(1, speakingWordsPerMinute)
+        let utf8ByteCount = source.utf8.count
+        let cacheKey: SnapshotCacheKey? = utf8ByteCount <= maxCachedSourceUTF8Bytes
+            ? SnapshotCacheKey(
+                source: source,
+                readingWPM: effectiveReadingWPM,
+                speakingWPM: effectiveSpeakingWPM
+            )
+            : nil
+        if let cacheKey, let cached = snapshotCache.cache.object(forKey: cacheKey) {
+            return cached.snapshot
+        }
+
         // Single pass over grapheme clusters for exact consistency with `DocumentStats.compute(_:)`.
         var whitespaceWords = 0
         var inWhitespaceWord = false
@@ -232,19 +310,23 @@ public struct DocumentStats: Equatable, Sendable {
             }
         }
 
-        let tasks = TaskListEditor.parse(source)
+        let utf8 = source.utf8
+        let tasks = utf8.contains(UInt8(ascii: "[")) ? TaskListEditor.parse(source) : []
         var completedTasks = 0
         for task in tasks where task.isChecked {
             completedTasks += 1
         }
 
-        let headings = OutlineParser.parse(source).count
+        let mayContainHeading = utf8.contains(UInt8(ascii: "#"))
+            || utf8.contains(UInt8(ascii: "="))
+            || utf8.contains(UInt8(ascii: "-"))
+        let headings = mayContainHeading ? OutlineParser.parse(source).count : 0
         let (links, images) = countLinksAndImages(in: proseLines)
 
-        let readingTimeSeconds = estimatedSeconds(forWords: proseWords, wordsPerMinute: readingWordsPerMinute)
-        let speakingTimeSeconds = estimatedSeconds(forWords: proseWords, wordsPerMinute: speakingWordsPerMinute)
+        let readingTimeSeconds = estimatedSeconds(forWords: proseWords, wordsPerMinute: effectiveReadingWPM)
+        let speakingTimeSeconds = estimatedSeconds(forWords: proseWords, wordsPerMinute: effectiveSpeakingWPM)
 
-        return Snapshot(
+        let computed = Snapshot(
             words: proseWords + codeWords,
             whitespaceWords: whitespaceWords,
             proseWords: proseWords,
@@ -262,6 +344,10 @@ public struct DocumentStats: Equatable, Sendable {
             images: images,
             codeBlocks: codeBlocks
         )
+        if let cacheKey {
+            snapshotCache.cache.setObject(SnapshotBox(computed), forKey: cacheKey, cost: utf8ByteCount)
+        }
+        return computed
     }
 
     /// Counts words with CJK awareness: each Han ideograph and Japanese Kana character counts as
@@ -448,8 +534,11 @@ public struct DocumentStats: Equatable, Sendable {
         var totalImages = 0
 
         for (index, line) in proseLines.enumerated() where !definitionLineIndices.contains(index) {
+            let lineUTF8 = line.utf8
+            guard lineUTF8.contains(UInt8(ascii: "[")) || lineUTF8.contains(UInt8(ascii: "<")) else {
+                continue
+            }
             let lineText = String(line)
-            guard lineText.contains("[") || lineText.contains("<") else { continue }
             let counts = scanInlineLinksAndImages(in: lineText, referenceDefinitions: referenceDefinitions)
             totalLinks += counts.links
             totalImages += counts.images
