@@ -52,21 +52,39 @@ public struct MarkdownExportDocument: Sendable, Equatable {
 
     /// The source of every Mermaid block, for the app to draw.
     public var mermaidSources: [String] {
-        Self.mermaidSources(in: blocks)
+        var collected: [String] = []
+        Self.collectMermaidSources(in: blocks, into: &collected)
+        return collected
     }
 
     static func isMermaid(_ language: String?) -> Bool {
-        language?.split(whereSeparator: \.isWhitespace).first?.lowercased() == "mermaid"
+        guard let language else { return false }
+        let firstToken = language.drop(while: \.isWhitespace).prefix(while: { !$0.isWhitespace })
+        guard firstToken.utf8.count == 7 else { return false }
+        let target: StaticString = "mermaid"
+        let ptr = target.utf8Start
+        var offset = 0
+        for byte in firstToken.utf8 {
+            let lower = (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z")) ? (byte | 0x20) : byte
+            if lower != ptr[offset] { return false }
+            offset += 1
+        }
+        return offset == 7
     }
 
-    private static func mermaidSources(in blocks: [Block]) -> [String] {
-        blocks.flatMap { block -> [String] in
+    private static func collectMermaidSources(in blocks: [Block], into out: inout [String]) {
+        for block in blocks {
             switch block {
-            case let .codeBlock(language, code): isMermaid(language) ? [code] : []
-            case let .blockQuote(children), let .alert(_, children): mermaidSources(in: children)
+            case let .codeBlock(language, code):
+                if isMermaid(language) { out.append(code) }
+            case let .blockQuote(children), let .alert(_, children):
+                collectMermaidSources(in: children, into: &out)
             case let .unorderedList(items), let .orderedList(_, items):
-                items.flatMap { mermaidSources(in: $0.blocks) }
-            case .heading, .paragraph, .thematicBreak, .rawHTML, .table: []
+                for item in items {
+                    collectMermaidSources(in: item.blocks, into: &out)
+                }
+            case .heading, .paragraph, .thematicBreak, .rawHTML, .table:
+                break
             }
         }
     }
