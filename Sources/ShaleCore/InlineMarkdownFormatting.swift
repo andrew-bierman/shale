@@ -191,14 +191,27 @@ public enum MarkdownFormatter {
             terminator = String(last)
             block.removeLast()
         }
-        let usesCRLF = source.contains(where: { $0 == "\r\n" })
-        let newline = terminator.isEmpty ? (usesCRLF ? "\r\n" : "\n") : terminator
+        let newline: String
+        if terminator.isEmpty {
+            newline = containsCRLF(source) ? "\r\n" : "\n"
+        } else {
+            newline = terminator
+        }
         let replacement = "```\(newline)\(block)\(newline)```\(terminator)"
         return MarkdownEdit(
             range: lineRange,
             replacement: replacement,
             caret: lineRange.location + 3 + newline.utf16.count + block.utf16.count
         )
+    }
+
+    private static func containsCRLF(_ source: String) -> Bool {
+        var sawCR = false
+        for byte in source.utf8 {
+            if byte == 0x0A && sawCR { return true }
+            sawCR = byte == 0x0D
+        }
+        return false
     }
 
     private static func toggleHeading(level: Int, in source: String, selection: NSRange) -> MarkdownEdit {
@@ -210,19 +223,21 @@ public enum MarkdownFormatter {
 
         let targetPrefix = clampedLevel > 0 ? String(repeating: "#", count: clampedLevel) + " " : ""
         let skipsBlankLines = lines.contains { !isBlank($0.content) }
-        let updated = lines.map { item -> String in
+        var updated = ""
+        updated.reserveCapacity(raw.utf8.count + lines.count * (clampedLevel + 2))
+        for item in lines {
             if skipsBlankLines && isBlank(item.content) {
-                return item.content + item.newline
+                updated.append(contentsOf: item.content)
+                updated.append(contentsOf: item.newline)
+                continue
             }
             let body = stripHeadingPrefix(item.content)
-            if clampedLevel == 0 {
-                return body + item.newline
+            if clampedLevel != 0 && !item.content.hasPrefix(targetPrefix) {
+                updated.append(targetPrefix)
             }
-            if item.content.hasPrefix(targetPrefix) {
-                return body + item.newline
-            }
-            return targetPrefix + body + item.newline
-        }.joined()
+            updated.append(contentsOf: body)
+            updated.append(contentsOf: item.newline)
+        }
 
         return MarkdownEdit(
             range: lineRange,
@@ -249,20 +264,30 @@ public enum MarkdownFormatter {
                 || hasMarker(prefix, on: $0.content, asListMarker: replacesListMarker)
         }
 
-        let updated = lines.map { item -> String in
+        var updated = ""
+        updated.reserveCapacity(raw.utf8.count + lines.count * prefix.utf8.count)
+        for item in lines {
             if skipsBlankLines && isBlank(item.content) {
-                return item.content + item.newline
+                updated.append(contentsOf: item.content)
+                updated.append(contentsOf: item.newline)
+                continue
             }
             if allPrefixed {
-                return String(item.content.dropFirst(prefix.count)) + item.newline
+                updated.append(contentsOf: item.content.dropFirst(prefix.count))
+                updated.append(contentsOf: item.newline)
+                continue
             }
             if hasMarker(prefix, on: item.content, asListMarker: replacesListMarker) {
-                return item.content + item.newline
+                updated.append(contentsOf: item.content)
+                updated.append(contentsOf: item.newline)
+                continue
             }
             // Swap an existing list marker instead of stacking a second one (`- Item` -> `- [ ] Item`).
             let existing = replacesListMarker ? listMarkerLength(item.content) : 0
-            return prefix + String(item.content.dropFirst(existing)) + item.newline
-        }.joined()
+            updated.append(prefix)
+            updated.append(contentsOf: item.content.dropFirst(existing))
+            updated.append(contentsOf: item.newline)
+        }
 
         return MarkdownEdit(
             range: lineRange,
@@ -282,21 +307,30 @@ public enum MarkdownFormatter {
             (skipsBlankLines && isBlank($0.content)) || taskPrefixLength($0.content) > 0
         }
 
-        let updated = lines.map { item -> String in
+        var updated = ""
+        updated.reserveCapacity(raw.utf8.count + lines.count * 6)
+        for item in lines {
             if skipsBlankLines && isBlank(item.content) {
-                return item.content + item.newline
+                updated.append(contentsOf: item.content)
+                updated.append(contentsOf: item.newline)
+                continue
             }
             let existing = taskPrefixLength(item.content)
             if allTasks {
-                return String(item.content.dropFirst(existing)) + item.newline
+                updated.append(contentsOf: item.content.dropFirst(existing))
+                updated.append(contentsOf: item.newline)
+                continue
             }
             if existing > 0 {
-                return item.content + item.newline
+                updated.append(contentsOf: item.content)
+                updated.append(contentsOf: item.newline)
+                continue
             }
             // A bullet or number becomes a task instead of gaining a second marker (`- [ ] - Item`).
-            let body = String(item.content.dropFirst(listMarkerLength(item.content)))
-            return "- [ ] " + body + item.newline
-        }.joined()
+            updated.append("- [ ] ")
+            updated.append(contentsOf: item.content.dropFirst(listMarkerLength(item.content)))
+            updated.append(contentsOf: item.newline)
+        }
 
         return MarkdownEdit(
             range: lineRange,
@@ -306,13 +340,28 @@ public enum MarkdownFormatter {
     }
 
     /// Length in Characters of an unchecked or checked task marker at the start of `line`, or 0.
-    private static func taskPrefixLength(_ line: String) -> Int {
-        for bullet in ["- ", "* ", "+ "] {
-            for box in ["[ ] ", "[x] ", "[X] "] where line.hasPrefix(bullet + box) {
-                return bullet.count + box.count
-            }
+    private static func taskPrefixLength(_ line: Substring) -> Int {
+        let utf8 = line.utf8
+        guard utf8.count >= 6 else { return 0 }
+        var i = utf8.startIndex
+        let b0 = utf8[i]
+        guard b0 == 0x2D || b0 == 0x2A || b0 == 0x2B else { return 0 } // '-', '*', '+'
+        utf8.formIndex(after: &i)
+        guard utf8[i] == 0x20 else { return 0 } // ' '
+        utf8.formIndex(after: &i)
+        guard utf8[i] == 0x5B else { return 0 } // '['
+        utf8.formIndex(after: &i)
+        let b3 = utf8[i]
+        guard b3 == 0x20 || b3 == 0x78 || b3 == 0x58 else { return 0 } // ' ', 'x', 'X'
+        utf8.formIndex(after: &i)
+        guard utf8[i] == 0x5D else { return 0 } // ']'
+        utf8.formIndex(after: &i)
+        guard utf8[i] == 0x20 else { return 0 } // ' '
+        utf8.formIndex(after: &i)
+        if i == utf8.endIndex || utf8[i] < 0x80 {
+            return 6
         }
-        return 0
+        return i.samePosition(in: line) != nil ? 6 : 0
     }
 
     private static func toggleNumberedList(in source: String, selection: NSRange) -> MarkdownEdit {
@@ -327,18 +376,22 @@ public enum MarkdownFormatter {
 
         var ordinal = 0
         var updated = ""
+        updated.reserveCapacity(raw.utf8.count + lines.count * 4)
         for item in lines {
             if skipsBlankLines && isBlank(item.content) {
-                updated += item.content + item.newline
+                updated.append(contentsOf: item.content)
+                updated.append(contentsOf: item.newline)
                 continue
             }
             if allNumbered {
-                updated += String(item.content.dropFirst(numberedPrefixLength(item.content))) + item.newline
+                updated.append(contentsOf: item.content.dropFirst(numberedPrefixLength(item.content)))
+                updated.append(contentsOf: item.newline)
                 continue
             }
             ordinal += 1
-            let body = String(item.content.dropFirst(listMarkerLength(item.content)))
-            updated += "\(ordinal). \(body)\(item.newline)"
+            updated.append("\(ordinal). ")
+            updated.append(contentsOf: item.content.dropFirst(listMarkerLength(item.content)))
+            updated.append(contentsOf: item.newline)
         }
 
         return MarkdownEdit(
@@ -348,29 +401,38 @@ public enum MarkdownFormatter {
         )
     }
 
-    private static func hasMarker(_ prefix: String, on line: String, asListMarker: Bool) -> Bool {
+    private static func hasMarker(_ prefix: String, on line: Substring, asListMarker: Bool) -> Bool {
         guard line.hasPrefix(prefix) else { return false }
         // `- ` also begins `- [ ] task`; that line carries a task marker, not a bullet.
         return !asListMarker || listMarkerLength(line) == prefix.count
     }
 
-    private static func isBlank(_ line: String) -> Bool {
-        line.allSatisfy { $0 == " " || $0 == "\t" }
+    private static func isBlank(_ line: Substring) -> Bool {
+        line.utf8.allSatisfy { $0 == 0x20 || $0 == 0x09 }
     }
 
     /// Character count of a task, bullet, or ordered list marker at the start of `line` (0 when absent).
-    private static func listMarkerLength(_ line: String) -> Int {
-        for bullet in ["- ", "* ", "+ "] where line.hasPrefix(bullet) {
-            let rest = line.dropFirst(bullet.count)
-            for box in ["[ ] ", "[x] ", "[X] "] where rest.hasPrefix(box) {
-                return bullet.count + box.count
+    private static func listMarkerLength(_ line: Substring) -> Int {
+        let taskLen = taskPrefixLength(line)
+        if taskLen > 0 { return taskLen }
+        let utf8 = line.utf8
+        if utf8.count >= 2 {
+            var i = utf8.startIndex
+            let b0 = utf8[i]
+            if b0 == 0x2D || b0 == 0x2A || b0 == 0x2B {
+                utf8.formIndex(after: &i)
+                if utf8[i] == 0x20 {
+                    utf8.formIndex(after: &i)
+                    if i == utf8.endIndex || utf8[i] < 0x80 || i.samePosition(in: line) != nil {
+                        return 2
+                    }
+                }
             }
-            return bullet.count
         }
         return numberedPrefixLength(line)
     }
 
-    private static func stripHeadingPrefix(_ line: String) -> String {
+    private static func stripHeadingPrefix(_ line: Substring) -> Substring {
         var idx = line.startIndex
         var hashes = 0
         while idx < line.endIndex, line[idx] == "#", hashes < 6 {
@@ -383,10 +445,10 @@ public enum MarkdownFormatter {
         while idx < line.endIndex, line[idx] == " " || line[idx] == "\t" {
             idx = line.index(after: idx)
         }
-        return String(line[idx...])
+        return line[idx...]
     }
 
-    private static func numberedPrefixLength(_ line: String) -> Int {
+    private static func numberedPrefixLength(_ line: Substring) -> Int {
         var idx = line.startIndex
         var digits = 0
         while idx < line.endIndex, line[idx].isASCII && line[idx].isNumber {
@@ -400,15 +462,22 @@ public enum MarkdownFormatter {
         return line.distance(from: line.startIndex, to: idx)
     }
 
-    private static func splitPreservingNewlines(_ text: String) -> [(content: String, newline: String)] {
-        var result: [(String, String)] = []
+    private static func splitPreservingNewlines(_ text: String) -> [(content: Substring, newline: Substring)] {
+        var result: [(Substring, Substring)] = []
         var start = text.startIndex
-        for idx in text.indices where isLineTerminator(text[idx]) {
-            result.append((String(text[start..<idx]), String(text[idx])))
-            start = text.index(after: idx)
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            if isLineTerminator(text[idx]) {
+                let next = text.index(after: idx)
+                result.append((text[start..<idx], text[idx..<next]))
+                start = next
+                idx = next
+            } else {
+                idx = text.index(after: idx)
+            }
         }
         if start < text.endIndex || result.isEmpty {
-            result.append((String(text[start...]), ""))
+            result.append((text[start...], text[text.endIndex..<text.endIndex]))
         }
         return result
     }

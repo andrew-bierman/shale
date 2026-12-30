@@ -149,14 +149,25 @@ private struct TableBlock {
     static func locate(in source: String, selection: NSRange) -> TableBlock? {
         guard source.editorRange(selection) != nil else { return nil }
         let lines = WritingSourceLine.read(source)
-        guard let lineIndex = lines.firstIndex(where: { $0.location <= selection.location && selection.location <= $0.end }),
+        guard let lineIndex = lineIndex(containing: selection.location, in: lines),
               let caretRow = TableRow(lines[lineIndex]) else { return nil }
 
+        var aboveRows: [TableRow] = []
         var start = lineIndex
-        while start > 0, TableRow(lines[start - 1]) != nil { start -= 1 }
+        while start > 0, let parsed = TableRow(lines[start - 1]) {
+            aboveRows.append(parsed)
+            start -= 1
+        }
+        var rows: [TableRow] = []
+        rows.reserveCapacity(aboveRows.count + 4)
+        rows.append(contentsOf: aboveRows.reversed())
+        rows.append(caretRow)
         var end = lineIndex + 1
-        while end < lines.count, TableRow(lines[end]) != nil { end += 1 }
-        let rows = lines[start..<end].compactMap(TableRow.init)
+        while end < lines.count, let parsed = TableRow(lines[end]) {
+            rows.append(parsed)
+            end += 1
+        }
+
         let count = caretRow.cells.count
         guard rows.count >= 2, rows.allSatisfy({ $0.cells.count == count }),
               rows[0].alignments == nil, let alignments = rows[1].delimiterAlignments,
@@ -165,6 +176,22 @@ private struct TableBlock {
         let range = NSRange(location: lines[start].location, length: lines[end - 1].end - lines[start].location)
         let endings = (start..<(end - 1)).map { lines[$0].ending }
         return TableBlock(rows: rows, alignments: alignments, activeRow: lineIndex - start, range: range, lineEndings: endings)
+    }
+
+    private static func lineIndex(containing utf16Location: Int, in lines: [WritingSourceLine]) -> Int? {
+        var low = 0
+        var high = lines.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if lines[mid].location <= utf16Location {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        let candidate = low - 1
+        guard candidate >= 0, utf16Location <= lines[candidate].end else { return nil }
+        return candidate
     }
 
     func lineEndingsWithExtraRow(at insertIndex: Int) -> [String] {
@@ -201,31 +228,52 @@ private struct TableBlock {
     ) -> (String, Int) {
         let count = alignments.count
         let widths = alignments.enumerated().map { column, alignment in
-            grid.indices.filter { $0 != 1 }.reduce(3 + alignment.count) { width, row in
-                max(width, grid[row][column].count)
+            var width = 3 + alignment.count
+            for row in grid.indices where row != 1 {
+                let cellWidth = grid[row][column].count
+                if cellWidth > width { width = cellWidth }
             }
+            return width
         }
         var formatted = ""
+        formatted.reserveCapacity(grid.count * (count * 8 + 4))
+        var formattedUTF16 = 0
         var caret = startLocation
         for (row, cells) in grid.enumerated() {
             let layout = rowMeta[row]
             formatted += layout.prefix
+            formattedUTF16 += layout.prefix.utf16.count
             for column in 0..<count {
                 let leadingSpace = layout.leading || column > 0
-                if leadingSpace { formatted += " " }
+                if leadingSpace {
+                    formatted.append(" ")
+                    formattedUTF16 += 1
+                }
                 let text = row == 1 ? alignments[column].delimiter(width: widths[column]) : cells[column]
+                let textUTF16 = text.utf16.count
                 if row == targetRow && column == targetColumn {
-                    let offset = min(caretOffsetInCell, text.utf16.count)
-                    caret = startLocation + formatted.utf16.count + offset
+                    let offset = min(caretOffsetInCell, textUTF16)
+                    caret = startLocation + formattedUTF16 + offset
                 }
                 formatted += text
+                formattedUTF16 += textUTF16
                 if column < count - 1 || layout.trailing {
-                    formatted += String(repeating: " ", count: widths[column] - text.count + 1)
-                    formatted += "|"
+                    let padCount = widths[column] - text.count + 1
+                    if padCount > 0 {
+                        formatted += String(repeating: " ", count: padCount)
+                        formattedUTF16 += padCount
+                    }
+                    formatted.append("|")
+                    formattedUTF16 += 1
                 }
             }
             formatted += layout.suffix
-            if row < lineEndings.count { formatted += lineEndings[row] }
+            formattedUTF16 += layout.suffix.utf16.count
+            if row < lineEndings.count {
+                let ending = lineEndings[row]
+                formatted += ending
+                formattedUTF16 += ending.utf16.count
+            }
         }
         return (formatted, caret)
     }
@@ -275,9 +323,19 @@ private struct TableRow {
     init?(_ line: WritingSourceLine) {
         guard !line.isFenced else { return nil }
         let text = line.text
-        let code = text.markdownCodeSpans()
-        var separators = text.indices.filter { index in
-            text[index] == "|" && !text.isMarkdownEscaped(at: index) && !code.contains(where: { $0.contains(index) })
+        guard text.utf8.contains(UInt8(ascii: "|")) else { return nil }
+        let code = text.utf8.contains(UInt8(ascii: "`")) ? text.markdownCodeSpans() : []
+        var nextSpan = 0
+        var separators: [String.Index] = []
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            if text[idx] == "|", !text.isMarkdownEscaped(at: idx) {
+                while nextSpan < code.count, code[nextSpan].upperBound <= idx { nextSpan += 1 }
+                if nextSpan >= code.count || !code[nextSpan].contains(idx) {
+                    separators.append(idx)
+                }
+            }
+            idx = text.index(after: idx)
         }
         guard !separators.isEmpty,
               let firstContent = text.firstIndex(where: { !$0.isWhitespace }),
@@ -290,15 +348,29 @@ private struct TableRow {
         guard start <= end else { return nil }
 
         var cells: [Cell] = []
+        cells.reserveCapacity(separators.count + 1)
+        var cursorIndex = text.startIndex
+        var cursorUTF16 = 0
+        func utf16Offset(of target: String.Index) -> Int {
+            cursorUTF16 += text[cursorIndex..<target].utf16.count
+            cursorIndex = target
+            return cursorUTF16
+        }
+
         var cellStart = start
-        for cellEnd in separators + [end] {
+        for cellIndex in 0...separators.count {
+            let cellEnd = cellIndex < separators.count ? separators[cellIndex] : end
             let raw = text[cellStart..<cellEnd]
             let leadingWhitespace = raw.prefix(while: { $0.isWhitespace })
             let payload = raw.dropFirst(leadingWhitespace.count)
             let trimmed = payload.trimmingCharacters(in: .whitespaces)
-            cells.append(Cell(text: trimmed,
-                              source: (line.location + text[..<cellStart].utf16.count)...(line.location + text[..<cellEnd].utf16.count),
-                              contentStart: line.location + text[..<cellStart].utf16.count + leadingWhitespace.utf16.count))
+            let startUTF16 = utf16Offset(of: cellStart)
+            let endUTF16 = utf16Offset(of: cellEnd)
+            cells.append(Cell(
+                text: trimmed,
+                source: (line.location + startUTF16)...(line.location + endUTF16),
+                contentStart: line.location + startUTF16 + leadingWhitespace.utf16.count
+            ))
             if cellEnd < end { cellStart = text.index(after: cellEnd) }
         }
         self.cells = cells
