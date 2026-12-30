@@ -321,4 +321,51 @@ struct InlineMarkdownStylingTests {
 
         #expect(allMatched)
     }
+
+    @Test("Excluded-span jumping and ASCII table delimiter fast paths preserve exact runs")
+    func excludedSpanJumpAndTableDelimiterEdgeCases() {
+        // Bold wrapping an inline code span (`**`code`**`) and long excluded code/link spans with markers inside.
+        let longCode = "`" + String(repeating: "*not_italic* [not](link) ~~no~~ ", count: 8) + "`"
+        let line = "**`wrapped`** \(longCode) [docs](https://example.com/__init__/*wild*) and *real*"
+        let runs = InlineMarkdownStyler.styleRuns(in: line, activeSelection: NSRange(location: 0, length: 0))
+
+        #expect(runs.filter { $0.kind == .inlineCode }.count == 2)
+        #expect(runs.filter { $0.kind == .bold }.count == 1)
+        #expect(runs.filter { $0.kind == .italic }.count == 1)
+        #expect(runs.contains { $0.kind == .link(url: "https://example.com/__init__/*wild*") })
+        #expect(!runs.contains { $0.kind == .strikethrough })
+
+        // Valid GFM table delimiter alignments (left, center, right, unaligned, outer-pipe-less)
+        let validTable = """
+        A | B | C | D
+        :--- | :---: | ---: | ---
+        1 | 2 | 3 | 4
+        """
+        let validRuns = InlineMarkdownStyler.styleRuns(in: validTable, activeSelection: NSRange(location: 0, length: 0))
+        #expect(validRuns.contains { $0.kind == .tableHeader })
+        #expect(validRuns.contains { $0.kind == .tableDelimiter })
+        #expect(validRuns.contains { $0.kind == .tableRow })
+
+        // Invalid delimiter rows (whitespace-only cell, colons-only cell, pipes-only) must not classify as tables.
+        for badDelim in ["|   | --- |", "| :: | --- |", "|||", "| -a- | --- |"] {
+            let candidate = "| A | B |\n\(badDelim)\n| 1 | 2 |"
+            let candidateRuns = InlineMarkdownStyler.styleRuns(
+                in: candidate,
+                activeSelection: NSRange(location: 0, length: 0)
+            )
+            #expect(!candidateRuns.contains { $0.kind == .tableDelimiter })
+        }
+
+        // EditorGeometry negative selection length & non-finite centeredOffset guards.
+        #expect(EditorGeometry.paragraphs(in: "one\ntwo", selection: NSRange(location: 1, length: -5)) == [NSRange(location: 0, length: 4)])
+        #expect(
+            EditorGeometry.centeredOffset(
+                lineMidpoint: .nan,
+                viewportHeight: 600,
+                topInset: 0,
+                bottomInset: 0,
+                contentHeight: 1200
+            ) == 0
+        )
+    }
 }

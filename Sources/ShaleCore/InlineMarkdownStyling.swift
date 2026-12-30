@@ -705,8 +705,9 @@ public enum InlineMarkdownStyler {
         if flags.canHaveLink {
             var cursor = text.startIndex
             while cursor < text.endIndex {
-                if !excludedRanges.isEmpty && isInside(cursor, ranges: excludedRanges) {
-                    cursor = text.index(after: cursor)
+                if !excludedRanges.isEmpty,
+                   let skipTo = excludedUpperBound(containing: cursor, in: excludedRanges) {
+                    cursor = skipTo
                     continue
                 }
                 if text[cursor] == "[", !text.isMarkdownEscaped(at: cursor),
@@ -759,8 +760,9 @@ public enum InlineMarkdownStyler {
         let labelStart = text.index(after: openBracket)
         var idx = labelStart
         while idx < text.endIndex {
-            if isInside(idx, ranges: excluded) {
-                idx = text.index(after: idx)
+            if !excluded.isEmpty,
+               let skipTo = excludedUpperBound(containing: idx, in: excluded) {
+                idx = skipTo
                 continue
             }
             if text[idx] == "]", !text.isMarkdownEscaped(at: idx) {
@@ -805,8 +807,8 @@ public enum InlineMarkdownStyler {
         let hasExcluded = !excluded.isEmpty
         var idx = text.startIndex
         while idx < text.endIndex {
-            if hasExcluded && isInside(idx, ranges: excluded) {
-                idx = text.index(after: idx)
+            if hasExcluded, let skipTo = excludedUpperBound(containing: idx, in: excluded) {
+                idx = skipTo
                 continue
             }
             guard text[idx] == delimiterChar else {
@@ -835,8 +837,8 @@ public enum InlineMarkdownStyler {
             var search = text.index(after: contentStart)
             var foundClose: (start: String.Index, end: String.Index)?
             while search < text.endIndex {
-                if hasExcluded && isInside(search, ranges: excluded) {
-                    search = text.index(after: search)
+                if hasExcluded, let skipTo = excludedUpperBound(containing: search, in: excluded) {
+                    search = skipTo
                     continue
                 }
                 if text[search] == delimiterChar {
@@ -877,8 +879,8 @@ public enum InlineMarkdownStyler {
         let hasExcluded = !excluded.isEmpty
         var idx = text.startIndex
         while idx < text.endIndex {
-            if hasExcluded && isInside(idx, ranges: excluded) {
-                idx = text.index(after: idx)
+            if hasExcluded, let skipTo = excludedUpperBound(containing: idx, in: excluded) {
+                idx = skipTo
                 continue
             }
             guard text[idx] == delimiter, !text.isMarkdownEscaped(at: idx) else {
@@ -916,8 +918,8 @@ public enum InlineMarkdownStyler {
             var search = next
             var foundClose: String.Index?
             while search < text.endIndex {
-                if hasExcluded && isInside(search, ranges: excluded) {
-                    search = text.index(after: search)
+                if hasExcluded, let skipTo = excludedUpperBound(containing: search, in: excluded) {
+                    search = skipTo
                     continue
                 }
                 if text[search] == delimiter, !text.isMarkdownEscaped(at: search) {
@@ -959,8 +961,14 @@ public enum InlineMarkdownStyler {
         }
     }
 
-    private static func isInside(_ index: String.Index, ranges: [Range<String.Index>]) -> Bool {
-        ranges.contains { $0.contains(index) }
+    private static func excludedUpperBound(
+        containing index: String.Index,
+        in ranges: [Range<String.Index>]
+    ) -> String.Index? {
+        for range in ranges where range.contains(index) {
+            return range.upperBound
+        }
+        return nil
     }
 
     private static func utf16Range(_ range: Range<String.Index>, in text: String, base: Int) -> NSRange {
@@ -969,10 +977,77 @@ public enum InlineMarkdownStyler {
     }
 
     private static func isTablePipeRow(_ line: String) -> Bool {
-        line.utf8.contains(UInt8(ascii: "|")) && line.contains("|")
+        // `|` (0x7C) is 7-bit ASCII and cannot appear inside multi-byte UTF-8 sequences.
+        if let hit = line.utf8.withContiguousStorageIfAvailable({ $0.contains(0x7C) }) {
+            return hit
+        }
+        return line.utf8.contains(0x7C)
     }
 
     private static func isTableDelimiterLine(_ line: String) -> Bool {
+        if let asciiResult = line.utf8.withContiguousStorageIfAvailable({ isASCIITableDelimiterLine($0) }),
+           let resolved = asciiResult {
+            return resolved
+        }
+        return isUnicodeTableDelimiterLine(line)
+    }
+
+    /// Returns `Bool` when `bytes` is pure ASCII, or `nil` if non-ASCII bytes require Unicode whitespace handling.
+    private static func isASCIITableDelimiterLine(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool? {
+        for byte in bytes where byte >= 0x80 {
+            return nil
+        }
+        var start = 0
+        var end = bytes.count
+        while start < end, bytes[start] == 0x20 || bytes[start] == 0x09 {
+            start += 1
+        }
+        while end > start, bytes[end - 1] == 0x20 || bytes[end - 1] == 0x09 {
+            end -= 1
+        }
+        guard start < end else { return false }
+
+        var sawPipe = false
+        var cellCount = 0
+        var cursor = start
+        while cursor <= end {
+            var segEnd = cursor
+            while segEnd < end, bytes[segEnd] != 0x7C {
+                segEnd += 1
+            }
+            if segEnd < end {
+                sawPipe = true
+            }
+            if cursor < segEnd {
+                var cStart = cursor
+                var cEnd = segEnd
+                while cStart < cEnd, bytes[cStart] == 0x20 || bytes[cStart] == 0x09 {
+                    cStart += 1
+                }
+                while cEnd > cStart, bytes[cEnd - 1] == 0x20 || bytes[cEnd - 1] == 0x09 {
+                    cEnd -= 1
+                }
+                guard cStart < cEnd else { return false }
+                while cStart < cEnd, bytes[cStart] == 0x3A {
+                    cStart += 1
+                }
+                while cEnd > cStart, bytes[cEnd - 1] == 0x3A {
+                    cEnd -= 1
+                }
+                guard cStart < cEnd else { return false }
+                var idx = cStart
+                while idx < cEnd {
+                    if bytes[idx] != 0x2D { return false }
+                    idx += 1
+                }
+                cellCount += 1
+            }
+            cursor = segEnd + 1
+        }
+        return sawPipe && cellCount > 0
+    }
+
+    private static func isUnicodeTableDelimiterLine(_ line: String) -> Bool {
         guard line.utf8.contains(UInt8(ascii: "|")), line.utf8.contains(UInt8(ascii: "-")) else {
             return false
         }
