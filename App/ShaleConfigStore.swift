@@ -277,7 +277,11 @@ final class ShaleConfigStore {
             titleBarStyle: d.string(forKey: ShaleSettingsKeys.titleBarStyle) ?? defaults.titleBarStyle,
             showPinButtonInToolbar: d.object(forKey: ShaleSettingsKeys.showPinButtonInToolbar) as? Bool ?? defaults.showPinButtonInToolbar,
             showSectionCollapseChevrons: d.object(forKey: ShaleSettingsKeys.showSectionCollapseChevrons) as? Bool ?? defaults.showSectionCollapseChevrons,
-            repairStreamingMarkdown: d.object(forKey: ShaleSettingsKeys.repairStreamingMarkdown) as? Bool ?? defaults.repairStreamingMarkdown
+            repairStreamingMarkdown: d.object(forKey: ShaleSettingsKeys.repairStreamingMarkdown) as? Bool ?? defaults.repairStreamingMarkdown,
+            editorAutoClosePairs: d.object(forKey: ShaleSettingsKeys.editorAutoClosePairs) as? Bool ?? defaults.editorAutoClosePairs,
+            exportTheme: d.string(forKey: ShaleSettingsKeys.exportTheme) ?? defaults.exportTheme,
+            exportIncludeTableOfContents: d.object(forKey: ShaleSettingsKeys.exportIncludeTableOfContents) as? Bool ?? defaults.exportIncludeTableOfContents,
+            exportIncludePrintStyles: d.object(forKey: ShaleSettingsKeys.exportIncludePrintStyles) as? Bool ?? defaults.exportIncludePrintStyles
         )
     }
 
@@ -327,6 +331,10 @@ final class ShaleConfigStore {
         setBool(c.showPinButtonInToolbar, forKey: ShaleSettingsKeys.showPinButtonInToolbar)
         setBool(c.showSectionCollapseChevrons, forKey: ShaleSettingsKeys.showSectionCollapseChevrons)
         setBool(c.repairStreamingMarkdown, forKey: ShaleSettingsKeys.repairStreamingMarkdown)
+        setBool(c.editorAutoClosePairs, forKey: ShaleSettingsKeys.editorAutoClosePairs)
+        setString(c.exportTheme, forKey: ShaleSettingsKeys.exportTheme)
+        setBool(c.exportIncludeTableOfContents, forKey: ShaleSettingsKeys.exportIncludeTableOfContents)
+        setBool(c.exportIncludePrintStyles, forKey: ShaleSettingsKeys.exportIncludePrintStyles)
     }
 
     private func startWatching() {

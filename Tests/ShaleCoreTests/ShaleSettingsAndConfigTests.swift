@@ -1,0 +1,92 @@
+import Foundation
+import SwiftUI
+import Testing
+@testable import ShaleCore
+
+@Suite("ShaleSettings, Expanded ShaleConfig, and Glass Accessibility")
+struct ShaleSettingsAndConfigTests {
+    @Test("New editor and export config options default, round-trip, and decode leniently")
+    func newEditorAndExportConfigOptions() throws {
+        let defaults = ShaleConfig.defaultConfig
+        #expect(defaults.editorAutoClosePairs == true)
+        #expect(defaults.exportTheme == "System")
+        #expect(defaults.exportIncludeTableOfContents == false)
+        #expect(defaults.exportIncludePrintStyles == true)
+        #expect(defaults.validate().isEmpty)
+
+        var custom = defaults
+        custom.editorAutoClosePairs = false
+        custom.exportTheme = "Sepia"
+        custom.exportIncludeTableOfContents = true
+        custom.exportIncludePrintStyles = false
+
+        let encoded = try custom.encodedJSON()
+        let decoded = try ShaleConfig.decode(encoded)
+        #expect(decoded == custom)
+        #expect(decoded.validate().isEmpty)
+
+        // Partial legacy JSON missing the new keys falls back cleanly to defaults.
+        let legacyJSON = Data(#"{"theme":"Nord","fontSize":16}"#.utf8)
+        let fromLegacy = try ShaleConfig.decode(legacyJSON)
+        #expect(fromLegacy.theme == "Nord")
+        #expect(fromLegacy.editorAutoClosePairs == defaults.editorAutoClosePairs)
+        #expect(fromLegacy.exportTheme == defaults.exportTheme)
+        #expect(fromLegacy.exportIncludeTableOfContents == defaults.exportIncludeTableOfContents)
+        #expect(fromLegacy.exportIncludePrintStyles == defaults.exportIncludePrintStyles)
+
+        // Wrong JSON types fall back individually without dropping valid keys.
+        let wrongTypes = Data(#"{"exportTheme":42,"editorAutoClosePairs":"yes","exportIncludeTableOfContents":true}"#.utf8)
+        let recovered = try ShaleConfig.decode(wrongTypes)
+        #expect(recovered.exportTheme == "System")
+        #expect(recovered.editorAutoClosePairs == true)
+        #expect(recovered.exportIncludeTableOfContents == true)
+    }
+
+    @Test("Invalid exportTheme is reported by validate() and reset by sanitized()")
+    func exportThemeValidationAndSanitization() {
+        var config = ShaleConfig()
+        config.exportTheme = "Neon"
+
+        let issues = config.validate()
+        #expect(issues.map(\.key) == ["exportTheme"])
+
+        let sanitized = config.sanitized()
+        #expect(sanitized.exportTheme == "System")
+        #expect(sanitized.validate().isEmpty)
+
+        for allowed in ShaleConfig.allowedExportThemes {
+            config.exportTheme = allowed
+            #expect(config.validate().isEmpty, "Expected \(allowed) to be valid")
+        }
+    }
+
+    @Test("ShaleGlassFallbackStyle adapts opacity and borders across Reduce Transparency and color schemes")
+    func glassFallbackAccessibilityTokens() {
+        let reducedDarkTinted = ShaleGlassFallbackStyle.resolve(
+            reduceTransparency: true,
+            colorScheme: .dark,
+            hasTint: true
+        )
+        #expect(reducedDarkTinted.usesOpaqueBackground)
+        #expect(reducedDarkTinted.tintOpacity == 0.20)
+        #expect(reducedDarkTinted.borderOpacity == 0.20)
+
+        let reducedLightUntinted = ShaleGlassFallbackStyle.resolve(
+            reduceTransparency: true,
+            colorScheme: .light,
+            hasTint: false
+        )
+        #expect(reducedLightUntinted.usesOpaqueBackground)
+        #expect(reducedLightUntinted.tintOpacity == 0)
+        #expect(reducedLightUntinted.borderOpacity == 0.14)
+
+        let translucentTinted = ShaleGlassFallbackStyle.resolve(
+            reduceTransparency: false,
+            colorScheme: .dark,
+            hasTint: true
+        )
+        #expect(!translucentTinted.usesOpaqueBackground)
+        #expect(translucentTinted.tintOpacity == 0.14)
+        #expect(translucentTinted.borderOpacity == 0)
+    }
+}

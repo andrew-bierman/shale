@@ -55,6 +55,9 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public static let allowedTitleBarStyles: [String] = [
         "Soft Blur", "Frosted Blur", "Solid", "Transparent"
     ]
+    public static let allowedExportThemes: [String] = [
+        "System", "Light", "Dark", "Sepia"
+    ]
 
     /// Shared immutable default configuration instance.
     public static let defaultConfig = ShaleConfig()
@@ -68,6 +71,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     private static let allowedVibrancyMaterialSet = Set(allowedVibrancyMaterials)
     private static let allowedExternalReloadBehaviorSet = Set(allowedExternalReloadBehaviors)
     private static let allowedTitleBarStyleSet = Set(allowedTitleBarStyles)
+    private static let allowedExportThemeSet = Set(allowedExportThemes)
 
     private static let sharedDecoder = Mutex(JSONDecoder())
     private static let sharedEncoder: Mutex<JSONEncoder> = {
@@ -115,6 +119,10 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public var showPinButtonInToolbar: Bool
     public var showSectionCollapseChevrons: Bool
     public var repairStreamingMarkdown: Bool
+    public var editorAutoClosePairs: Bool
+    public var exportTheme: String
+    public var exportIncludeTableOfContents: Bool
+    public var exportIncludePrintStyles: Bool
 
     public init(
         defaultViewMode: String = "Split",
@@ -141,7 +149,11 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         titleBarStyle: String = TitleBarStyle.softBlur.rawValue,
         showPinButtonInToolbar: Bool = true,
         showSectionCollapseChevrons: Bool = true,
-        repairStreamingMarkdown: Bool = true
+        repairStreamingMarkdown: Bool = true,
+        editorAutoClosePairs: Bool = true,
+        exportTheme: String = "System",
+        exportIncludeTableOfContents: Bool = false,
+        exportIncludePrintStyles: Bool = true
     ) {
         self.defaultViewMode = defaultViewMode
         self.toolbarModeStyle = toolbarModeStyle
@@ -168,6 +180,10 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         self.showPinButtonInToolbar = showPinButtonInToolbar
         self.showSectionCollapseChevrons = showSectionCollapseChevrons
         self.repairStreamingMarkdown = repairStreamingMarkdown
+        self.editorAutoClosePairs = editorAutoClosePairs
+        self.exportTheme = exportTheme
+        self.exportIncludeTableOfContents = exportIncludeTableOfContents
+        self.exportIncludePrintStyles = exportIncludePrintStyles
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -196,6 +212,10 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         case showPinButtonInToolbar
         case showSectionCollapseChevrons
         case repairStreamingMarkdown
+        case editorAutoClosePairs
+        case exportTheme
+        case exportIncludeTableOfContents
+        case exportIncludePrintStyles
     }
 
     public init(from decoder: Decoder) throws {
@@ -226,6 +246,10 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         showPinButtonInToolbar = c.decodeLenient(.showPinButtonInToolbar, fallback: d.showPinButtonInToolbar)
         showSectionCollapseChevrons = c.decodeLenient(.showSectionCollapseChevrons, fallback: d.showSectionCollapseChevrons)
         repairStreamingMarkdown = c.decodeLenient(.repairStreamingMarkdown, fallback: d.repairStreamingMarkdown)
+        editorAutoClosePairs = c.decodeLenient(.editorAutoClosePairs, fallback: d.editorAutoClosePairs)
+        exportTheme = c.decodeLenient(.exportTheme, fallback: d.exportTheme)
+        exportIncludeTableOfContents = c.decodeLenient(.exportIncludeTableOfContents, fallback: d.exportIncludeTableOfContents)
+        exportIncludePrintStyles = c.decodeLenient(.exportIncludePrintStyles, fallback: d.exportIncludePrintStyles)
     }
 
     public static func decode(_ data: Data) throws -> ShaleConfig {
@@ -283,6 +307,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         copy.vibrancyMaterial = Self.sanitizeEnum(vibrancyMaterial, allowed: Self.allowedVibrancyMaterialSet, fallback: defaults.vibrancyMaterial)
         copy.externalReloadBehavior = Self.sanitizeEnum(externalReloadBehavior, allowed: Self.allowedExternalReloadBehaviorSet, fallback: defaults.externalReloadBehavior)
         copy.titleBarStyle = Self.sanitizeEnum(titleBarStyle, allowed: Self.allowedTitleBarStyleSet, fallback: defaults.titleBarStyle)
+        copy.exportTheme = Self.sanitizeEnum(exportTheme, allowed: Self.allowedExportThemeSet, fallback: defaults.exportTheme)
 
         copy.fontSize = Self.sanitizeNumber(fontSize, range: Self.fontSizeRange, fallback: defaults.fontSize)
         copy.contentPadding = Self.sanitizeNumber(contentPadding, range: Self.contentPaddingRange, fallback: defaults.contentPadding)
@@ -319,7 +344,8 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
             StringEnumRule(key: "previewStyle", value: previewStyle, allowed: Self.allowedPreviewStyles, allowedSet: Self.allowedPreviewStyleSet),
             StringEnumRule(key: "vibrancyMaterial", value: vibrancyMaterial, allowed: Self.allowedVibrancyMaterials, allowedSet: Self.allowedVibrancyMaterialSet),
             StringEnumRule(key: "externalReloadBehavior", value: externalReloadBehavior, allowed: Self.allowedExternalReloadBehaviors, allowedSet: Self.allowedExternalReloadBehaviorSet),
-            StringEnumRule(key: "titleBarStyle", value: titleBarStyle, allowed: Self.allowedTitleBarStyles, allowedSet: Self.allowedTitleBarStyleSet)
+            StringEnumRule(key: "titleBarStyle", value: titleBarStyle, allowed: Self.allowedTitleBarStyles, allowedSet: Self.allowedTitleBarStyleSet),
+            StringEnumRule(key: "exportTheme", value: exportTheme, allowed: Self.allowedExportThemes, allowedSet: Self.allowedExportThemeSet)
         ]
     }
 
