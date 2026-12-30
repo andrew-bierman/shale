@@ -82,6 +82,47 @@ public enum FoldTechnique: String, CaseIterable, Equatable, Sendable {
     case reservedRegions
 }
 
+/// Multitasking and window-width classification for iPadOS Stage Manager, Split View, Slide Over,
+/// iPhone Duo, and desktop windows.
+public enum WindowPresentationTier: String, CaseIterable, Equatable, Sendable {
+    /// Compact horizontal size class (iPhone portrait/landscape) or invalid/unmeasured width.
+    case compact
+    /// Regular size class narrower than `minimumSplitWidth` (e.g. 1/3 iPad Split View or slim Stage Manager window).
+    case narrowMultitasking
+    /// Regular size class wide enough for two workspace panes (`500..<700`), with transient outline sidebar.
+    case stageManagerSplit
+    /// Regular workspace (`700..<1100`) supporting sidebar + detail or comfortable two-pane split.
+    case regularWorkspace
+    /// Wide desktop / iPad Pro landscape (`>= 1100`) supporting three simultaneous columns (sidebar + editor + preview).
+    case expandedWorkspace
+}
+
+/// Deterministic column and pane width allocation for adaptive iPadOS Stage Manager / Split View and desktop windows.
+public struct SplitWorkspaceAllocation: Equatable, Sendable {
+    public let tier: WindowPresentationTier
+    public let showsSidebar: Bool
+    public let sidebarWidth: CGFloat
+    public let paneCount: Int
+    public let primaryPaneWidth: CGFloat
+    public let secondaryPaneWidth: CGFloat
+
+    public init(
+        tier: WindowPresentationTier,
+        showsSidebar: Bool,
+        sidebarWidth: CGFloat,
+        paneCount: Int,
+        primaryPaneWidth: CGFloat,
+        secondaryPaneWidth: CGFloat
+    ) {
+        self.tier = tier
+        self.showsSidebar = showsSidebar
+        self.sidebarWidth = sidebarWidth
+        self.paneCount = paneCount
+        self.primaryPaneWidth = primaryPaneWidth
+        self.secondaryPaneWidth = secondaryPaneWidth
+    }
+}
+
 /// Pure, width- and size-class-driven layout choices shared by app views and tests.
 public enum LayoutPolicy {
     /// Smallest offered width that can show two workspace panes (editor and preview) side by side.
@@ -96,6 +137,15 @@ public enum LayoutPolicy {
     /// Smallest container width that keeps the outline sidebar beside a usable detail column:
     /// the sidebar's ideal width plus a comfortable single-pane measure.
     public static let minimumSidebarWorkspaceWidth: CGFloat = 700
+
+    /// Smallest container width that comfortably fits the outline sidebar alongside both editor and preview panes.
+    public static let minimumThreeColumnWorkspaceWidth: CGFloat = 1_100
+
+    /// Ideal width reserved for the persistent outline sidebar when shown beside detail panes.
+    public static let idealSidebarWidth: CGFloat = 240
+
+    /// Minimum readable width for an individual workspace pane when allocating sidebar + split columns.
+    public static let minimumReadablePaneWidth: CGFloat = 320
 
     /// Whether the outline sidebar can sit beside the detail without crushing it.
     ///
@@ -209,5 +259,172 @@ public enum LayoutPolicy {
                 usesAccessibilityTextSizes: usesAccessibilityTextSizes
             )
         )
+    }
+
+    /// Classifies a layout proposal into its iPadOS Stage Manager / Split View / desktop presentation tier.
+    public static func windowTier(for proposal: LayoutProposal) -> WindowPresentationTier {
+        guard proposal.horizontalSizeClass == .regular,
+              proposal.width.isFinite,
+              proposal.width > 0 else {
+            return .compact
+        }
+        if proposal.width < minimumSplitWidth {
+            return .narrowMultitasking
+        }
+        if proposal.width < minimumSidebarWorkspaceWidth {
+            return .stageManagerSplit
+        }
+        if proposal.width < minimumThreeColumnWorkspaceWidth {
+            return .regularWorkspace
+        }
+        return .expandedWorkspace
+    }
+
+    /// Whether the container can show the outline sidebar alongside both editor and preview panes simultaneously.
+    ///
+    /// Accessibility Dynamic Type categories keep workspace panes wider by shedding simultaneous three-column density.
+    public static func showsThreeColumnWorkspace(for proposal: LayoutProposal) -> Bool {
+        proposal.horizontalSizeClass == .regular
+            && !proposal.usesAccessibilityTextSizes
+            && proposal.width.isFinite
+            && proposal.width >= minimumThreeColumnWorkspaceWidth
+    }
+
+    /// Allocates sidebar and workspace pane widths across iPadOS Split View, Stage Manager, iPhone Duo, and desktop windows.
+    ///
+    /// When a window is too narrow for three columns, the persistent outline sidebar yields before the user's
+    /// requested two-pane editor/preview split so neither content column drops below a readable measure.
+    public static func splitWorkspaceAllocation(
+        for proposal: LayoutProposal,
+        prefersSidebar: Bool = true,
+        prefersSplitPanes: Bool = true,
+        dividerWidth: CGFloat = 1
+    ) -> SplitWorkspaceAllocation {
+        let tier = windowTier(for: proposal)
+        let totalWidth = (proposal.width.isFinite && proposal.width > 0) ? proposal.width : 0
+        let safeDivider = (dividerWidth.isFinite && dividerWidth >= 0) ? dividerWidth : 1
+
+        switch tier {
+        case .compact, .narrowMultitasking:
+            return SplitWorkspaceAllocation(
+                tier: tier,
+                showsSidebar: false,
+                sidebarWidth: 0,
+                paneCount: 1,
+                primaryPaneWidth: totalWidth,
+                secondaryPaneWidth: 0
+            )
+
+        case .stageManagerSplit, .regularWorkspace, .expandedWorkspace:
+            let minPaneWidth: CGFloat = proposal.usesAccessibilityTextSizes
+                ? round(minimumReadablePaneWidth * 1.35)
+                : minimumReadablePaneWidth
+
+            if prefersSidebar && prefersSplitPanes {
+                let threeColumnAvailable = totalWidth - idealSidebarWidth - safeDivider * 2
+                if showsThreeColumnWorkspace(for: proposal), threeColumnAvailable >= minPaneWidth * 2 {
+                    let primary = floor(threeColumnAvailable / 2)
+                    let secondary = max(0, threeColumnAvailable - primary)
+                    return SplitWorkspaceAllocation(
+                        tier: tier,
+                        showsSidebar: true,
+                        sidebarWidth: idealSidebarWidth,
+                        paneCount: 2,
+                        primaryPaneWidth: primary,
+                        secondaryPaneWidth: secondary
+                    )
+                }
+
+                // Yield persistent sidebar so the two requested split panes remain readable,
+                // unless accessibility text sizes make two panes narrower than `minPaneWidth`.
+                let twoPaneAvailable = totalWidth - safeDivider
+                if !proposal.usesAccessibilityTextSizes || twoPaneAvailable >= minPaneWidth * 2 {
+                    let primary = floor(max(0, twoPaneAvailable) / 2)
+                    let secondary = max(0, twoPaneAvailable - primary)
+                    return SplitWorkspaceAllocation(
+                        tier: tier,
+                        showsSidebar: false,
+                        sidebarWidth: 0,
+                        paneCount: 2,
+                        primaryPaneWidth: primary,
+                        secondaryPaneWidth: secondary
+                    )
+                }
+
+                // Accessibility text sizes in a mid-sized window: keep single wide content column
+                // (with sidebar only if `totalWidth` comfortably exceeds sidebar + `minPaneWidth`).
+                let withSidebar = totalWidth - idealSidebarWidth - safeDivider
+                if showsSidebarAlongsideDetail(containerWidth: totalWidth, horizontalSizeClass: proposal.horizontalSizeClass),
+                   withSidebar >= minPaneWidth {
+                    return SplitWorkspaceAllocation(
+                        tier: tier,
+                        showsSidebar: true,
+                        sidebarWidth: idealSidebarWidth,
+                        paneCount: 1,
+                        primaryPaneWidth: withSidebar,
+                        secondaryPaneWidth: 0
+                    )
+                }
+                return SplitWorkspaceAllocation(
+                    tier: tier,
+                    showsSidebar: false,
+                    sidebarWidth: 0,
+                    paneCount: 1,
+                    primaryPaneWidth: totalWidth,
+                    secondaryPaneWidth: 0
+                )
+            }
+
+            if prefersSplitPanes {
+                let twoPaneAvailable = totalWidth - safeDivider
+                if !proposal.usesAccessibilityTextSizes || twoPaneAvailable >= minPaneWidth * 2 {
+                    let primary = floor(max(0, twoPaneAvailable) / 2)
+                    let secondary = max(0, twoPaneAvailable - primary)
+                    return SplitWorkspaceAllocation(
+                        tier: tier,
+                        showsSidebar: false,
+                        sidebarWidth: 0,
+                        paneCount: 2,
+                        primaryPaneWidth: primary,
+                        secondaryPaneWidth: secondary
+                    )
+                }
+                return SplitWorkspaceAllocation(
+                    tier: tier,
+                    showsSidebar: false,
+                    sidebarWidth: 0,
+                    paneCount: 1,
+                    primaryPaneWidth: totalWidth,
+                    secondaryPaneWidth: 0
+                )
+            }
+
+            if prefersSidebar,
+               showsSidebarAlongsideDetail(
+                   containerWidth: totalWidth,
+                   horizontalSizeClass: proposal.horizontalSizeClass
+               ) {
+                let detail = max(0, totalWidth - idealSidebarWidth - safeDivider)
+                if detail >= minPaneWidth {
+                    return SplitWorkspaceAllocation(
+                        tier: tier,
+                        showsSidebar: true,
+                        sidebarWidth: idealSidebarWidth,
+                        paneCount: 1,
+                        primaryPaneWidth: detail,
+                        secondaryPaneWidth: 0
+                    )
+                }
+            }
+
+            return SplitWorkspaceAllocation(
+                tier: tier,
+                showsSidebar: false,
+                sidebarWidth: 0,
+                paneCount: 1,
+                primaryPaneWidth: totalWidth,
+                secondaryPaneWidth: 0
+            )
+        }
     }
 }
