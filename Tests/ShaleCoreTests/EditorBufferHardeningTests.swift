@@ -253,6 +253,16 @@ struct EditorBufferHardeningTests {
         #expect(source.markdownCodeSpans().map { String(source[$0]) } == ["`a`", "``c``"])
         #expect("".markdownCodeSpans().isEmpty)
         #expect("```".markdownCodeSpans().isEmpty)
+        #expect("Plain paragraph without any backticks or escapes".markdownCodeSpans().isEmpty)
+
+        // O(1) editorRange handles ZWJ emoji, combining marks, CRLF, and large buffers identically.
+        let zwj = "a👩‍👩‍👧‍👦b\r\nc"
+        #expect(zwj.editorRange(NSRange(location: 0, length: 1)) != nil)
+        #expect(zwj.editorRange(NSRange(location: 1, length: 11)) != nil) // full ZWJ cluster
+        #expect(zwj.editorRange(NSRange(location: 3, length: 0)) == nil)  // mid-ZWJ cluster
+        let large = String(repeating: "line of markdown text\r\n", count: 500)
+        #expect(large.editorRange(NSRange(location: large.utf16.count - 2, length: 2)) != nil)
+        #expect(large.editorRange(NSRange(location: large.utf16.count - 1, length: 0)) == nil)
     }
 
     // MARK: - MarkdownEdit

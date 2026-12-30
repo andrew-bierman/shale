@@ -153,4 +153,20 @@ struct MarkdownStreamRepairTests {
             }
         }
     }
+
+    @Test("Fast-path UTF-8 prefilters skip delimiter-free trailing lines and single-dollar currency prose")
+    func fastPathPrefiltersPreservePlainAndCurrencyText() {
+        let samples = [
+            "Total cost is $42.50 today and $19.99 tomorrow.",
+            "Line one **closed**\nPlain trailing line without inline openers",
+            "Trailing CRLF plain prose\r",
+            "Unicode café 🚀 日本語 with ) and ] but no openers",
+            "> Quoted plain text without markers",
+            "- [x] Finished plain task item"
+        ]
+        for sample in samples {
+            #expect(MarkdownStreamRepair.repair(sample) == sample)
+        }
+        #expect(MarkdownStreamRepair.repair("Price $5 then\n$$\nx^2 + y^2") == "Price $5 then\n$$\nx^2 + y^2\n$$")
+    }
 }
