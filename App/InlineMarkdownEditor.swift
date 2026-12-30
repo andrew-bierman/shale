@@ -60,6 +60,24 @@ final class InlineEditorAccess {
         #endif
     }
 
+    func foldHeadingLevel(_ level: Int) {
+        #if os(macOS)
+        view?.foldHeadingLevel(level)
+        #endif
+    }
+
+    func unfoldHeadingLevel(_ level: Int) {
+        #if os(macOS)
+        view?.unfoldHeadingLevel(level)
+        #endif
+    }
+
+    func foldFrontmatterAndCallouts() {
+        #if os(macOS)
+        view?.foldFrontmatterAndCallouts()
+        #endif
+    }
+
     func unfoldAll() {
         #if os(macOS)
         view?.unfoldAll()
@@ -459,21 +477,53 @@ final class InlineMacTextView: NSTextView {
     }
 
     func toggleFoldAtSelection() {
-        guard let region = EditorFolding.region(containing: selectedRange().location, in: string) else { return }
-        if foldedStartLines.contains(region.startLine) {
-            foldedStartLines.remove(region.startLine)
-        } else {
-            foldedStartLines.insert(region.startLine)
+        let updated = EditorFolding.toggleFold(at: selectedRange().location, in: string, folded: foldedStartLines)
+        guard updated != foldedStartLines else { return }
+        foldedStartLines = updated
+        let visible = EditorFolding.visibleOffset(for: selectedRange().location, in: string, folded: foldedStartLines)
+        if visible != selectedRange().location {
+            setSelectedRange(NSRange(location: visible, length: 0))
         }
         applyInlineStyling(force: true)
     }
 
     func foldAllCodeBlocks() {
-        for region in EditorFolding.regions(in: string) {
-            if case .codeFence = region.kind {
-                foldedStartLines.insert(region.startLine)
-            }
+        let lines = EditorFolding.codeFenceStartLines(in: string)
+        guard !lines.isEmpty else { return }
+        foldedStartLines.formUnion(lines)
+        applyInlineStyling(force: true)
+    }
+
+    func foldHeadingLevel(_ level: Int) {
+        let updated = EditorFolding.foldHeadingLevel(level, in: string, folded: foldedStartLines)
+        guard updated != foldedStartLines else { return }
+        foldedStartLines = updated
+        applyInlineStyling(force: true)
+    }
+
+    func unfoldHeadingLevel(_ level: Int) {
+        let updated = EditorFolding.unfoldHeadingLevel(level, in: string, folded: foldedStartLines)
+        guard updated != foldedStartLines else { return }
+        foldedStartLines = updated
+        applyInlineStyling(force: true)
+    }
+
+    func foldFrontmatterAndCallouts() {
+        var targets = EditorFolding.calloutStartLines(in: string)
+        if let frontmatterLine = EditorFolding.frontmatterStartLine(in: string) {
+            targets.insert(frontmatterLine)
         }
+        guard !targets.isEmpty else { return }
+        foldedStartLines.formUnion(targets)
+        applyInlineStyling(force: true)
+    }
+
+    func serializedFoldState() -> String {
+        EditorFolding.serializeFoldedLines(foldedStartLines)
+    }
+
+    func restoreFoldState(_ encoded: String) {
+        foldedStartLines = EditorFolding.deserializeFoldedLines(encoded, validIn: string)
         applyInlineStyling(force: true)
     }
 
@@ -633,10 +683,7 @@ final class InlineMacTextView: NSTextView {
     }
 
     private func isRangeFolded(_ range: NSRange, in source: String) -> Bool {
-        guard !foldedStartLines.isEmpty else { return false }
-        return EditorFolding.regions(in: source).contains { region in
-            foldedStartLines.contains(region.startLine) && NSIntersectionRange(region.bodyRange, range).length > 0
-        }
+        EditorFolding.isRangeFolded(range, in: source, folded: foldedStartLines)
     }
 
     private func scheduleCodeFenceHighlighting(for source: String) {
@@ -650,11 +697,7 @@ final class InlineMacTextView: NSTextView {
             guard !Task.isCancelled, !results.isEmpty,
                   let self, self.string == source, !self.hasMarkedText(),
                   let storage = self.textStorage else { return }
-            let foldedBodyRanges: [NSRange] = self.foldedStartLines.isEmpty
-                ? []
-                : EditorFolding.regions(in: source).compactMap {
-                    self.foldedStartLines.contains($0.startLine) ? $0.bodyRange : nil
-                }
+            let foldedBodyRanges = EditorFolding.foldedBodyRanges(in: source, folded: self.foldedStartLines)
             self.isApplyingStyling = true
             defer { self.isApplyingStyling = false }
             storage.beginEditing()

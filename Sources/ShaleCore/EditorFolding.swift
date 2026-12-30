@@ -1,10 +1,12 @@
 import Foundation
 
-/// A foldable heading section or fenced code block in raw Markdown.
+/// A foldable heading section, fenced code block, callout, or frontmatter block in raw Markdown.
 public struct FoldableRegion: Identifiable, Equatable, Sendable {
-    public enum Kind: Equatable, Sendable {
+    public enum Kind: Equatable, Hashable, Sendable {
         case heading(level: Int)
         case codeFence(language: String?)
+        case callout(kind: AlertKind)
+        case frontmatter
     }
 
     public var id: String { "line-\(startLine)" }
@@ -35,7 +37,18 @@ public struct FoldableRegion: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Computes non-destructive heading and fenced code-block fold regions for Markdown source.
+/// Portable serialized representation of folded 1-based start lines.
+public struct FoldStateSnapshot: Codable, Equatable, Sendable {
+    public let version: Int
+    public let startLines: [Int]
+
+    public init(version: Int = 1, startLines: [Int]) {
+        self.version = version
+        self.startLines = Array(Set(startLines.filter { $0 > 0 })).sorted()
+    }
+}
+
+/// Computes non-destructive heading, code-block, callout, and frontmatter fold regions for Markdown source.
 public enum EditorFolding {
     private final class CachedRegions: NSObject {
         let regions: [FoldableRegion]
@@ -55,10 +68,14 @@ public enum EditorFolding {
 
     private static let sharedCache = CacheBox()
 
-    /// Fast zero-allocation UTF-8 prefilter: foldable regions only start with `#`, `` ` ``, or `~`.
+    /// Fast zero-allocation UTF-8 prefilter: foldable regions only start with
+    /// `#`, `` ` ``, `~`, `>`, or a leading `---` YAML frontmatter delimiter.
     private static func containsFoldableStarter(_ markdown: String) -> Bool {
+        if markdown.hasPrefix("---") || markdown.hasPrefix("\u{FEFF}---") {
+            return true
+        }
         for byte in markdown.utf8 {
-            if byte == 0x23 || byte == 0x60 || byte == 0x7E {
+            if byte == 0x23 || byte == 0x60 || byte == 0x7E || byte == 0x3E {
                 return true
             }
         }
@@ -89,9 +106,26 @@ public enum EditorFolding {
         var fenceLanguage: String?
         var comment = HTMLCommentBlock()
 
-        for idx in lines.indices {
+        var idx = 0
+        if let frontmatterEnd = parseFrontmatterEndIndex(in: lines) {
+            regions.append(
+                FoldableRegion(
+                    kind: .frontmatter,
+                    startLine: 1,
+                    endLine: frontmatterEnd + 1,
+                    headerRange: lines[0].range,
+                    bodyRange: makeBodyRange(lines: lines, headerIndex: 0, endIndex: frontmatterEnd)
+                )
+            )
+            idx = frontmatterEnd + 1
+        }
+
+        while idx < lines.count {
             let lineText = lines[idx].text
-            if activeFence == nil, comment.consume(lineText) { continue }
+            if activeFence == nil, comment.consume(lineText) {
+                idx += 1
+                continue
+            }
 
             var leadingSpaces = 0
             var hasLeadingTab = false
@@ -134,6 +168,7 @@ public enum EditorFolding {
                         activeFenceLength = 0
                         fenceLanguage = nil
                     }
+                    idx += 1
                     continue
                 } else {
                     activeFence = fence.char
@@ -141,16 +176,38 @@ public enum EditorFolding {
                     fenceStartIndex = idx
                     let lang = trimWhitespaceAndNewlines(fence.info)
                     fenceLanguage = lang.isEmpty ? nil : String(lang)
+                    idx += 1
                     continue
                 }
             }
 
             if activeFence != nil {
+                idx += 1
                 continue
             }
 
-            // Four columns of indentation make an indented code block, not a heading.
+            // Four columns of indentation make an indented code block, not a heading or callout.
             let isIndentedCode = hasLeadingTab || leadingSpaces > 3
+            if !isIndentedCode, let alertKind = parseCalloutKind(trimmedLeading) {
+                var calloutEnd = idx
+                while calloutEnd + 1 < lines.count, isBlockquoteLine(lines[calloutEnd + 1].text) {
+                    calloutEnd += 1
+                }
+                if calloutEnd > idx {
+                    regions.append(
+                        FoldableRegion(
+                            kind: .callout(kind: alertKind),
+                            startLine: idx + 1,
+                            endLine: calloutEnd + 1,
+                            headerRange: lines[idx].range,
+                            bodyRange: makeBodyRange(lines: lines, headerIndex: idx, endIndex: calloutEnd)
+                        )
+                    )
+                }
+                idx = calloutEnd + 1
+                continue
+            }
+
             if !isIndentedCode, let level = parseATXHeadingLevel(trimmedLeading) {
                 while let top = openHeadings.last, top.level >= level {
                     openHeadings.removeLast()
@@ -165,6 +222,7 @@ public enum EditorFolding {
                 }
                 openHeadings.append((level: level, lineIndex: idx))
             }
+            idx += 1
         }
 
         let lastIndex = lines.count - 1
@@ -182,7 +240,8 @@ public enum EditorFolding {
         return regions.sorted { $0.startLine < $1.startLine }
     }
 
-    /// Returns the innermost foldable region containing `utf16Offset`, preferring code fences over enclosing headings.
+    /// Returns the innermost foldable region containing `utf16Offset`, preferring leaf blocks
+    /// (code fences, callouts, frontmatter) over enclosing headings.
     public static func region(containing utf16Offset: Int, in markdown: String) -> FoldableRegion? {
         guard utf16Offset >= 0 else { return nil }
         var best: FoldableRegion?
@@ -202,16 +261,308 @@ public enum EditorFolding {
         return best
     }
 
-    private static func isPreferredRegion(_ lhs: FoldableRegion, over rhs: FoldableRegion) -> Bool {
-        switch (lhs.kind, rhs.kind) {
-        case (.codeFence, .heading): return true
-        case (.heading, .codeFence): return false
-        default:
-            if lhs.bodyRange.length != rhs.bodyRange.length {
-                return lhs.bodyRange.length < rhs.bodyRange.length
+    /// Returns all foldable regions enclosing `utf16Offset`, ordered from outermost to innermost.
+    public static func regions(containing utf16Offset: Int, in markdown: String) -> [FoldableRegion] {
+        guard utf16Offset >= 0 else { return [] }
+        var matches: [FoldableRegion] = []
+        for candidate in regions(in: markdown) {
+            let start = candidate.headerRange.location
+            if start > utf16Offset { break }
+            let end = NSMaxRange(candidate.bodyRange)
+            if utf16Offset <= end {
+                matches.append(candidate)
             }
-            return lhs.startLine > rhs.startLine
         }
+        return matches.sorted { lhs, rhs in
+            if lhs.startLine != rhs.startLine { return lhs.startLine < rhs.startLine }
+            return lhs.bodyRange.length > rhs.bodyRange.length
+        }
+    }
+
+    /// Returns 1-based start lines for all foldable headings at `level` (1...6).
+    public static func headingStartLines(in markdown: String, atLevel level: Int) -> Set<Int> {
+        guard (1...6).contains(level) else { return [] }
+        var result: Set<Int> = []
+        for region in regions(in: markdown) {
+            if case .heading(let regionLevel) = region.kind, regionLevel == level {
+                result.insert(region.startLine)
+            }
+        }
+        return result
+    }
+
+    /// Returns 1-based start lines for all foldable headings with `level >= minLevel`.
+    public static func headingStartLines(in markdown: String, minLevel: Int) -> Set<Int> {
+        let clamped = max(1, min(6, minLevel))
+        var result: Set<Int> = []
+        for region in regions(in: markdown) {
+            if case .heading(let regionLevel) = region.kind, regionLevel >= clamped {
+                result.insert(region.startLine)
+            }
+        }
+        return result
+    }
+
+    /// Returns 1-based start lines for all foldable fenced code blocks.
+    public static func codeFenceStartLines(in markdown: String) -> Set<Int> {
+        var result: Set<Int> = []
+        for region in regions(in: markdown) {
+            if case .codeFence = region.kind {
+                result.insert(region.startLine)
+            }
+        }
+        return result
+    }
+
+    /// Returns 1-based start lines for all foldable GitHub callouts.
+    public static func calloutStartLines(in markdown: String) -> Set<Int> {
+        var result: Set<Int> = []
+        for region in regions(in: markdown) {
+            if case .callout = region.kind {
+                result.insert(region.startLine)
+            }
+        }
+        return result
+    }
+
+    /// Returns the 1-based start line (`1`) of foldable YAML frontmatter when present.
+    public static func frontmatterStartLine(in markdown: String) -> Int? {
+        regions(in: markdown).first(where: { $0.kind == .frontmatter })?.startLine
+    }
+
+    /// Folds all headings at `level` (1...6), preserving existing folds.
+    public static func foldHeadingLevel(_ level: Int, in markdown: String, folded: Set<Int>) -> Set<Int> {
+        folded.union(headingStartLines(in: markdown, atLevel: level))
+    }
+
+    /// Unfolds all headings at `level` (1...6), preserving other folds.
+    public static func unfoldHeadingLevel(_ level: Int, in markdown: String, folded: Set<Int>) -> Set<Int> {
+        folded.subtracting(headingStartLines(in: markdown, atLevel: level))
+    }
+
+    /// Folds all headings at or deeper than `minLevel` (1...6).
+    public static func foldHeadings(minLevel: Int, in markdown: String, folded: Set<Int>) -> Set<Int> {
+        folded.union(headingStartLines(in: markdown, minLevel: minLevel))
+    }
+
+    /// Unfolds all headings at or deeper than `minLevel` (1...6).
+    public static func unfoldHeadings(minLevel: Int, in markdown: String, folded: Set<Int>) -> Set<Int> {
+        folded.subtracting(headingStartLines(in: markdown, minLevel: minLevel))
+    }
+
+    /// Toggles the innermost foldable region enclosing `utf16Offset`.
+    public static func toggleFold(at utf16Offset: Int, in markdown: String, folded: Set<Int>) -> Set<Int> {
+        guard let region = region(containing: utf16Offset, in: markdown) else { return folded }
+        var updated = folded
+        if updated.contains(region.startLine) {
+            updated.remove(region.startLine)
+        } else {
+            updated.insert(region.startLine)
+        }
+        return updated
+    }
+
+    /// Returns the 1-based start lines of every foldable region in `markdown`.
+    public static func foldAll(in markdown: String) -> Set<Int> {
+        Set(regions(in: markdown).map(\.startLine))
+    }
+
+    /// True when `utf16Offset` lies inside the collapsed body of any currently folded region.
+    ///
+    /// A cursor sitting at the end of a folded header line (`NSMaxRange(headerRange)`) remains visible.
+    public static func isOffsetFolded(_ utf16Offset: Int, in markdown: String, folded: Set<Int>) -> Bool {
+        guard utf16Offset > 0, !folded.isEmpty else { return false }
+        for region in regions(in: markdown) {
+            if region.bodyRange.location >= utf16Offset { break }
+            guard folded.contains(region.startLine), region.bodyRange.length > 0 else { continue }
+            if utf16Offset > region.bodyRange.location && utf16Offset <= NSMaxRange(region.bodyRange) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// True when `range` intersects (or, for an empty caret, sits inside) any currently folded body.
+    public static func isRangeFolded(_ range: NSRange, in markdown: String, folded: Set<Int>) -> Bool {
+        guard !folded.isEmpty else { return false }
+        if range.length == 0 {
+            return isOffsetFolded(range.location, in: markdown, folded: folded)
+        }
+        return regions(in: markdown).contains { region in
+            folded.contains(region.startLine) && NSIntersectionRange(region.bodyRange, range).length > 0
+        }
+    }
+
+    /// Returns the UTF-16 body ranges of every currently folded region in `markdown`.
+    public static func foldedBodyRanges(in markdown: String, folded: Set<Int>) -> [NSRange] {
+        guard !folded.isEmpty else { return [] }
+        return regions(in: markdown).compactMap { region in
+            folded.contains(region.startLine) ? region.bodyRange : nil
+        }
+    }
+
+    /// Snaps `utf16Offset` to the end of the outermost enclosing folded header if it falls inside a hidden body.
+    public static func visibleOffset(for utf16Offset: Int, in markdown: String, folded: Set<Int>) -> Int {
+        let clamped = max(0, utf16Offset)
+        guard !folded.isEmpty else { return clamped }
+        for region in regions(in: markdown) {
+            if region.bodyRange.location >= clamped { break }
+            guard folded.contains(region.startLine), region.bodyRange.length > 0 else { continue }
+            if clamped > region.bodyRange.location && clamped <= NSMaxRange(region.bodyRange) {
+                return NSMaxRange(region.headerRange)
+            }
+        }
+        return clamped
+    }
+
+    /// Serializes folded 1-based start lines into a deterministic comma-separated string (`"1,5,12"`).
+    public static func serializeFoldedLines(_ folded: Set<Int>) -> String {
+        folded.filter { $0 > 0 }.sorted().map(String.init).joined(separator: ",")
+    }
+
+    /// Parses serialized folded start lines and optionally prunes entries that no longer match a foldable region.
+    public static func deserializeFoldedLines(_ encoded: String, validIn markdown: String? = nil) -> Set<Int> {
+        guard !encoded.isEmpty else { return [] }
+        var parsed: Set<Int> = []
+        for token in encoded.split(whereSeparator: { $0 == "," || $0.isWhitespace }) {
+            if let line = Int(token), line > 0 {
+                parsed.insert(line)
+            }
+        }
+        if let markdown {
+            let valid = Set(regions(in: markdown).map(\.startLine))
+            parsed.formIntersection(valid)
+        }
+        return parsed
+    }
+
+    /// Encodes active valid fold lines for `markdown` as a portable JSON `FoldStateSnapshot`.
+    public static func encodeFoldState(_ folded: Set<Int>, for markdown: String) -> Data {
+        let valid = Set(regions(in: markdown).map(\.startLine))
+        let snapshot = FoldStateSnapshot(startLines: Array(folded.intersection(valid)))
+        return (try? JSONEncoder().encode(snapshot)) ?? Data()
+    }
+
+    /// Decodes a JSON `FoldStateSnapshot` and prunes any line numbers not valid in `markdown`.
+    public static func decodeFoldState(_ data: Data, for markdown: String) -> Set<Int> {
+        guard !data.isEmpty,
+              let snapshot = try? JSONDecoder().decode(FoldStateSnapshot.self, from: data) else {
+            return []
+        }
+        let valid = Set(regions(in: markdown).map(\.startLine))
+        return Set(snapshot.startLines).intersection(valid)
+    }
+
+    /// Remaps folded 1-based start lines for an incremental UTF-16 range edit without building the full edited document.
+    public static func remapStartLines(
+        _ folded: Set<Int>,
+        in old: String,
+        editing editedRange: NSRange,
+        replacement: String
+    ) -> Set<Int> {
+        guard !folded.isEmpty else { return folded }
+        if editedRange.length == 0 && replacement.isEmpty { return folded }
+
+        let oldLength = (old as NSString).length
+        let start = max(0, min(editedRange.location, oldLength))
+        let end = max(start, min(NSMaxRange(editedRange), oldLength))
+
+        let lines = utf16LineInfos(in: old)
+        guard !lines.isEmpty else { return [] }
+
+        let editStartLineIdx = lineIndex(forUTF16Offset: start, in: lines)
+        let editEndLineIdx = lineIndex(forUTF16Offset: end, in: lines)
+
+        let deletedNewlines = countLineBreaks(in: (old as NSString).substring(with: NSRange(location: start, length: end - start)))
+        let insertedNewlines = countLineBreaks(in: replacement)
+        let shift = insertedNewlines - deletedNewlines
+
+        let startsAtLineStart = start == lines[editStartLineIdx].range.location
+        let endsAtLineStart = editEndLineIdx < lines.count && end == lines[editEndLineIdx].range.location
+        let purePrefixInsert = start == end && startsAtLineStart && replacementEndsWithLineBreak(replacement)
+        let pureWholeLineDelete = replacement.isEmpty && startsAtLineStart && endsAtLineStart && end > start
+
+        var remapped = Set<Int>(minimumCapacity: folded.count)
+        for line in folded {
+            let lineIdx = line - 1
+            if lineIdx < editStartLineIdx {
+                remapped.insert(line)
+            } else if purePrefixInsert && lineIdx >= editStartLineIdx {
+                remapped.insert(line + shift)
+            } else if pureWholeLineDelete && lineIdx >= editEndLineIdx {
+                remapped.insert(line + shift)
+            } else if lineIdx > editEndLineIdx {
+                remapped.insert(line + shift)
+            } else if shift == 0 && lineIdx == editStartLineIdx && lineIdx == editEndLineIdx {
+                remapped.insert(line)
+            }
+        }
+        return remapped
+    }
+
+    private static func lineIndex(forUTF16Offset offset: Int, in lines: [LineInfo]) -> Int {
+        var low = 0
+        var high = lines.count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if lines[mid].range.location <= offset {
+                low = mid
+            } else {
+                high = mid - 1
+            }
+        }
+        return low
+    }
+
+    private static func countLineBreaks(in text: String) -> Int {
+        var count = 0
+        var iterator = text.unicodeScalars.makeIterator()
+        var pendingCR = false
+        while let scalar = iterator.next() {
+            if pendingCR {
+                pendingCR = false
+                if scalar == "\n" { continue }
+            }
+            switch scalar.value {
+            case 0x0A, 0x0B, 0x0C, 0x85, 0x2028, 0x2029:
+                count += 1
+            case 0x0D:
+                count += 1
+                pendingCR = true
+            default:
+                break
+            }
+        }
+        return count
+    }
+
+    private static func replacementEndsWithLineBreak(_ text: String) -> Bool {
+        guard let last = text.unicodeScalars.last else { return false }
+        switch last.value {
+        case 0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func regionPriority(_ kind: FoldableRegion.Kind) -> Int {
+        switch kind {
+        case .heading: return 1
+        case .codeFence, .callout, .frontmatter: return 2
+        }
+    }
+
+    private static func isPreferredRegion(_ lhs: FoldableRegion, over rhs: FoldableRegion) -> Bool {
+        let lhsPriority = regionPriority(lhs.kind)
+        let rhsPriority = regionPriority(rhs.kind)
+        if lhsPriority != rhsPriority {
+            return lhsPriority > rhsPriority
+        }
+        if lhs.bodyRange.length != rhs.bodyRange.length {
+            return lhs.bodyRange.length < rhs.bodyRange.length
+        }
+        return lhs.startLine > rhs.startLine
     }
 
     /// Moves folded header lines (1-based) along with their text after an edit.
@@ -539,6 +890,65 @@ public enum EditorFolding {
         let rest = trimmedLeading.dropFirst(hashes)
         guard let firstAfter = rest.first, firstAfter == " " || firstAfter == "\t" else { return nil }
         return hashes
+    }
+
+    private static func parseFrontmatterEndIndex(in lines: [LineInfo]) -> Int? {
+        guard lines.count >= 2 else { return nil }
+        var first = lines[0].text
+        if first.hasPrefix("\u{FEFF}") {
+            first = first.dropFirst()
+        }
+        guard isFrontmatterFence(first, allowDots: false) else { return nil }
+        for i in 1..<lines.count {
+            if isFrontmatterFence(lines[i].text, allowDots: true) {
+                return i
+            }
+        }
+        return nil
+    }
+
+    private static func isFrontmatterFence(_ line: Substring, allowDots: Bool) -> Bool {
+        let rest: Substring
+        if line.hasPrefix("---") {
+            rest = line.dropFirst(3)
+        } else if allowDots && line.hasPrefix("...") {
+            rest = line.dropFirst(3)
+        } else {
+            return false
+        }
+        return rest.allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
+    }
+
+    private static func parseCalloutKind(_ trimmedLeading: Substring) -> AlertKind? {
+        guard trimmedLeading.first == ">" else { return nil }
+        var rest = trimmedLeading.dropFirst()
+        while let ch = rest.first, ch == " " || ch == "\t" {
+            rest = rest.dropFirst()
+        }
+        guard rest.hasPrefix("[!") else { return nil }
+        let afterOpen = rest.dropFirst(2)
+        guard let closeIdx = afterOpen.firstIndex(of: "]") else { return nil }
+        let trailing = afterOpen[afterOpen.index(after: closeIdx)...]
+        guard trailing.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\r" }) else { return nil }
+        let tag = afterOpen[..<closeIdx]
+        guard tag.count >= 3 && tag.count <= 9 else { return nil }
+        return AlertKind(rawValue: String(tag).uppercased())
+    }
+
+    private static func isBlockquoteLine(_ lineText: Substring) -> Bool {
+        var spaces = 0
+        var idx = lineText.startIndex
+        while idx < lineText.endIndex {
+            let ch = lineText[idx]
+            if ch == " " {
+                spaces += 1
+                if spaces > 3 { return false }
+                idx = lineText.index(after: idx)
+            } else {
+                return ch == ">"
+            }
+        }
+        return false
     }
 
     private struct FenceInfo {
