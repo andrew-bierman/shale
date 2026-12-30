@@ -1,0 +1,14 @@
+Shale is a local, file-based Markdown viewer and editor for macOS, iPadOS, and iOS. No login, account, or subscription is required.
+
+Privacy and network behavior:
+- Reading and editing local .md and .markdown files does not require a network connection.
+- Parsing, syntax highlighting, LaTeX math, Mermaid diagrams, and PDF/HTML export run completely on device.
+- On iPhone and iPad, if a Markdown file links an https image URL, Preview mode (and the preview side of Split view) downloads that image to display it. Plain http image URLs are blocked (no App Transport Security exception is set).
+- The Mac App Store build is sandboxed with no outgoing-network entitlement, so linked remote images are blocked on macOS.
+- Export compliance: ITSAppUsesNonExemptEncryption is set to false.
+
+How to test:
+1. Launch Shale and create a new document or open any .md / .markdown file from Finder, Files, or iCloud Drive.
+2. Switch between Preview (Cmd+1), Edit (Cmd+2), Split (Cmd+3), and Inline (Cmd+4) modes.
+3. Open the Outline sidebar (Option+Cmd+S), Find & Replace (Cmd+F), or Command Palette (Shift+Cmd+P).
+4. On macOS, select any .md file in Finder and press Spacebar to preview it with the embedded ShaleQuickLook extension (com.andrewbierman.shale.quicklook).

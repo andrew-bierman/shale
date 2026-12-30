@@ -1,0 +1,16 @@
+Shale is a fast, native Markdown viewer and editor for Mac, iPad, and iPhone. Open, edit, and save plain .md and .markdown files directly from Finder, Files, or iCloud Drive — with no proprietary vaults, no account required, and instant launch speed.
+
+Crisp GitHub-Grade Reading:
+- Clean Typography & Tables: Readable layouts with GitHub and Default presets, full-width or focused reading columns, and native text selection.
+- Syntax-Highlighted Code Blocks: Automatic language labels and one-click Copy buttons.
+- Native Diagrams: Flowcharts, sequence diagrams, class, ER, and state diagrams rendered crisply alongside your writing.
+- Interactive Checklists & Callouts: Check off task lists right inside Preview and read NOTE, TIP, IMPORTANT, WARNING, and CAUTION callouts inline.
+- Collapsible Sections & Heading Outline: Jump across long docs and specs with a toggleable Outline sidebar and foldable sections.
+- Live Streaming Tolerance: Keeps unfinished code blocks, math, and links clean while another editor or assistant updates a file on disk.
+
+Built for Writing & Focus:
+- 4 View Modes: Preview, Edit, Split View, and Inline Formatted Editor with Focus, Typewriter, and Zen modes.
+- Floating Window (Mac): Pin Shale above your other windows, adjust window translucency, or hide the title bar for a distraction-free canvas.
+- Automatic File Reload: Refreshes open files the moment external tools save changes, while protecting any unsaved local edits.
+- Finder Quick Look (Mac): Press Spacebar in Finder to preview Markdown with tables, code highlighting, and diagrams.
+- Clean Export & Print: Save or share formatted PDF, HTML, or rich text with proper tables and diagrams.
