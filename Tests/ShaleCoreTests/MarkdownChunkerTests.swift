@@ -102,4 +102,27 @@ struct MarkdownChunkerTests {
         let source = "[link][a]\n\n" + lines(500) + "\n\n[a]: https://example.com"
         #expect(MarkdownChunker.chunks(for: source) == [source])
     }
+
+    @Test("Short sections bypass splitting and concurrent cached chunking stays consistent")
+    func shortCircuitAndConcurrentCache() async {
+        let short = lines(25, "Short prose line")
+        #expect(MarkdownChunker.chunks(for: short, maxLines: 200) == [short])
+        #expect(MarkdownChunker.chunks(for: short, maxLines: 0) == [short])
+
+        let longSource = lines(180, "Paragraph one") + "\n\n" + lines(260, "Paragraph two")
+        let expected = MarkdownChunker.chunks(for: longSource, maxLines: 120)
+        #expect(expected.count > 1)
+        #expect(expected.joined(separator: "\n") == longSource)
+
+        await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<12 {
+                group.addTask {
+                    MarkdownChunker.chunks(for: longSource, maxLines: 120) == expected
+                }
+            }
+            for await matched in group {
+                #expect(matched)
+            }
+        }
+    }
 }

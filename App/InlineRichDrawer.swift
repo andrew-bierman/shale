@@ -27,11 +27,18 @@ struct InlineRichDrawer: View {
                                     MermaidView(body)
                                         .padding(10)
                                         .frame(maxWidth: .infinity)
-                                        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                                        .shaleGlassSurface(
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        )
                                 case .displayMath(let body, _):
                                     StructuredText(markdown: "$$\(body)$$", syntaxExtensions: [.math])
                                         .textual.structuredTextStyle(.gitHub)
                                         .textual.textSelection(.enabled)
+                                        .padding(10)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .shaleGlassSurface(
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        )
                                 default:
                                     EmptyView()
                                 }
@@ -55,6 +62,12 @@ struct InlineRichDrawer: View {
         }
         .task(id: markdown) {
             let source = markdown
+            guard Self.mayContainRichBlocks(source) else {
+                if !richBlocks.isEmpty {
+                    richBlocks = []
+                }
+                return
+            }
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
             let parsed = await Task.detached(priority: .userInitiated) {
@@ -66,8 +79,55 @@ struct InlineRichDrawer: View {
                 }
             }.value
             guard !Task.isCancelled else { return }
-            richBlocks = parsed
+            if richBlocks != parsed {
+                richBlocks = parsed
+            }
         }
+    }
+
+    /// Single-pass UTF-8 prefilter avoiding full `Document(parsing:)` AST builds when neither
+    /// `$$` display math nor a `mermaid` fence token can exist in `markdown`.
+    private static func mayContainRichBlocks(_ markdown: String) -> Bool {
+        let utf8 = markdown.utf8
+        guard !utf8.isEmpty else { return false }
+        let mermaidLower: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8) = (
+            UInt8(ascii: "m"), UInt8(ascii: "e"), UInt8(ascii: "r"),
+            UInt8(ascii: "m"), UInt8(ascii: "a"), UInt8(ascii: "i"), UInt8(ascii: "d")
+        )
+        var prevDollar = false
+        var idx = utf8.startIndex
+        while idx < utf8.endIndex {
+            let byte = utf8[idx]
+            if byte == UInt8(ascii: "$") {
+                if prevDollar { return true }
+                prevDollar = true
+            } else {
+                prevDollar = false
+                if (byte | 0x20) == mermaidLower.0 {
+                    var cursor = utf8.index(after: idx)
+                    if cursor < utf8.endIndex, (utf8[cursor] | 0x20) == mermaidLower.1 {
+                        cursor = utf8.index(after: cursor)
+                        if cursor < utf8.endIndex, (utf8[cursor] | 0x20) == mermaidLower.2 {
+                            cursor = utf8.index(after: cursor)
+                            if cursor < utf8.endIndex, (utf8[cursor] | 0x20) == mermaidLower.3 {
+                                cursor = utf8.index(after: cursor)
+                                if cursor < utf8.endIndex, (utf8[cursor] | 0x20) == mermaidLower.4 {
+                                    cursor = utf8.index(after: cursor)
+                                    if cursor < utf8.endIndex, (utf8[cursor] | 0x20) == mermaidLower.5 {
+                                        cursor = utf8.index(after: cursor)
+                                        if cursor < utf8.endIndex, (utf8[cursor] | 0x20) == mermaidLower.6 {
+                                            return true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            idx = utf8.index(after: idx)
+        }
+        return false
     }
 }
 

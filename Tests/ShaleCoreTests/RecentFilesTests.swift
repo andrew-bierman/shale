@@ -52,4 +52,30 @@ struct RecentFilesTests {
         #expect(decoded == recents)
         #expect(decoded.entries.map(\.name) == ["a.md"])
     }
+
+    @Test("Fast path name, folder, and batch titlesByID match Foundation URL semantics across root and nested paths")
+    func fastComponentsAndBatchTitles() {
+        var recents = RecentFiles()
+        let nestedA = file("/Users/alex/Work/notes.md")
+        let nestedB = file("/Users/alex/Personal/notes.md")
+        let rootFile = file("/readme.md")
+
+        #expect(nestedA.name == "notes.md")
+        #expect(nestedA.folder == "Work")
+        #expect(rootFile.name == URL(fileURLWithPath: "/readme.md").lastPathComponent)
+        #expect(rootFile.folder == URL(fileURLWithPath: "/readme.md").deletingLastPathComponent().lastPathComponent)
+
+        recents.record(nestedA)
+        recents.record(nestedB)
+        recents.record(rootFile)
+
+        let batch = recents.titlesByID
+        #expect(batch.count == 3)
+        for entry in recents.entries {
+            #expect(batch[entry.id] == recents.title(for: entry))
+        }
+        #expect(batch[nestedA.id] == "notes.md — Work")
+        #expect(batch[nestedB.id] == "notes.md — Personal")
+        #expect(batch[rootFile.id] == "readme.md")
+    }
 }

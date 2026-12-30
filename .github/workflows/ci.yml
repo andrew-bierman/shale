@@ -35,11 +35,17 @@ jobs:
           python3 Scripts/validate-release-config.py
 
   core-tests:
-    runs-on: macos-26
-    timeout-minutes: 15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    # Same-repository runs use the Mac mini; fork pull requests stay on GitHub's Macs.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macmini"]') || 'macos-26' }}
+    # Includes the wait for the Mac mini's single job slot.
+    timeout-minutes: 90
     steps:
+      - name: Select Xcode
+        # The pinned Xcode on GitHub's Macs; the Mac mini keeps its installed one.
+        run: |
+          if [ -d /Applications/Xcode_26.5.app/Contents/Developer ]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_26.5.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v4
 
       - name: Check pre-1.0 SemVer
@@ -69,9 +75,13 @@ jobs:
       fail-fast: false
       matrix:
         family: [iPhone, iPad]
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     steps:
+      - name: Select Xcode
+        # The pinned Xcode on GitHub's Macs; the Mac mini keeps its installed one.
+        run: |
+          if [ -d /Applications/Xcode_26.5.app/Contents/Developer ]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_26.5.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v4
 
       - name: Generate Xcode project and build app targets

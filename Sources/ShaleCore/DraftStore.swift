@@ -26,8 +26,13 @@ public struct DraftStore: Sendable {
             try delete(window)
             return
         }
+        let targetURL = url(for: window)
+        let payload = Data(text.utf8)
+        if let existing = try? Data(contentsOf: targetURL), existing == payload {
+            return
+        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data(text.utf8).write(to: url(for: window), options: .atomic)
+        try payload.write(to: targetURL, options: .atomic)
     }
 
     public func delete(_ window: UUID) throws {
@@ -46,6 +51,23 @@ public struct DraftStore: Sendable {
         }
     }
 
+    /// Number of non-empty persisted drafts not currently held by any window in `owned`.
+    public func unownedDraftCount(excluding owned: Set<UUID> = []) -> Int {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.fileSizeKey]
+        )) ?? []
+        return files.reduce(into: 0) { count, file in
+            guard file.pathExtension == "md",
+                  let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
+                  !owned.contains(id) else { return }
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 1
+            if size > 0 {
+                count += 1
+            }
+        }
+    }
+
     /// Hands the newest draft that no window in `owned` holds to `window`, and returns its text.
     ///
     /// The file is renamed, not shared: a window that later comes back with the old identifier finds
@@ -53,21 +75,35 @@ public struct DraftStore: Sendable {
     public func adoptNewestDraft(as window: UUID, excluding owned: Set<UUID> = []) -> String? {
         let files = (try? FileManager.default.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey]
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]
         )) ?? []
         let newestFirst = files
             .compactMap { file -> (id: UUID, modified: Date)? in
                 guard file.pathExtension == "md",
                       let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
                       !owned.contains(id) else { return nil }
-                let values = try? file.resourceValues(forKeys: [.contentModificationDateKey])
+                let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                if let size = values?.fileSize, size == 0 {
+                    return nil
+                }
                 return (id, values?.contentModificationDate ?? .distantPast)
             }
             .sorted { $0.modified > $1.modified }
         for draft in newestFirst {
             guard let text = text(for: draft.id), !text.isEmpty else { continue }
-            guard (try? FileManager.default.moveItem(at: url(for: draft.id), to: url(for: window))) != nil else {
-                continue
+            if draft.id == window {
+                return text
+            }
+            let sourceURL = url(for: draft.id)
+            let targetURL = url(for: window)
+            if FileManager.default.fileExists(atPath: targetURL.path) {
+                guard (try? FileManager.default.replaceItemAt(targetURL, withItemAt: sourceURL)) != nil else {
+                    continue
+                }
+            } else {
+                guard (try? FileManager.default.moveItem(at: sourceURL, to: targetURL)) != nil else {
+                    continue
+                }
             }
             return text
         }

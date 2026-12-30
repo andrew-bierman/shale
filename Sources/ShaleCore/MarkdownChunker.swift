@@ -5,10 +5,69 @@ import Foundation
 /// A split never falls inside a fenced code block or a table. Documents that define reference
 /// links or footnotes stay whole, because a later piece could not see the definition.
 public enum MarkdownChunker {
+    private static let maxCachedBytes = 2 * 1024 * 1024
+
+    private final class ChunkCacheKey: NSObject {
+        let source: String
+        let maxLines: Int
+        private let cachedHash: Int
+
+        init(source: String, maxLines: Int) {
+            self.source = source
+            self.maxLines = maxLines
+            var hasher = Hasher()
+            hasher.combine(source)
+            hasher.combine(maxLines)
+            self.cachedHash = hasher.finalize()
+        }
+
+        override var hash: Int { cachedHash }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? ChunkCacheKey else { return false }
+            if self === other { return true }
+            return cachedHash == other.cachedHash
+                && maxLines == other.maxLines
+                && source == other.source
+        }
+    }
+
+    private final class CachedChunks: NSObject {
+        let chunks: [String]
+        init(_ chunks: [String]) {
+            self.chunks = chunks
+        }
+    }
+
+    private final class CacheBox: @unchecked Sendable {
+        let cache: NSCache<ChunkCacheKey, CachedChunks> = {
+            let cache = NSCache<ChunkCacheKey, CachedChunks>()
+            cache.countLimit = 32
+            cache.totalCostLimit = 8 * 1024 * 1024
+            return cache
+        }()
+    }
+
+    private static let sharedCache = CacheBox()
+
     public static func chunks(for source: String, maxLines: Int = 200) -> [String] {
+        // Short sections never split; count UTF-8 line feeds first to avoid allocating `[Substring]`.
+        guard maxLines > 0, hasMoreLines(in: source, than: maxLines) else { return [source] }
+
+        let byteCount = source.utf8.count
+        let cacheKey = byteCount <= maxCachedBytes ? ChunkCacheKey(source: source, maxLines: maxLines) : nil
+        if let cacheKey, let cached = sharedCache.cache.object(forKey: cacheKey) {
+            return cached.chunks
+        }
+
         // Scalars, because "\r\n" is one Character and a CRLF file would count as a single line.
         let lines = source.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { Substring($0) }
-        guard lines.count > maxLines, !lines.contains(where: isDefinition) else { return [source] }
+        guard lines.count > maxLines, !lines.contains(where: isDefinition) else {
+            if let cacheKey {
+                sharedCache.cache.setObject(CachedChunks([source]), forKey: cacheKey, cost: byteCount)
+            }
+            return [source]
+        }
 
         var chunks: [String] = []
         var current: [Substring] = []
@@ -47,7 +106,21 @@ public enum MarkdownChunker {
             }
         }
         if !current.isEmpty { chunks.append(current.joined(separator: "\n")) }
+        if let cacheKey {
+            sharedCache.cache.setObject(CachedChunks(chunks), forKey: cacheKey, cost: byteCount)
+        }
         return chunks
+    }
+
+    private static func hasMoreLines(in source: String, than maxLines: Int) -> Bool {
+        var newlines = 0
+        for byte in source.utf8 where byte == UInt8(ascii: "\n") {
+            newlines += 1
+            if newlines >= maxLines {
+                return true
+            }
+        }
+        return false
     }
 
     private struct Fence {
