@@ -36,6 +36,23 @@ extension MarkdownTextInput {
     }
 }
 
+private extension String {
+    func hasSameUTF16(as other: String) -> Bool {
+        let sharedStorage = utf8.withContiguousStorageIfAvailable { lhsBuf in
+            other.utf8.withContiguousStorageIfAvailable { rhsBuf in
+                lhsBuf.count == rhsBuf.count && lhsBuf.baseAddress == rhsBuf.baseAddress
+            }
+        }
+        if sharedStorage == true {
+            return true
+        }
+        let lhsUTF16 = utf16
+        let rhsUTF16 = other.utf16
+        guard lhsUTF16.count == rhsUTF16.count else { return false }
+        return lhsUTF16.elementsEqual(rhsUTF16)
+    }
+}
+
 struct MarkdownEditor {
     @Binding var text: String
     @Binding var selection: NSRange
@@ -44,13 +61,20 @@ struct MarkdownEditor {
 
     fileprivate func edited(to value: String, selection newSelection: NSRange) {
         // Canonically equivalent Unicode strings can have different UTF-16 indices.
-        if !text.utf16.elementsEqual(value.utf16) { text = value }
+        if !text.hasSameUTF16(as: value) { text = value }
         if selection != newSelection { selection = newSelection }
     }
 
     fileprivate func selection(in value: String) -> NSRange {
-        if Range(selection, in: value) != nil { return selection }
-        return NSRange(location: value.utf16.count, length: 0)
+        let count = value.utf16.count
+        if selection.location >= 0,
+           selection.length >= 0,
+           selection.location <= count,
+           selection.length <= count - selection.location,
+           Range(selection, in: value) != nil {
+            return selection
+        }
+        return NSRange(location: count, length: 0)
     }
 }
 
@@ -100,7 +124,7 @@ extension MarkdownEditor: NSViewRepresentable {
         guard let editor = scroll.documentView as? AppKitMarkdownInput else { return }
         editor.isEditable = isEditable
         editor.didEdit = nil
-        if !editor.string.utf16.elementsEqual(text.utf16), !editor.hasMarkedText() {
+        if !editor.string.hasSameUTF16(as: text), !editor.hasMarkedText() {
             editor.string = text
             editor.caretRange = selection(in: text)
         } else if editor.didInstallBinding == false {
@@ -213,7 +237,7 @@ extension MarkdownEditor: UIViewRepresentable {
         guard let editor = view as? UIKitMarkdownInput else { return }
         editor.isEditable = isEditable
         editor.didEdit = nil
-        if !editor.markdown.utf16.elementsEqual(text.utf16), editor.markedTextRange == nil {
+        if !editor.markdown.hasSameUTF16(as: text), editor.markedTextRange == nil {
             editor.text = text
             editor.caretRange = selection(in: text)
         } else if editor.didInstallBinding == false {
