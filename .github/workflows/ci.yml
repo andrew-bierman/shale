@@ -37,7 +37,8 @@ jobs:
   core-tests:
     # Same-repository runs use the Mac mini; fork pull requests stay on GitHub's Macs.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macmini"]') || 'macos-26' }}
-    timeout-minutes: 15
+    # Includes the wait for the Mac mini's single job slot.
+    timeout-minutes: 90
     steps:
       - name: Select Xcode
         # The pinned Xcode on GitHub's Macs; the Mac mini keeps its installed one.
@@ -68,8 +69,7 @@ jobs:
   verify:
     name: verify (${{ matrix.family }})
     if: github.event_name != 'pull_request'
-    # Same-repository runs use the Mac mini; fork pull requests stay on GitHub's Macs.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macmini"]') || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 45
     strategy:
       fail-fast: false
