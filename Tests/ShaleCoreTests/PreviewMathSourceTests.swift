@@ -88,4 +88,150 @@ struct PreviewMathSourceTests {
             #expect(PreviewParser.parse(input) == expected)
         }
     }
+
+    @Test("Dollar-free fast path skips scanning while keeping prefix collision avoidance and originalText")
+    func dollarFreeFastPathPreservesPrefixAndOriginalText() {
+        let plain = "# Heading\n\nJust regular prose without any math."
+        let plainMath = PreviewMathSource(plain)
+        #expect(plainMath.edits.isEmpty)
+        #expect(plainMath.markdown == plain)
+        #expect(plainMath.prefix == "SHALETEX")
+        #expect(plainMath.originalOffset(12) == 12)
+        #expect(plainMath.originalText(in: 0..<9) == "# Heading")
+
+        let withPlaceholder = "Literal SHALETEX and SHALETEXXX without dollars."
+        let placeholderMath = PreviewMathSource(withPlaceholder)
+        #expect(placeholderMath.edits.isEmpty)
+        #expect(placeholderMath.markdown == withPlaceholder)
+        #expect(placeholderMath.prefix == "SHALETEXXXX")
+        #expect(placeholderMath.originalText(in: 8..<16) == "SHALETEX")
+    }
+
+    @Test("Cache hits return identical edits and keep NFC and NFD forms distinct")
+    func cacheHitAndNormalizationNonAliasing() throws {
+        let nfc = "Value $\u{00E9}$ end"
+        let nfd = "Value $e\u{0301}$ end"
+
+        let nfcFirst = PreviewMathSource(nfc)
+        let nfdMath = PreviewMathSource(nfd)
+        let nfcSecond = PreviewMathSource(nfc)
+
+        #expect(nfcFirst.edits == nfcSecond.edits)
+        #expect(nfcFirst.markdown == nfcSecond.markdown)
+        #expect(nfcFirst.prefix == nfcSecond.prefix)
+
+        let nfcEdit = try #require(nfcFirst.edits.first)
+        let nfdEdit = try #require(nfdMath.edits.first)
+        #expect(nfcEdit.range == 6..<10)
+        #expect(nfdEdit.range == 6..<11)
+        #expect(nfcEdit.source == "$\u{00E9}$")
+        #expect(nfdEdit.source == "$e\u{0301}$")
+
+        let nfcEndOffset = nfcFirst.markdown.utf8.count
+        let nfdEndOffset = nfdMath.markdown.utf8.count
+        #expect(nfcFirst.originalText(in: (nfcEndOffset - 3)..<nfcEndOffset) == "end")
+        #expect(nfdMath.originalText(in: (nfdEndOffset - 3)..<nfdEndOffset) == "end")
+    }
+
+    @Test("Prunes dollar-free blocks while preserving prices, bracketed math, code spans, and mermaid ranges")
+    func prunesDollarFreeBlocksAndPreservesMixedMath() {
+        let source = """
+        # Intro without dollars
+
+        ```swift
+        let literal = "$not_math$"
+        ```
+
+        Costs $20-per-month plan ($-x$) and $12 each, while $2 + 1$ and `$code$` differ.
+
+        ```mermaid
+        graph TD
+        A-->B
+        ```
+        """
+
+        let math = PreviewMathSource(source)
+        #expect(math.edits.map(\.body) == ["-x", "2 + 1"])
+        #expect(math.edits.map(\.source) == ["$-x$", "$2 + 1$"])
+
+        let blocks = PreviewParser.parse(source)
+        #expect(blocks.contains { block in
+            if case .mermaid(let body, let raw) = block {
+                return body.contains("graph TD") && raw.contains("```mermaid")
+            }
+            return false
+        })
+        #expect(blocks.contains { block in
+            if case .paragraph(let inlines) = block {
+                return inlines.contains(.math(body: "-x", source: "$-x$"))
+                    && inlines.contains(.math(body: "2 + 1", source: "$2 + 1$"))
+                    && inlines.contains(.code("$code$"))
+            }
+            return false
+        })
+    }
+
+    @Test("Oversized sources exceeding cache cost cap still mask math and map offsets accurately")
+    func oversizedSourceBypassesCacheCleanly() throws {
+        let filler = String(repeating: "Plain paragraph line without math delimiters.\n\n", count: 12_000)
+        let source = filler + "Result $a + b$ done"
+        let math = PreviewMathSource(source)
+
+        #expect(math.edits.count == 1)
+        let edit = try #require(math.edits.first)
+        #expect(edit.body == "a + b")
+        #expect(edit.source == "$a + b$")
+
+        let maskedEnd = math.markdown.utf8.count
+        #expect(math.originalText(in: (maskedEnd - 4)..<maskedEnd) == "done")
+    }
+
+    @Test("Concurrent PreviewMathSource and PreviewParser calls are thread-safe and deterministic")
+    func concurrentMathSourceAndPreviewParsing() async {
+        let docs = [
+            "Plain prose with no dollar signs at all.",
+            "SHALETEX and $x + y$ with $$z^2$$",
+            "> $$\n> \\frac{a}{b}\n> $$\n\n- [ ] task",
+            "| A | B |\n| --- | --- |\n| $x_1$ | $12 each |"
+        ]
+        let expectedEdits = docs.map { PreviewMathSource($0).edits }
+        let expectedMarkdown = docs.map { PreviewMathSource($0).markdown }
+        let expectedBlocks = docs.map { PreviewParser.parse($0) }
+
+        let allMatched = await withTaskGroup(of: Bool.self) { group in
+            for taskIndex in 0..<16 {
+                group.addTask {
+                    for iteration in 0..<30 {
+                        let idx = (taskIndex + iteration) % docs.count
+                        let doc = docs[idx]
+                        let math = PreviewMathSource(doc)
+                        if math.edits != expectedEdits[idx] || math.markdown != expectedMarkdown[idx] {
+                            return false
+                        }
+                        if PreviewParser.parse(doc) != expectedBlocks[idx] {
+                            return false
+                        }
+                        let unique = "Item \(taskIndex)-\(iteration): $x_{\(iteration)}$ tail"
+                        let uniqueMath = PreviewMathSource(unique)
+                        guard uniqueMath.edits.count == 1,
+                              uniqueMath.edits[0].body == "x_{\(iteration)}" else {
+                            return false
+                        }
+                        let end = uniqueMath.markdown.utf8.count
+                        if uniqueMath.originalText(in: (end - 4)..<end) != "tail" {
+                            return false
+                        }
+                    }
+                    return true
+                }
+            }
+            var ok = true
+            for await result in group {
+                ok = ok && result
+            }
+            return ok
+        }
+
+        #expect(allMatched)
+    }
 }
