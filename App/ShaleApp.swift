@@ -10,24 +10,23 @@ import UIKit
 #if os(macOS)
 @MainActor
 final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
-    /// Set by the welcome window so a Dock click with no windows open can bring it back.
-    static var showWelcome: (() -> Void)?
-
     func applicationWillFinishLaunching(_ notification: Notification) {
         // The welcome window takes the place of the Open panel `DocumentGroup` shows at launch.
         UserDefaults.standard.register(defaults: ["NSShowAppCentricOpenPanelInsteadOfUntitledFile": false])
     }
 
-    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
-
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard !flag, let showWelcome = Self.showWelcome else { return true }
-        showWelcome()
+    /// AppKit asks this when a launch or a Dock click leaves nothing on screen.
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        if (ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"] ?? "").isEmpty { WelcomeWindow.show() }
         return false
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"], !path.isEmpty else {
+            // Not asked above when restoration ran but restored no window.
+            Task { @MainActor in
+                if NSDocumentController.shared.documents.isEmpty { WelcomeWindow.show() }
+            }
             return
         }
         let url = URL(fileURLWithPath: path)
@@ -76,6 +75,9 @@ private struct ShaleCommands: Commands {
 
     var body: some Commands {
         #if os(macOS)
+        CommandGroup(before: .windowList) {
+            Button("Welcome to Shale") { WelcomeWindow.show() }
+        }
         CommandGroup(after: .saveItem) {
             ForEach(DocumentAction.allCases.filter { $0 != .print }, id: \.self) { action in
                 if action == .copyFormatted { Divider() }
@@ -292,14 +294,6 @@ struct ShaleApp: App {
         .commands { ShaleCommands() }
 
         #if os(macOS)
-        Window("Welcome to Shale", id: MacWelcomeWindow.id) {
-            MacWelcomeWindow()
-        }
-        .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
-        .defaultLaunchBehavior(.presented)
-        .restorationBehavior(.disabled)
-
         Settings {
             ShaleSettingsView()
         }
@@ -312,7 +306,6 @@ struct ShaleApp: App {
 private struct MacDocumentView: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
-    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         DocumentWorkspace(
@@ -320,7 +313,7 @@ private struct MacDocumentView: View {
             fileURL: fileURL,
             startsBlank: fileURL == nil && document.text.isEmpty
         )
-        .onAppear { dismissWindow(id: MacWelcomeWindow.id) }
+        .onAppear { WelcomeWindow.close() }
     }
 }
 #endif

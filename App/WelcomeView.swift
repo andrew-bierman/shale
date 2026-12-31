@@ -129,17 +129,41 @@ struct WelcomeView: View {
 }
 
 #if os(macOS)
-/// The welcome window: the same screen, driven by the system document controller.
-struct MacWelcomeWindow: View {
-    static let id = "welcome"
+/// The welcome window. AppKit owns it, not a SwiftUI scene, so it also appears after a relaunch
+/// whose window restoration brought nothing back.
+@MainActor
+enum WelcomeWindow {
+    private static var window: NSWindow?
 
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.dismissWindow) private var dismissWindow
-    @State private var recentURLs: [URL] = []
+    static func show() {
+        if let window, window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        // Made afresh each time, so the recent files are current.
+        let new = NSWindow(contentViewController: NSHostingController(rootView: MacWelcomeView()))
+        new.title = "Welcome to Shale"
+        new.styleMask = [.titled, .closable, .fullSizeContentView]
+        new.titleVisibility = .hidden
+        new.titlebarAppearsTransparent = true
+        new.isReleasedWhenClosed = false
+        new.isRestorable = false
+        new.center()
+        window = new
+        new.makeKeyAndOrderFront(nil)
+    }
 
+    static func close() {
+        window?.close()
+        window = nil
+    }
+}
+
+/// The welcome screen, driven by the system document controller.
+private struct MacWelcomeView: View {
     var body: some View {
         WelcomeView(
-            recents: recentURLs.map { url in
+            recents: NSDocumentController.shared.recentDocumentURLs.map { url in
                 WelcomeRecent(
                     id: url.path,
                     name: url.lastPathComponent,
@@ -153,15 +177,6 @@ struct MacWelcomeWindow: View {
             newDocument: { NSDocumentController.shared.newDocument(nil) },
             openDocument: { NSDocumentController.shared.openDocument(nil) }
         )
-        .onAppear {
-            recentURLs = NSDocumentController.shared.recentDocumentURLs
-            ShaleAppDelegate.showWelcome = { openWindow(id: Self.id) }
-            // A file opened at launch, from Finder or restored by the system, needs no welcome.
-            let launchFile = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"] ?? ""
-            if !launchFile.isEmpty || !NSDocumentController.shared.documents.isEmpty {
-                dismissWindow(id: Self.id)
-            }
-        }
     }
 }
 #endif
