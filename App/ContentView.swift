@@ -581,6 +581,8 @@ struct ContentView: View {
                     didApplyInitialDefaults = true
                     viewMode = ShaleViewMode(rawValue: defaultViewModeRaw) ?? .split
                     if startsBlank, viewMode == .preview { viewMode = .edit }
+                    // A new document takes the cursor, so it does not read as an empty screen.
+                    if startsBlank { editorFocusRequest = UUID() }
                     applyDefaultColumnVisibility()
                     showFormattingBar = showFormattingBarByDefault
                     #if os(macOS)
