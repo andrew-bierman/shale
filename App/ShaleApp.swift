@@ -21,6 +21,13 @@ final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// A Dock click with nothing open. Left alone, `DocumentGroup` makes an empty untitled document.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !flag, NSDocumentController.shared.documents.isEmpty else { return true }
+        WelcomeWindow.show()
+        return false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"], !path.isEmpty else {
             // Not asked above when restoration ran but restored no window.
