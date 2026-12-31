@@ -86,6 +86,9 @@ struct WelcomeView: View {
                 #endif
         }
         .accessibilityIdentifier("shale.welcome.new")
+        #if os(iOS)
+        .keyboardShortcut("n", modifiers: .command)
+        #endif
     }
 
     private var openButton: some View {
@@ -96,6 +99,9 @@ struct WelcomeView: View {
                 #endif
         }
         .accessibilityIdentifier("shale.welcome.open")
+        #if os(iOS)
+        .keyboardShortcut("o", modifiers: .command)
+        #endif
     }
 
     private var recentRows: some View {
