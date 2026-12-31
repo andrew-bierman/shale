@@ -433,14 +433,14 @@ final class ShaleUITests: XCTestCase {
     }
 
     @MainActor
-    func testS10iOSLaunchNoAutoDocPickerAndIconOnlyDefaultUI() throws {
+    func testS10iOSLaunchShowsWelcomeAndIconOnlyDefaultUI() throws {
         let app = XCUIApplication()
         app.launchEnvironment["SHALE_RESET_CONFIG"] = "1"
         app.launch()
 
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
 
-        // Must open directly into the document workspace without auto-presenting the document browser/picker
+        // Must open on the welcome screen without auto-presenting the document browser/picker
         XCTAssertFalse(
             app.buttons["Create Document"].waitForExistence(timeout: 1.5),
             "iOS launch must not auto-open the document picker/browser."
@@ -448,10 +448,13 @@ final class ShaleUITests: XCTestCase {
         XCTAssertFalse(app.otherElements["Browse View"].exists)
         XCTAssertFalse(app.tabBars["DOC.browsingModeTabBar"].exists)
 
+        XCTAssertTrue(app.buttons["shale.welcome.open"].waitForExistence(timeout: 5), "The welcome screen should offer Open.")
+        app.buttons["shale.welcome.new"].tap()
+
         let sourceEditor = app.textViews["shale.sourceEditor"]
         XCTAssertTrue(
             sourceEditor.waitForExistence(timeout: 5),
-            "Document workspace editor should be immediately visible on iOS launch."
+            "New Document should open the editor."
         )
 
         // Default UI mode switcher should be icon-only (accessible via labels, without visible text segments)
@@ -478,6 +481,7 @@ final class ShaleUITests: XCTestCase {
 
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
 
+        app.buttons["shale.welcome.new"].tap()
         let sourceEditor = app.textViews["shale.sourceEditor"]
         XCTAssertTrue(sourceEditor.waitForExistence(timeout: 5))
 

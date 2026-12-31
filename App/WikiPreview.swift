@@ -48,6 +48,7 @@ struct DocumentWorkspace: View {
     var onExternalReload: ((String) -> Void)? = nil
     var onExternalConflictChange: ((Bool) -> Void)? = nil
     var onKeepLocalEdits: ((String) -> Void)? = nil
+    var startsBlank = false
 
     @State private var owner = UUID()
 
@@ -56,6 +57,7 @@ struct DocumentWorkspace: View {
             document: $document,
             fileURL: fileURL,
             isEditable: DocumentEditors.shared.canWrite(owner, at: fileURL),
+            startsBlank: startsBlank,
             savedText: savedText,
             externalConflictDiskText: externalConflictDiskText,
             onNewDocument: onNewDocument,

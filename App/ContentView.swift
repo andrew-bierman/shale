@@ -11,6 +11,8 @@ struct ContentView: View {
     let fileURL: URL?
     var isEditable = true
     var showsOutline = true
+    /// A document just made from the welcome screen, which an empty preview would show as a blank page.
+    var startsBlank = false
     /// The text an owner that saves outside `DocumentGroup` last read from or wrote to `fileURL`.
     var savedText: String? = nil
     /// Non-nil when a pre-save check detected an external conflict before the watcher debounce fired.
@@ -578,6 +580,7 @@ struct ContentView: View {
                 if !didApplyInitialDefaults {
                     didApplyInitialDefaults = true
                     viewMode = ShaleViewMode(rawValue: defaultViewModeRaw) ?? .split
+                    if startsBlank, viewMode == .preview { viewMode = .edit }
                     applyDefaultColumnVisibility()
                     showFormattingBar = showFormattingBarByDefault
                     #if os(macOS)
