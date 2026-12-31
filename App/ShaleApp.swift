@@ -10,15 +10,30 @@ import UIKit
 #if os(macOS)
 @MainActor
 final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // The welcome window takes the place of the Open panel `DocumentGroup` shows at launch.
+        UserDefaults.standard.register(defaults: ["NSShowAppCentricOpenPanelInsteadOfUntitledFile": false])
+    }
+
+    /// AppKit asks this when a launch or a Dock click leaves nothing on screen.
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        guard let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"], !path.isEmpty else {
-            return true
-        }
+        if (ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"] ?? "").isEmpty { WelcomeWindow.show() }
+        return false
+    }
+
+    /// A Dock click with nothing open. Left alone, `DocumentGroup` makes an empty untitled document.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !flag, NSDocumentController.shared.documents.isEmpty else { return true }
+        WelcomeWindow.show()
         return false
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"], !path.isEmpty else {
+            // Not asked above when restoration ran but restored no window.
+            Task { @MainActor in
+                if NSDocumentController.shared.documents.isEmpty { WelcomeWindow.show() }
+            }
             return
         }
         let url = URL(fileURLWithPath: path)
@@ -67,6 +82,9 @@ private struct ShaleCommands: Commands {
 
     var body: some Commands {
         #if os(macOS)
+        CommandGroup(before: .windowList) {
+            Button("Welcome to Shale") { WelcomeWindow.show() }
+        }
         CommandGroup(after: .saveItem) {
             ForEach(DocumentAction.allCases.filter { $0 != .print }, id: \.self) { action in
                 if action == .copyFormatted { Divider() }
@@ -269,7 +287,7 @@ struct ShaleApp: App {
     private var primaryScene: some Scene {
         #if os(macOS)
         DocumentGroup(newDocument: MarkdownDocument()) { file in
-            DocumentWorkspace(document: file.$document, fileURL: file.fileURL)
+            MacDocumentView(document: file.$document, fileURL: file.fileURL)
         }
         #else
         WindowGroup {
@@ -289,6 +307,23 @@ struct ShaleApp: App {
         #endif
     }
 }
+
+#if os(macOS)
+/// A document window. Showing one puts the welcome window away.
+private struct MacDocumentView: View {
+    @Binding var document: MarkdownDocument
+    let fileURL: URL?
+
+    var body: some View {
+        DocumentWorkspace(
+            document: $document,
+            fileURL: fileURL,
+            startsBlank: fileURL == nil && document.text.isEmpty
+        )
+        .onAppear { WelcomeWindow.close() }
+    }
+}
+#endif
 
 #if !os(macOS)
 /// Extra running time after the app leaves the foreground. The system ends an app that still holds
@@ -319,8 +354,32 @@ private struct IOSDocumentRootView: View {
     @SceneStorage("shale.openFile") private var storedFile: Data?
     @State private var showOpenPicker = false
     @State private var showSavePicker = false
+    /// False until the window knows whether it has a draft or a file to come back to.
+    @State private var isReady = false
+    /// Set once this window has had something to edit, so emptying the text never leaves the editor.
+    @State private var hasDocument = !(ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"] ?? "").isEmpty
+    @State private var choseNewDocument = false
 
-    var body: some View {
+    private var showsWelcome: Bool {
+        !hasDocument && session.fileURL == nil && session.openFile == nil && session.document.text.isEmpty
+    }
+
+    private var welcome: some View {
+        WelcomeView(
+            recents: RecentFilesStore.shared.files.orderedEntries.map { recent in
+                WelcomeRecent(id: recent.id, name: recent.name, folder: recent.folder) {
+                    Task { @MainActor in await session.openRecent(recent) }
+                }
+            },
+            newDocument: {
+                choseNewDocument = true
+                hasDocument = true
+            },
+            openDocument: { showOpenPicker = true }
+        )
+    }
+
+    private var workspace: some View {
         DocumentWorkspace(
             document: $session.document,
             fileURL: session.fileURL,
@@ -353,8 +412,27 @@ private struct IOSDocumentRootView: View {
             },
             onKeepLocalEdits: { diskText in
                 session.didKeepLocalEdits(diskText: diskText)
-            }
+            },
+            startsBlank: choseNewDocument
         )
+    }
+
+    var body: some View {
+        ZStack {
+            if !isReady {
+                Color.clear
+            } else if showsWelcome {
+                welcome
+            } else {
+                workspace
+            }
+        }
+        .onChange(of: session.fileURL) { _, url in
+            if url != nil { hasDocument = true }
+        }
+        .onChange(of: session.document.text.isEmpty) { _, isEmpty in
+            if !isEmpty { hasDocument = true }
+        }
         // An untitled document becomes file-backed at the location the user picks.
         .fileExporter(
             isPresented: $showSavePicker,
@@ -418,6 +496,8 @@ private struct IOSDocumentRootView: View {
         }
         .task {
             prepareWindow()
+            if !session.document.text.isEmpty { hasDocument = true }
+            isReady = true
             await session.openLaunchFile()
         }
         .alert("Document Error", isPresented: Binding(

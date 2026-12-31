@@ -28,12 +28,16 @@ final class TouchDraftUITests: XCTestCase {
     /// `reset` starts with no config, drafts or recents. Leave it off to relaunch with what the
     /// last launch left behind.
     @MainActor
-    private func launch(reset: Bool = false, opening file: URL? = nil) -> XCUIApplication {
+    private func launch(reset: Bool = false, opening file: URL? = nil, blank: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         if reset { app.launchEnvironment["SHALE_RESET_CONFIG"] = "1" }
         if let file { app.launchEnvironment["SHALE_OPEN_FILE"] = file.path }
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "Shale should launch into the foreground.")
+        // A clean launch with no file lands on the welcome screen.
+        if (reset && file == nil) || blank {
+            tap(app.buttons["shale.welcome.new"], "The welcome screen should offer New Document.")
+        }
         return app
     }
 
@@ -184,7 +188,7 @@ final class TouchDraftUITests: XCTestCase {
         XCTAssertTrue(eventually { !text(of: editor(in: app)).contains(typed) }, "Discard should give a blank page.")
 
         terminate(app)
-        app = launch()
+        app = launch(blank: true)
         pause(2)
         XCTAssertEqual(text(of: editor(in: app)), "", "Discarded text must not come back.")
     }
@@ -211,7 +215,7 @@ final class TouchDraftUITests: XCTestCase {
         XCTAssertTrue(eventually { text(of: editor(in: app)).isEmpty }, "New Document should give a blank page.")
 
         terminate(app)
-        app = launch()
+        app = launch(blank: true)
         pause(2)
         XCTAssertEqual(text(of: editor(in: app)), "", "Saved text must not also be kept as a draft.")
 
