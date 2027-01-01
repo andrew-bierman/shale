@@ -115,6 +115,51 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
         expect("a **b** c\na **b** c", in: editor, "Copied text should be Markdown.")
         discard(app)
     }
+
+    @MainActor
+    func testALinksAddressCanBeChanged() throws {
+        let (app, editor) = try openBlankNote()
+        app.typeText("see [map](https://a.com)")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeKey("k", modifierFlags: .command)
+        let address = app.sheets.textFields.firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5), "Command-K in a link should show its address.")
+        XCTAssertEqual(address.value as? String, "https://a.com")
+        app.typeKey("a", modifierFlags: .command)
+        app.typeText("https://b.com\n")
+        expect("see [map](https://b.com)", in: editor, "The new address should be saved.")
+        app.typeText("s")
+        expect("see [maps](https://b.com)", in: editor, "The cursor should return to the link's text.")
+        discard(app)
+    }
+
+    @MainActor
+    func testAFileIsSavedAsItWas() throws {
+        // Spacing, markers and line endings that a rewrite would tidy up.
+        let text = "Title\n===\n\n*  one\n+ __two__ and _three_\r\n\n\n#   Four   \n* * *\nlast **line**"
+        let file = try XCTUnwrap(testDirectory).appendingPathComponent("kept.md")
+        try Data(text.utf8).write(to: file, options: .atomic)
+        let config = try XCTUnwrap(testDirectory).appendingPathComponent("config.json")
+        try Data(#"{"defaultViewMode":"Inline","showMarkdownSymbols":"Never"}"#.utf8).write(to: config, options: .atomic)
+        let app = XCUIApplication()
+        app.launchEnvironment["SHALE_CONFIG_PATH"] = config.path
+        app.launchEnvironment["SHALE_OPEN_FILE"] = file.path
+        app.launch()
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+        editor.click()
+        app.typeKey(.downArrow, modifierFlags: .command)
+        app.typeText("s")
+        app.typeKey("s", modifierFlags: .command)
+        let expected = [text + "s", String(text.dropLast(2)) + "s**"]
+        let deadline = Date().addingTimeInterval(8)
+        var saved = ""
+        repeat {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            saved = String(decoding: (try? Data(contentsOf: file)) ?? Data(), as: UTF8.self)
+        } while !expected.contains(saved) && Date() < deadline
+        XCTAssertTrue(expected.contains(saved), "Only the typed letter should change, got \(saved.debugDescription).")
+    }
     #endif
 
     @MainActor
