@@ -31,7 +31,7 @@ final class InlineGlyphDelegate: NSObject, NSLayoutManagerDelegate {
             else { continue }
             var characters = Array(shown.utf16)
             var found = [CGGlyph](repeating: 0, count: characters.count)
-            guard CTFontGetGlyphsForCharacters(font, &characters, &found, characters.count) else { continue }
+            guard CTFontGetGlyphsForCharacters(font as CTFont, &characters, &found, characters.count) else { continue }
             if replaced == nil { replaced = Array(UnsafeBufferPointer(start: glyphs, count: glyphRange.length)) }
             replaced?[index] = found[0]
         }

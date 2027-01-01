@@ -22,7 +22,9 @@ public enum InlineTextStyle: Hashable, CaseIterable, Sendable {
 ///
 /// It adds no grammar of its own. What is a symbol and what is text comes from
 /// `InlineMarkdownStyler`, so this always agrees with what the editor draws.
-public struct FormattedDocument {
+///
+/// Unchecked only for `text`, an `NSString` that is never mutable here.
+public struct FormattedDocument: @unchecked Sendable {
     struct Span: Equatable {
         enum Kind: Equatable {
             case style(InlineTextStyle)
