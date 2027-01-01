@@ -27,6 +27,23 @@ public enum LaunchBehavior: String, CaseIterable, Identifiable, Sendable {
     public var id: Self { self }
 }
 
+/// When the formatted editor shows the Markdown behind the formatting, such as `**` and `#`.
+public enum MarkdownSymbols: String, CaseIterable, Identifiable, Sendable {
+    case never = "Never"
+    case activeLine = "Active Line"
+    case always = "Always"
+
+    public var id: Self { self }
+
+    /// The choice that matches the old on/off `hideInactiveSyntaxMarkers` setting.
+    ///
+    /// Off was always a deliberate choice, so it is kept. On was the default and was saved for
+    /// everybody, so it says nothing about what a person wants, and they get the new default.
+    public init(hidingInactiveMarkers: Bool) {
+        self = hidingInactiveMarkers ? .never : .always
+    }
+}
+
 /// Portable JSON configuration model for Shale (`~/.config/shale/config.json`).
 ///
 /// Missing, `null`, or wrongly typed keys in a hand-edited JSON file fall back to their default values.
@@ -70,6 +87,9 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public static let allowedLaunchBehaviors: [String] = [
         "Welcome Window", "New Blank Note"
     ]
+    public static let allowedMarkdownSymbols: [String] = [
+        "Never", "Active Line", "Always"
+    ]
 
     /// Shared immutable default configuration instance.
     public static let defaultConfig = ShaleConfig()
@@ -85,6 +105,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     private static let allowedTitleBarStyleSet = Set(allowedTitleBarStyles)
     private static let allowedExportThemeSet = Set(allowedExportThemes)
     private static let allowedLaunchBehaviorSet = Set(allowedLaunchBehaviors)
+    private static let allowedMarkdownSymbolSet = Set(allowedMarkdownSymbols)
 
     private static let sharedDecoder = Mutex(JSONDecoder())
     private static let sharedEncoder: Mutex<JSONEncoder> = {
@@ -119,7 +140,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public var windowTransparency: Double
     public var vibrancyMaterial: String
 
-    public var hideInactiveSyntaxMarkers: Bool
+    public var showMarkdownSymbols: String
     public var highlightCodeFencesInline: Bool
     public var showDiagramsDrawerInInline: Bool
     public var autoLinkPastedURLs: Bool
@@ -152,7 +173,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         previewStyle: String = "GitHub",
         windowTransparency: Double = 0,
         vibrancyMaterial: String = "HUD Glass",
-        hideInactiveSyntaxMarkers: Bool = true,
+        showMarkdownSymbols: String = MarkdownSymbols.never.rawValue,
         highlightCodeFencesInline: Bool = true,
         showDiagramsDrawerInInline: Bool = true,
         autoLinkPastedURLs: Bool = true,
@@ -183,7 +204,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         self.previewStyle = previewStyle
         self.windowTransparency = windowTransparency
         self.vibrancyMaterial = vibrancyMaterial
-        self.hideInactiveSyntaxMarkers = hideInactiveSyntaxMarkers
+        self.showMarkdownSymbols = showMarkdownSymbols
         self.highlightCodeFencesInline = highlightCodeFencesInline
         self.showDiagramsDrawerInInline = showDiagramsDrawerInInline
         self.autoLinkPastedURLs = autoLinkPastedURLs
@@ -216,7 +237,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         case previewStyle
         case windowTransparency
         case vibrancyMaterial
-        case hideInactiveSyntaxMarkers
+        case showMarkdownSymbols
         case highlightCodeFencesInline
         case showDiagramsDrawerInInline
         case autoLinkPastedURLs
@@ -235,6 +256,11 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         case launchBehavior
     }
 
+    /// Keys that older versions wrote. They are read but never written.
+    private enum LegacyKeys: String, CodingKey {
+        case hideInactiveSyntaxMarkers
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Self.defaultConfig
@@ -251,7 +277,12 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         previewStyle = c.decodeLenient(.previewStyle, fallback: d.previewStyle)
         windowTransparency = c.decodeLenient(.windowTransparency, fallback: d.windowTransparency)
         vibrancyMaterial = c.decodeLenient(.vibrancyMaterial, fallback: d.vibrancyMaterial)
-        hideInactiveSyntaxMarkers = c.decodeLenient(.hideInactiveSyntaxMarkers, fallback: d.hideInactiveSyntaxMarkers)
+        let hidInactive = try? decoder.container(keyedBy: LegacyKeys.self)
+            .decodeIfPresent(Bool.self, forKey: .hideInactiveSyntaxMarkers)
+        showMarkdownSymbols = c.decodeLenient(
+            .showMarkdownSymbols,
+            fallback: hidInactive.map { MarkdownSymbols(hidingInactiveMarkers: $0).rawValue } ?? d.showMarkdownSymbols
+        )
         highlightCodeFencesInline = c.decodeLenient(.highlightCodeFencesInline, fallback: d.highlightCodeFencesInline)
         showDiagramsDrawerInInline = c.decodeLenient(.showDiagramsDrawerInInline, fallback: d.showDiagramsDrawerInInline)
         autoLinkPastedURLs = c.decodeLenient(.autoLinkPastedURLs, fallback: d.autoLinkPastedURLs)
@@ -326,6 +357,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         copy.externalReloadBehavior = Self.sanitizeEnum(externalReloadBehavior, allowed: Self.allowedExternalReloadBehaviorSet, fallback: defaults.externalReloadBehavior)
         copy.titleBarStyle = Self.sanitizeEnum(titleBarStyle, allowed: Self.allowedTitleBarStyleSet, fallback: defaults.titleBarStyle)
         copy.exportTheme = Self.sanitizeEnum(exportTheme, allowed: Self.allowedExportThemeSet, fallback: defaults.exportTheme)
+        copy.showMarkdownSymbols = Self.sanitizeEnum(showMarkdownSymbols, allowed: Self.allowedMarkdownSymbolSet, fallback: defaults.showMarkdownSymbols)
         copy.launchBehavior = Self.sanitizeEnum(launchBehavior, allowed: Self.allowedLaunchBehaviorSet, fallback: defaults.launchBehavior)
 
         copy.fontSize = Self.sanitizeNumber(fontSize, range: Self.fontSizeRange, fallback: defaults.fontSize)
@@ -365,7 +397,8 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
             StringEnumRule(key: "externalReloadBehavior", value: externalReloadBehavior, allowed: Self.allowedExternalReloadBehaviors, allowedSet: Self.allowedExternalReloadBehaviorSet),
             StringEnumRule(key: "titleBarStyle", value: titleBarStyle, allowed: Self.allowedTitleBarStyles, allowedSet: Self.allowedTitleBarStyleSet),
             StringEnumRule(key: "exportTheme", value: exportTheme, allowed: Self.allowedExportThemes, allowedSet: Self.allowedExportThemeSet),
-            StringEnumRule(key: "launchBehavior", value: launchBehavior, allowed: Self.allowedLaunchBehaviors, allowedSet: Self.allowedLaunchBehaviorSet)
+            StringEnumRule(key: "launchBehavior", value: launchBehavior, allowed: Self.allowedLaunchBehaviors, allowedSet: Self.allowedLaunchBehaviorSet),
+            StringEnumRule(key: "showMarkdownSymbols", value: showMarkdownSymbols, allowed: Self.allowedMarkdownSymbols, allowedSet: Self.allowedMarkdownSymbolSet)
         ]
     }
 

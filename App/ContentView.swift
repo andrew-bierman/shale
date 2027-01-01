@@ -51,7 +51,7 @@ struct ContentView: View {
     @AppStorage(ShaleSettingsKeys.readingWidth) private var readingWidthRaw = ReadingWidthPreset.full.rawValue
     @AppStorage(ShaleSettingsKeys.lineSpacing) private var lineSpacingRaw = LineSpacingPreset.comfortable.rawValue
     @AppStorage(ShaleSettingsKeys.previewStyle) private var previewStyleRaw = PreviewStylePreset.gitHub.rawValue
-    @AppStorage(ShaleSettingsKeys.hideInactiveSyntaxMarkers) private var hideInactiveSyntaxMarkers = true
+    @AppStorage(ShaleSettingsKeys.showMarkdownSymbols) private var showMarkdownSymbols = MarkdownSymbols.current.rawValue
     @AppStorage(ShaleSettingsKeys.highlightCodeFencesInline) private var highlightCodeFencesInline = true
     @AppStorage(ShaleSettingsKeys.showDiagramsDrawerInInline) private var showDiagramsDrawerInInline = true
     @AppStorage(ShaleSettingsKeys.autoLinkPastedURLs) private var autoLinkPastedURLs = true
@@ -286,7 +286,7 @@ struct ContentView: View {
             contentPadding: contentPadding,
             maxReadingWidth: maxReadingWidth,
             lineSpacing: lineSpacingPoints,
-            hideInactiveSyntaxMarkers: hideInactiveSyntaxMarkers,
+            symbols: MarkdownSymbols(rawValue: showMarkdownSymbols) ?? .current,
             highlightCodeFences: highlightCodeFencesInline,
             autoLinkPastedURLs: autoLinkPastedURLs,
             isTransparent: isWindowTransparent

@@ -28,7 +28,7 @@ struct ShaleConfigTests {
         #expect(decoded.windowTransparency == 0.35)
         #expect(decoded.fontSize == 17)
         #expect(decoded.defaultViewMode == "Inline")
-        #expect(decoded.hideInactiveSyntaxMarkers == true)
+        #expect(decoded.showMarkdownSymbols == "Never")
     }
 
     @Test("Ignores unknown keys in JSON for forward compatibility")

@@ -35,6 +35,7 @@ PROP_TO_ALLOWED_CONST = {
     "titleBarStyle": "allowedTitleBarStyles",
     "exportTheme": "allowedExportThemes",
     "launchBehavior": "allowedLaunchBehaviors",
+    "showMarkdownSymbols": "allowedMarkdownSymbols",
 }
 
 PROP_TO_RANGE_CONST = {

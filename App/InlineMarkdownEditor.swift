@@ -172,7 +172,7 @@ struct InlineEditorOptions: Equatable {
     var contentPadding: CGFloat = 24
     var maxReadingWidth: CGFloat? = nil
     var lineSpacing: CGFloat = 5
-    var hideInactiveSyntaxMarkers = true
+    var symbols = MarkdownSymbols.never
     var highlightCodeFences = true
     var autoLinkPastedURLs = true
     var isTransparent = false
@@ -233,6 +233,7 @@ struct InlineMarkdownEditor: NSViewRepresentable {
             editor.writingToolsBehavior = .complete
         }
         editor.setAccessibilityLabel("Inline Markdown Editor")
+        editor.useFormattedGlyphs()
         editor.string = text
         editor.delegate = context.coordinator
         let coordinator = context.coordinator
@@ -333,6 +334,19 @@ struct InlineMarkdownEditor: NSViewRepresentable {
         func textViewDidChangeSelection(_ notification: Notification) {
             guard !isSyncing, let editor = notification.object as? InlineMacTextView else { return }
             editor.applyInlineStyling()
+            editor.updateTypingAttributes()
+        }
+
+        func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+            guard !isSyncing, let editor = textView as? InlineMacTextView, let replacementString else { return true }
+            return editor.allowsPlainEdit(in: range, replacement: replacementString)
+        }
+
+        func textView(
+            _ textView: NSTextView, willChangeSelectionFromCharacterRange old: NSRange, toCharacterRange new: NSRange
+        ) -> NSRange {
+            guard !isSyncing, let editor = textView as? InlineMacTextView else { return new }
+            return editor.restingSelection(new)
         }
     }
 }
@@ -349,6 +363,9 @@ final class InlineMacTextView: NSTextView {
     private var highlightTask: Task<Void, Never>?
     private let highlighter = CodeFenceHighlighter()
     private var foldedStartLines: Set<Int> = []
+    private let formatted = FormattedInlineEditing()
+    private var isMakingEdit = false
+    private var isMovingThroughSymbols = false
 
     var onCompositionEnd: (() -> Void)?
 
@@ -483,10 +500,142 @@ final class InlineMacTextView: NSTextView {
             }
         }
         super.mouseDown(with: event)
+        settleCursor()
+    }
+
+    // MARK: - Hidden Markdown symbols
+
+    private var hidesSymbols: Bool { options.symbols == .never }
+
+    func useFormattedGlyphs() { layoutManager?.delegate = formatted.glyphs }
+
+    /// Whether AppKit may make this edit itself. When not, the edit that suits the hidden symbols
+    /// has been made in its place.
+    func allowsPlainEdit(in range: NSRange, replacement: String) -> Bool {
+        guard hidesSymbols, !isMakingEdit, !hasMarkedText(),
+              undoManager?.isUndoing != true, undoManager?.isRedoing != true else { return true }
+        let selection = selectedRange()
+        guard let result = FormattedEditing.replace(
+            range, with: replacement, in: formatted.document(for: string), selection: selection,
+            typingStyles: formatted.typingStyles(at: selection)
+        ) else { return true }
+        apply(result)
+        return false
+    }
+
+    private func apply(_ result: FormattedEditing.Result) {
+        if let edit = result.edit { applyMarkdownEdit(edit) }
+        formatted.setTypingStyles(result.typingStyles, at: selectedRange().location)
+    }
+
+    func restingSelection(_ range: NSRange) -> NSRange {
+        guard hidesSymbols, !isMovingThroughSymbols, !hasMarkedText(), range.location != NSNotFound,
+              NSMaxRange(range) <= string.utf16.count else { return range }
+        return formatted.document(for: string).restingSelection(range)
+    }
+
+    /// Text being composed is not styled until it is committed, so it must not take the look of a
+    /// hidden symbol beside it.
+    func updateTypingAttributes() {
+        guard hidesSymbols, !hasMarkedText(), let storage = textStorage, let palette else { return }
+        typingAttributes = formatted.typingAttributes(in: storage, at: selectedRange().location, base: [
+            .font: NSFont.systemFont(ofSize: options.fontSize), .foregroundColor: palette.text,
+        ])
+    }
+
+    private func settleCursor() {
+        let selection = selectedRange()
+        guard hidesSymbols, selection.length == 0, !hasMarkedText() else { return }
+        let offset = formatted.document(for: string).cursorOffset(selection.location)
+        if offset != selection.location { setSelectedRange(NSRange(location: offset, length: 0)) }
+    }
+
+    /// Repeats a cursor movement until the cursor has moved on screen, past any hidden symbols.
+    private func move(_ movement: (Any?) -> Void, _ sender: Any?) {
+        guard hidesSymbols, !hasMarkedText() else { return movement(sender) }
+        let document = formatted.document(for: string)
+        let start = selectedRange()
+        var previous = start
+        isMovingThroughSymbols = true
+        repeat {
+            previous = selectedRange()
+            movement(sender)
+        } while selectedRange() != previous
+            && document.looksSame(start.location, selectedRange().location)
+            && document.looksSame(NSMaxRange(start), NSMaxRange(selectedRange()))
+        isMovingThroughSymbols = false
+        let end = selectedRange()
+        if end.length == 0 {
+            settleCursor()
+        } else {
+            let resting = restingSelection(end)
+            if resting != end { setSelectedRange(resting, affinity: selectionAffinity, stillSelecting: false) }
+        }
+    }
+
+    override func moveLeft(_ sender: Any?) { move(super.moveLeft, sender) }
+    override func moveRight(_ sender: Any?) { move(super.moveRight, sender) }
+    override func moveBackward(_ sender: Any?) { move(super.moveBackward, sender) }
+    override func moveForward(_ sender: Any?) { move(super.moveForward, sender) }
+    override func moveWordLeft(_ sender: Any?) { move(super.moveWordLeft, sender) }
+    override func moveWordRight(_ sender: Any?) { move(super.moveWordRight, sender) }
+    override func moveWordBackward(_ sender: Any?) { move(super.moveWordBackward, sender) }
+    override func moveWordForward(_ sender: Any?) { move(super.moveWordForward, sender) }
+    override func moveLeftAndModifySelection(_ sender: Any?) { move(super.moveLeftAndModifySelection, sender) }
+    override func moveRightAndModifySelection(_ sender: Any?) { move(super.moveRightAndModifySelection, sender) }
+    override func moveBackwardAndModifySelection(_ sender: Any?) { move(super.moveBackwardAndModifySelection, sender) }
+    override func moveForwardAndModifySelection(_ sender: Any?) { move(super.moveForwardAndModifySelection, sender) }
+    override func moveWordLeftAndModifySelection(_ sender: Any?) { move(super.moveWordLeftAndModifySelection, sender) }
+    override func moveWordRightAndModifySelection(_ sender: Any?) { move(super.moveWordRightAndModifySelection, sender) }
+    override func moveWordBackwardAndModifySelection(_ sender: Any?) { move(super.moveWordBackwardAndModifySelection, sender) }
+    override func moveWordForwardAndModifySelection(_ sender: Any?) { move(super.moveWordForwardAndModifySelection, sender) }
+
+    /// Copies, cuts and drags Markdown, not text with invisible characters in it.
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard hidesSymbols, selectedRange().length > 0 else { return super.writeSelection(to: pboard, types: types) }
+        pboard.declareTypes([.string], owner: nil)
+        return pboard.setString(
+            FormattedEditing.markdown(in: selectedRange(), of: formatted.document(for: string)), forType: .string
+        )
+    }
+
+    private func editLink() {
+        guard let window else { return }
+        let document = formatted.document(for: string)
+        let selection = selectedRange()
+        let address = FormattedEditing.linkAddress(in: document, selection: selection)
+        let alert = NSAlert()
+        alert.messageText = address == nil ? String(localized: "Add Link") : String(localized: "Edit Link")
+        let field = NSTextField(string: address ?? "")
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        field.placeholderString = "https://example.com"
+        field.setAccessibilityLabel(String(localized: "Link address"))
+        alert.accessoryView = field
+        alert.addButton(withTitle: address == nil ? String(localized: "Add") : String(localized: "Save"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        if address != nil { alert.addButton(withTitle: String(localized: "Remove Link")) }
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response != .alertSecondButtonReturn, self.string == document.source else { return }
+            let address = response == .alertThirdButtonReturn ? "" : field.stringValue
+            if let result = FormattedEditing.setLink(address, in: document, selection: selection) { self.apply(result) }
+            self.focusEditor()
+        }
     }
 
     func applyFormat(_ action: MarkdownFormatAction) {
         guard isEditable, !hasMarkedText() else { return }
+        if hidesSymbols {
+            if action == .link { return editLink() }
+            if let style = InlineTextStyle(action) {
+                let selection = selectedRange()
+                guard let result = FormattedEditing.toggle(
+                    style, in: formatted.document(for: string), selection: selection,
+                    typingStyles: formatted.typingStyles(at: selection)
+                ) else { return NSSound.beep() }
+                return apply(result)
+            }
+        }
         let edit = MarkdownFormatter.apply(action, to: string, selection: selectedRange())
         applyMarkdownEdit(edit)
     }
@@ -494,6 +643,8 @@ final class InlineMacTextView: NSTextView {
     private func applyMarkdownEdit(_ edit: MarkdownEdit) {
         let ns = string as NSString
         guard edit.range.location >= 0, NSMaxRange(edit.range) <= ns.length else { return }
+        isMakingEdit = true
+        defer { isMakingEdit = false }
         if shouldChangeText(in: edit.range, replacementString: edit.replacement) {
             textStorage?.replaceCharacters(in: edit.range, with: edit.replacement)
             setSelectedRange(edit.selection)
@@ -603,12 +754,7 @@ final class InlineMacTextView: NSTextView {
             }
             switch run.kind {
             case .heading(let level):
-                let size: CGFloat = switch level {
-                case 1: baseSize + 9
-                case 2: baseSize + 5
-                case 3: baseSize + 2
-                default: baseSize
-                }
+                let size = FormattedInlineEditing.headingSize(level: level, base: baseSize)
                 storage.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .bold), range: run.range)
             case .bold:
                 addFontTrait(.bold, to: storage, range: run.range)
@@ -664,7 +810,7 @@ final class InlineMacTextView: NSTextView {
             case .tablePipe:
                 storage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.35), range: run.range)
             case .syntaxMarker(let hidden):
-                if hidden && options.hideInactiveSyntaxMarkers {
+                if hidden && options.symbols == .activeLine {
                     storage.addAttributes([
                         .font: NSFont.systemFont(ofSize: 0.01),
                         .foregroundColor: NSColor.clear,
@@ -673,6 +819,9 @@ final class InlineMacTextView: NSTextView {
                     storage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.45), range: run.range)
                 }
             }
+        }
+        if options.symbols == .never {
+            formatted.style(storage, source: source, options: options, palette: palette)
         }
         applyFoldStyling(in: source, storage: storage, palette: palette)
         storage.endEditing()
@@ -788,6 +937,7 @@ struct InlineMarkdownEditor: UIViewRepresentable {
             editor.writingToolsBehavior = .complete
         }
         editor.accessibilityLabel = "Inline Markdown Editor"
+        editor.useFormattedGlyphs()
         editor.text = text
         editor.delegate = context.coordinator
         let coordinator = context.coordinator
@@ -863,9 +1013,33 @@ struct InlineMarkdownEditor: UIViewRepresentable {
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard !isSyncing, let editor = textView as? InlineMobileTextView else { return }
+            editor.restSelection()
             editor.applyInlineStyling()
+            editor.updateTypingAttributes()
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard !isSyncing, let editor = textView as? InlineMobileTextView else { return true }
+            return editor.allowsPlainEdit(in: range, replacement: text)
         }
     }
+}
+
+/// Claims a tap only when it lands on a checkbox, so that every other tap places the cursor.
+private final class CheckboxTapDelegate: NSObject, UIGestureRecognizerDelegate {
+    var shouldBegin: (CGPoint) -> Bool = { _ in false }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        shouldBegin(touch.location(in: recognizer.view))
+    }
+
+    func gestureRecognizer(
+        _ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool { other is UITapGestureRecognizer }
+}
+
+private extension UIViewController {
+    var topmostPresented: UIViewController { presentedViewController?.topmostPresented ?? self }
 }
 
 final class InlineMobileTextView: UITextView {
@@ -880,6 +1054,10 @@ final class InlineMobileTextView: UITextView {
     private var highlightTask: Task<Void, Never>?
     private let highlighter = CodeFenceHighlighter()
     private var lastLayoutWidth: CGFloat = 0
+    private let formatted = FormattedInlineEditing()
+    private var isMakingEdit = false
+    private let checkboxTaps = CheckboxTapDelegate()
+    private var selectionAnchor = 0
 
     var onCompositionEnd: (() -> Void)?
 
@@ -942,8 +1120,165 @@ final class InlineMobileTextView: UITextView {
         }
     }
 
+    // MARK: - Hidden Markdown symbols
+
+    private var hidesSymbols: Bool { options.symbols == .never }
+
+    func useFormattedGlyphs() {
+        layoutManager.delegate = formatted.glyphs
+        let tap = UITapGestureRecognizer(target: self, action: #selector(toggleTappedCheckbox))
+        tap.delegate = checkboxTaps
+        checkboxTaps.shouldBegin = { [weak self] in self?.checkbox(at: $0) != nil }
+        addGestureRecognizer(tap)
+    }
+
+    private func checkbox(at point: CGPoint) -> NSRange? {
+        guard hidesSymbols, isEditable, markedTextRange == nil else { return nil }
+        return formatted.document(for: text).checkboxes.first { box in
+            let glyphs = layoutManager.glyphRange(forCharacterRange: box.range, actualCharacterRange: nil)
+            return layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+                .offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
+                .insetBy(dx: -14, dy: -4)
+                .contains(point)
+        }?.range
+    }
+
+    @objc private func toggleTappedCheckbox(_ tap: UITapGestureRecognizer) {
+        guard let box = checkbox(at: tap.location(in: self)) else { return }
+        let state = NSRange(location: box.location + 1, length: 1)
+        let isChecked = (text as NSString).substring(with: state) != " "
+        applyMarkdownEdit(MarkdownEdit(range: state, replacement: isChecked ? " " : "x", selection: selectedRange))
+    }
+
+    /// Whether UIKit may make this edit itself. When not, the edit that suits the hidden symbols
+    /// has been made in its place.
+    func allowsPlainEdit(in range: NSRange, replacement: String) -> Bool {
+        guard hidesSymbols, !isMakingEdit, markedTextRange == nil,
+              undoManager?.isUndoing != true, undoManager?.isRedoing != true else { return true }
+        guard let result = FormattedEditing.replace(
+            range, with: replacement, in: formatted.document(for: text), selection: selectedRange,
+            typingStyles: formatted.typingStyles(at: selectedRange)
+        ) else { return true }
+        apply(result)
+        return false
+    }
+
+    private func apply(_ result: FormattedEditing.Result) {
+        if let edit = result.edit { applyMarkdownEdit(edit) }
+        formatted.setTypingStyles(result.typingStyles, at: selectedRange.location)
+    }
+
+    /// Moves the selection out of the middle of a hidden symbol.
+    func restSelection() {
+        guard hidesSymbols, !isMakingEdit, !isApplyingStyling, markedTextRange == nil,
+              NSMaxRange(selectedRange) <= text.utf16.count else { return }
+        let resting = formatted.document(for: text).restingSelection(selectedRange)
+        if resting != selectedRange { selectedRange = resting }
+    }
+
+    /// Text being composed is not styled until it is committed, so it must not take the look of a
+    /// hidden symbol beside it.
+    func updateTypingAttributes() {
+        guard hidesSymbols, markedTextRange == nil, let palette else { return }
+        typingAttributes = formatted.typingAttributes(in: textStorage, at: selectedRange.location, base: [
+            .font: UIFont.systemFont(ofSize: options.fontSize), .foregroundColor: palette.text,
+        ])
+    }
+
+    /// UIKit steps through hidden symbols one character at a time, so the plain arrow keys move
+    /// by what is on screen instead.
+    override var keyCommands: [UIKeyCommand]? {
+        guard hidesSymbols, markedTextRange == nil else { return super.keyCommands }
+        let arrows = [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow].flatMap { input in
+            [UIKeyModifierFlags(), .shift].map { flags in
+                let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(moveByVisibleCharacter))
+                command.wantsPriorityOverSystemBehavior = true
+                return command
+            }
+        }
+        return (super.keyCommands ?? []) + arrows
+    }
+
+    @objc private func moveByVisibleCharacter(_ command: UIKeyCommand) {
+        let document = formatted.document(for: text)
+        let forward = command.input == UIKeyCommand.inputRightArrow
+        let selection = selectedRange
+        if selection.length == 0 { selectionAnchor = selection.location }
+        guard command.modifierFlags.contains(.shift) else {
+            let offset = if selection.length > 0 {
+                document.cursorOffset(forward ? NSMaxRange(selection) : selection.location)
+            } else {
+                forward ? document.offset(after: selection.location) : document.offset(before: selection.location)
+            }
+            selectedRange = NSRange(location: offset, length: 0)
+            return scrollRangeToVisible(selectedRange)
+        }
+        // The end that moves is the one away from where the selection started.
+        let anchor = selectionAnchor == NSMaxRange(selection) ? NSMaxRange(selection) : selection.location
+        let moving = anchor == selection.location ? NSMaxRange(selection) : selection.location
+        let moved = forward ? document.offset(after: moving) : document.offset(before: moving)
+        selectionAnchor = anchor
+        selectedRange = NSRange(location: min(anchor, moved), length: abs(anchor - moved))
+    }
+
+    /// Copies Markdown, not text with invisible characters in it.
+    override func copy(_ sender: Any?) {
+        guard hidesSymbols, selectedRange.length > 0 else { return super.copy(sender) }
+        UIPasteboard.general.string = FormattedEditing.markdown(in: selectedRange, of: formatted.document(for: text))
+    }
+
+    override func cut(_ sender: Any?) {
+        guard hidesSymbols, isEditable, selectedRange.length > 0 else { return super.cut(sender) }
+        copy(sender)
+        deleteBackward()
+    }
+
+    private func editLink() {
+        guard let presenter = window?.rootViewController?.topmostPresented else { return }
+        let document = formatted.document(for: text)
+        let selection = selectedRange
+        let address = FormattedEditing.linkAddress(in: document, selection: selection)
+        let alert = UIAlertController(
+            title: address == nil ? String(localized: "Add Link") : String(localized: "Edit Link"),
+            message: nil, preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.text = address
+            field.placeholder = "https://example.com"
+            field.keyboardType = .URL
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+            field.accessibilityLabel = String(localized: "Link address")
+        }
+        func finish(_ address: String) {
+            guard text == document.source else { return }
+            if let result = FormattedEditing.setLink(address, in: document, selection: selection) { apply(result) }
+            focusEditor()
+        }
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        if address != nil {
+            alert.addAction(UIAlertAction(title: String(localized: "Remove Link"), style: .destructive) { _ in finish("") })
+        }
+        let save = UIAlertAction(
+            title: address == nil ? String(localized: "Add") : String(localized: "Save"), style: .default
+        ) { [weak alert] _ in finish(alert?.textFields?.first?.text ?? "") }
+        alert.addAction(save)
+        alert.preferredAction = save
+        presenter.present(alert, animated: true)
+    }
+
     func applyFormat(_ action: MarkdownFormatAction) {
         guard isEditable, markedTextRange == nil else { return }
+        if hidesSymbols {
+            if action == .link { return editLink() }
+            if let style = InlineTextStyle(action) {
+                if let result = FormattedEditing.toggle(
+                    style, in: formatted.document(for: text), selection: selectedRange,
+                    typingStyles: formatted.typingStyles(at: selectedRange)
+                ) { apply(result) }
+                return
+            }
+        }
         applyMarkdownEdit(MarkdownFormatter.apply(action, to: text, selection: selectedRange))
     }
 
@@ -965,6 +1300,7 @@ final class InlineMobileTextView: UITextView {
         // directly leaves the undo stack out of step with the buffer. Styling is held
         // back until the caret is placed, then the delegate is told once.
         isApplyingStyling = true
+        isMakingEdit = true
         if let start = position(from: beginningOfDocument, offset: edit.range.location),
            let end = position(from: start, offset: edit.range.length),
            let target = textRange(from: start, to: end) {
@@ -974,6 +1310,7 @@ final class InlineMobileTextView: UITextView {
         }
         selectedRange = edit.selection
         isApplyingStyling = false
+        isMakingEdit = false
         delegate?.textViewDidChange?(self)
     }
 
@@ -1018,12 +1355,7 @@ final class InlineMobileTextView: UITextView {
             }
             switch run.kind {
             case .heading(let level):
-                let size: CGFloat = switch level {
-                case 1: baseSize + 9
-                case 2: baseSize + 5
-                case 3: baseSize + 2
-                default: baseSize
-                }
+                let size = FormattedInlineEditing.headingSize(level: level, base: baseSize)
                 textStorage.addAttribute(.font, value: UIFont.systemFont(ofSize: size, weight: .bold), range: run.range)
             case .bold:
                 addFontTrait(.traitBold, range: run.range, fallback: baseFont)
@@ -1083,7 +1415,7 @@ final class InlineMobileTextView: UITextView {
             case .tablePipe:
                 textStorage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.35), range: run.range)
             case .syntaxMarker(let hidden):
-                if hidden && options.hideInactiveSyntaxMarkers {
+                if hidden && options.symbols == .activeLine {
                     textStorage.addAttributes([
                         .font: UIFont.systemFont(ofSize: 0.01),
                         .foregroundColor: UIColor.clear,
@@ -1092,6 +1424,9 @@ final class InlineMobileTextView: UITextView {
                     textStorage.addAttribute(.foregroundColor, value: palette.text.withAlphaComponent(0.45), range: run.range)
                 }
             }
+        }
+        if options.symbols == .never {
+            formatted.style(textStorage, source: source, options: options, palette: palette)
         }
         textStorage.endEditing()
         if options.highlightCodeFences {

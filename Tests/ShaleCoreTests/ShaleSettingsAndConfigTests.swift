@@ -42,6 +42,23 @@ struct ShaleSettingsAndConfigTests {
         #expect(recovered.exportIncludeTableOfContents == true)
     }
 
+    @Test("showMarkdownSymbols defaults to Never and reads the on/off setting it replaced", arguments: [
+        (#"{}"#, MarkdownSymbols.never),
+        (#"{"hideInactiveSyntaxMarkers": false}"#, .always),
+        (#"{"hideInactiveSyntaxMarkers": true}"#, .never),
+        (#"{"hideInactiveSyntaxMarkers": false, "showMarkdownSymbols": "Active Line"}"#, .activeLine),
+        (#"{"hideInactiveSyntaxMarkers": "no"}"#, .never),
+    ])
+    func showMarkdownSymbols(json: String, expected: MarkdownSymbols) throws {
+        #expect(ShaleConfig.allowedMarkdownSymbols == MarkdownSymbols.allCases.map(\.rawValue))
+        let config = try ShaleConfig.decode(Data(json.utf8))
+        #expect(config.showMarkdownSymbols == expected.rawValue)
+        #expect(config.validate().isEmpty)
+        let saved = try config.encodedJSON()
+        #expect(try ShaleConfig.decode(saved) == config)
+        #expect(!String(decoding: saved, as: UTF8.self).contains("hideInactiveSyntaxMarkers"))
+    }
+
     @Test("launchBehavior defaults to the welcome window, round-trips, and rejects unknown values")
     func launchBehavior() throws {
         #expect(ShaleConfig.allowedLaunchBehaviors == LaunchBehavior.allCases.map(\.rawValue))

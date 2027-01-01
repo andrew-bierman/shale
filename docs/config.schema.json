@@ -96,10 +96,11 @@
       "enum": ["HUD Glass", "Sidebar Glass", "Popover Glass"],
       "default": "HUD Glass"
     },
-    "hideInactiveSyntaxMarkers": {
-      "type": "boolean",
-      "description": "Hide Markdown syntax markers on inactive lines in inline mode.",
-      "default": true
+    "showMarkdownSymbols": {
+      "type": "string",
+      "description": "When inline mode shows Markdown symbols such as ** and #. Replaces hideInactiveSyntaxMarkers, which is still read: false means Always.",
+      "enum": ["Never", "Active Line", "Always"],
+      "default": "Never"
     },
     "highlightCodeFencesInline": {
       "type": "boolean",

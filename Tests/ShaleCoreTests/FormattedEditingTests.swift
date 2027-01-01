@@ -1,0 +1,382 @@
+import Foundation
+import Testing
+@testable import ShaleCore
+
+/// An editor with its Markdown symbols hidden, without the text view. `|` marks the cursor, and a
+/// pair of them marks a selection.
+private struct Editor {
+    var source: String
+    var selection: NSRange
+    var typingStyles: Set<InlineTextStyle>?
+
+    init(_ marked: String) {
+        let parts = marked.components(separatedBy: "|")
+        source = parts.joined()
+        let start = parts[0].utf16.count
+        selection = NSRange(location: start, length: parts.count > 2 ? parts[1].utf16.count : 0)
+    }
+
+    var document: FormattedDocument { FormattedDocument(source) }
+
+    var marked: String {
+        let text = NSMutableString(string: source)
+        if selection.length > 0 { text.insert("|", at: NSMaxRange(selection)) }
+        text.insert("|", at: selection.location)
+        return text as String
+    }
+
+    /// What a person reads: no hidden symbols.
+    var visible: String {
+        let text = NSMutableString(string: source)
+        for range in document.hiddenRanges.reversed() { text.deleteCharacters(in: range) }
+        return text as String
+    }
+
+    mutating func apply(_ result: FormattedEditing.Result) {
+        if let edit = result.edit {
+            source = (source as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+            selection = edit.selection
+        }
+        typingStyles = result.typingStyles
+    }
+
+    mutating func replace(_ range: NSRange, with text: String) {
+        if let result = FormattedEditing.replace(
+            range, with: text, in: document, selection: selection, typingStyles: typingStyles
+        ) {
+            apply(result)
+        } else {
+            source = (source as NSString).replacingCharacters(in: range, with: text)
+            selection = NSRange(location: range.location + text.utf16.count, length: 0)
+            typingStyles = nil
+        }
+        selection = document.restingSelection(selection)
+    }
+
+    mutating func type(_ text: String) {
+        for character in text { replace(selection, with: String(character)) }
+    }
+
+    mutating func backspace() {
+        guard selection.length == 0 else { return replace(selection, with: "") }
+        guard selection.location > 0 else { return }
+        let range = (source as NSString).rangeOfComposedCharacterSequence(at: selection.location - 1)
+        replace(range, with: "")
+    }
+
+    mutating func deleteForward() {
+        guard selection.length == 0 else { return replace(selection, with: "") }
+        guard selection.location < source.utf16.count else { return }
+        replace((source as NSString).rangeOfComposedCharacterSequence(at: selection.location), with: "")
+    }
+
+    mutating func toggle(_ style: InlineTextStyle) {
+        if let result = FormattedEditing.toggle(
+            style, in: document, selection: selection, typingStyles: typingStyles
+        ) { apply(result) }
+    }
+
+    mutating func moveRight() {
+        selection = NSRange(location: document.offset(after: selection.location), length: 0)
+        typingStyles = nil
+    }
+
+    mutating func moveLeft() {
+        selection = NSRange(location: document.offset(before: selection.location), length: 0)
+        typingStyles = nil
+    }
+}
+
+private func edited(_ marked: String, _ change: (inout Editor) -> Void) -> String {
+    var editor = Editor(marked)
+    change(&editor)
+    return editor.marked
+}
+
+@Suite("Editing with Markdown symbols hidden")
+struct FormattedEditingTests {
+    // MARK: Typing
+
+    @Test("Typing Markdown turns into formatting", arguments: [
+        ("**bold** next", "bold next"),
+        ("*soft* next", "soft next"),
+        ("~~gone~~ next", "gone next"),
+        ("`code` next", "code next"),
+        ("# Title", "Title"),
+        ("### Title", "Title"),
+        ("> Quote", "Quote"),
+        ("a [link](https://x.com) b", "a link b"),
+        ("- **a** b", "- a b"),
+    ])
+    func typingMarkdown(typed: String, visible: String) {
+        var editor = Editor("|")
+        editor.type(typed)
+        #expect(editor.source == typed)
+        #expect(editor.visible == visible)
+        #expect(editor.selection.location == typed.utf16.count)
+    }
+
+    @Test("Typing inside and beside styled text", arguments: [
+        ("**bo|ld**", "x", "**box|ld**"),
+        ("**bold|**", "er", "**bolder|**"),
+        ("**bold**|", " x", "**bold** x|"),
+        ("**bold|**", " x", "**bold x|**"),
+        ("**|bold**", "x", "**x|bold**"),
+        ("**|bold**", " ", " |**bold**"),
+        ("# |Title", "x", "# x|Title"),
+        ("[la|bel](u)", "x", "[lax|bel](u)"),
+    ])
+    func typing(before: String, typed: String, after: String) {
+        #expect(edited(before) { $0.type(typed) } == after)
+    }
+
+    @Test("Styles switched on for what is typed next")
+    func typingStyles() {
+        #expect(edited("a |") { $0.toggle(.bold); $0.type("b c"); $0.toggle(.bold); $0.type(" d") } == "a **b c** d|")
+        #expect(edited("|") { $0.toggle(.bold); $0.toggle(.italic); $0.type("x") }.replacingOccurrences(of: "|", with: "") == "***x***")
+        #expect(edited("|") { $0.toggle(.bold); $0.toggle(.bold); $0.type("x") } == "x|")
+        #expect(edited("**bo|ld**") { $0.toggle(.bold); $0.type("x") } == "**bo**x|**ld**")
+    }
+
+    // MARK: Deleting
+
+    @Test("Backspace", arguments: [
+        ("**bold**|", "**bol|**"),
+        ("**bold|**", "**bol|**"),
+        ("**b|**", "|"),
+        ("a **b**|", "a |"),
+        ("**a b|**", "**a** |"),
+        ("x**|bold**", "|**bold**"),
+        ("# |Title", "|Title"),
+        ("# |", "|"),
+        ("- |item", "|item"),
+        ("1. |item", "|item"),
+        ("- [ ] |task", "|task"),
+        ("> |quote", "|quote"),
+        ("- |**bold**", "|**bold**"),
+        ("one\n|two", "one|two"),
+        ("one\n# |Two", "one\n|Two"),
+        ("**a**\n|b", "**a|**b"),
+        ("[label](https://x.com)|", "[labe|](https://x.com)"),
+        ("[l](https://x.com)|", "|"),
+        ("`c`|", "|"),
+        ("👨‍👩‍👧**é**|", "👨‍👩‍👧|"),
+    ])
+    func backspace(before: String, after: String) {
+        #expect(edited(before) { $0.backspace() } == after)
+    }
+
+    @Test("Forward delete", arguments: [
+        ("a|**b**", "a|"),
+        ("**bol|d**", "**bol|**"),
+        ("**|bold**", "**|old**"),
+        ("one|\n# Two", "one|Two"),
+        ("one|\n- two", "one|two"),
+    ])
+    func forwardDelete(before: String, after: String) {
+        #expect(edited(before) { $0.deleteForward() } == after)
+    }
+
+    @Test("Deleting a selection keeps the symbols in pairs", arguments: [
+        ("a |b **c| d** e", "a |**d** e"),
+        ("**a |b** c| d", "**a**| d"),
+        ("**|bold|**", "|"),
+        ("x |**bold**| y", "x | y"),
+        ("[la|bel](u) a|b", "[la|](u)b"),
+        ("# Ti|tle\n**b|old**", "# Ti|**old**"),
+        ("|# Title\n|next", "|next"),
+        ("**a|b|c**", "**a|c**"),
+    ])
+    func deleteSelection(before: String, after: String) {
+        #expect(edited(before) { $0.backspace() } == after)
+    }
+
+    // MARK: Return
+
+    @Test("Return", arguments: [
+        ("# Title|", "# Title\n|"),
+        ("# Ti|tle", "# Ti\n|tle"),
+        ("# |Title", "\n# |Title"),
+        ("- one|", "- one\n- |"),
+        ("- one\n- |", "- one\n|"),
+        ("- on|e", "- on\n- |e"),
+        ("1. one|\n2. two", "1. one\n2. |\n3. two"),
+        ("- [x] done|", "- [x] done\n- [ ] |"),
+        ("> quote|", "> quote\n> |"),
+        ("**bo|ld**", "**bo**\n**|ld**"),
+        ("plain|", "plain\n|"),
+    ])
+    func returnKey(before: String, after: String) {
+        #expect(edited(before) { $0.type("\n") } == after)
+    }
+
+    // MARK: Styles
+
+    @Test("Bold on a selection", arguments: [
+        ("a |word| b", "a **|word|** b"),
+        ("a **|word|** b", "a |word| b"),
+        ("**one |two| three**", "**one** |two| **three**"),
+        ("|one **two**|", "**|one two|**"),
+        ("a| word |b", "a **|word|** b"),
+        ("|one\ntwo|", "**|one**\n**two|**"),
+        ("# |Title|", "# **|Title|**"),
+        ("*|soft|*", "***|soft|***"),
+    ])
+    func bold(before: String, after: String) {
+        #expect(edited(before) { $0.toggle(.bold) } == after)
+    }
+
+    @Test("Bold, italic, strikethrough and code can be put on and taken off again", arguments: InlineTextStyle.allCases)
+    func toggleTwice(style: InlineTextStyle) {
+        var editor = Editor("some |plain words| here")
+        editor.toggle(style)
+        #expect(editor.visible == "some plain words here")
+        #expect(editor.source != "some plain words here")
+        editor.toggle(style)
+        #expect(editor.marked == "some |plain words| here")
+    }
+
+    @Test("Styles do nothing in a code block")
+    func codeBlock() {
+        #expect(edited("```\n|code|\n```") { $0.toggle(.bold) } == "```\n|code|\n```")
+    }
+
+    // MARK: Links
+
+    @Test("A link's address can be read, changed and removed")
+    func links() throws {
+        func set(_ marked: String, _ address: String) -> String {
+            edited(marked) { editor in
+                if let result = FormattedEditing.setLink(address, in: editor.document, selection: editor.selection) {
+                    editor.apply(result)
+                }
+            }
+        }
+        let editor = Editor("see [the m|ap](https://a.com) ok")
+        #expect(FormattedEditing.linkAddress(in: editor.document, selection: editor.selection) == "https://a.com")
+        #expect(set("see [the m|ap](https://a.com) ok", "https://b.com") == "see [the map|](https://b.com) ok")
+        #expect(set("see [the m|ap](https://a.com) ok", "") == "see the map| ok")
+        #expect(set("see |the map| ok", "https://b.com") == "see [|the map|](https://b.com) ok")
+        #expect(set("see |", "https://b.com") == "see [https://b.com](https://b.com)|")
+        #expect(FormattedEditing.linkAddress(in: Editor("a|b").document, selection: NSRange(location: 1, length: 0)) == nil)
+    }
+
+    // MARK: Copying
+
+    @Test("Copied text is Markdown that stands on its own", arguments: [
+        ("**some |bold| text**", "**bold**"),
+        ("a |b **c| d**", "b **c**"),
+        ("# |Title|", "Title"),
+        ("|# Title\n|next", "# Title\n"),
+        ("[a |link| here](u)", "[link](u)"),
+        ("|plain| x", "plain"),
+    ])
+    func copying(marked: String, copied: String) {
+        let editor = Editor(marked)
+        #expect(FormattedEditing.markdown(in: editor.selection, of: editor.document) == copied)
+    }
+
+    // MARK: Moving
+
+    @Test("Arrow keys stop once at each place on screen, both ways", arguments: [
+        "a **b** c", "# T\n\n- **x** [y](https://z.com/a b)!", "***a***b", "> q\n> `c`", "- [ ] t\n1. n", "[l](u)[m](v)",
+    ])
+    func arrows(source: String) {
+        var editor = Editor("|" + source)
+        editor.selection.location = editor.document.cursorOffset(0)
+        var rightward = [editor.selection.location]
+        for _ in 0...source.utf16.count {
+            let before = editor.selection.location
+            editor.moveRight()
+            guard editor.selection.location != before else { break }
+            #expect(!editor.document.looksSame(before, editor.selection.location))
+            rightward.append(editor.selection.location)
+        }
+        var leftward = [editor.selection.location]
+        for _ in 0...source.utf16.count {
+            let before = editor.selection.location
+            editor.moveLeft()
+            guard editor.selection.location != before else { break }
+            leftward.append(editor.selection.location)
+        }
+        #expect(leftward.count == rightward.count)
+        #expect(leftward.last == rightward.first)
+    }
+
+    @Test("The cursor never rests inside a hidden symbol")
+    func resting() {
+        let document = FormattedDocument("# A **bold** [link](https://example.com) end")
+        for offset in 0...document.source.utf16.count {
+            for place in [document.restingOffset(offset), document.cursorOffset(offset)] {
+                #expect(!document.hiddenRanges.contains { $0.location < place && place < NSMaxRange($0) }, "offset \(offset)")
+            }
+        }
+    }
+
+    // MARK: Everything at once
+
+    private struct Random: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            return state
+        }
+    }
+
+    private static let samples = [
+        "# Weekend\n\nWe leave **Friday after work** and *get back* late.\n\n- Tent\n- **Stove** with `two` cans\n",
+        "A [campground map](https://example.com/a_b) and ~~old~~ **new *mixed* text** here.\r\n\r\n> A **quote**\r\n",
+        "- [ ] one\n- [x] **two**\n\n1. first\n2. *second*\n\n```swift\nlet a = \"**no**\"\n```\n\n| a | b |\n| --- | --- |\n| 1 | **2** |\n",
+        "Emoji 👩‍🚀 **bold 🎉** é_x_ __under__ 2 * 3 * 4 `a*b*` end",
+    ]
+
+    /// Long runs of random keys. Deleting must remove only what was selected or one visible
+    /// character, and no edit may touch a line it was not made on.
+    @Test("Random editing keeps the text a person sees", arguments: 1...40)
+    func randomEditing(seed: Int) {
+        var random = Random(state: UInt64(seed) &* 0x9E37_79B9_7F4A_7C15)
+        for sample in Self.samples {
+            var editor = Editor("|" + sample)
+            for step in 0..<60 {
+                let length = editor.source.utf16.count
+                let start = Int.random(in: 0...length, using: &random)
+                let end = Bool.random(using: &random) ? start : min(length, start + Int.random(in: 0...12, using: &random))
+                editor.selection = editor.document.restingSelection(NSRange(location: start, length: end - start))
+                editor.typingStyles = nil
+                let before = editor
+                let action = Int.random(in: 0..<6, using: &random)
+                switch action {
+                case 0: editor.type(["a", " ", "z b", "é"].randomElement(using: &random)!)
+                case 1: editor.type("\n")
+                case 2: editor.backspace()
+                case 3: editor.deleteForward()
+                default: editor.toggle(InlineTextStyle.allCases.randomElement(using: &random)!)
+                }
+                let note: Comment = "seed \(seed) step \(step) action \(action): \(before.marked.debugDescription) -> \(editor.marked.debugDescription)"
+                #expect(NSMaxRange(editor.selection) <= editor.source.utf16.count, note)
+                if action >= 4 {
+                    #expect(editor.visible == before.visible, note)
+                }
+                if action == 0, before.selection.length == 0, !before.document.lines[before.document.lineIndex(at: before.selection.location)].isLiteral {
+                    #expect(editor.visible.utf16.count >= before.visible.utf16.count, note)
+                }
+                let first = before.document.lines[before.document.lineIndex(at: before.selection.location)]
+                let head = (before.source as NSString).substring(to: max(0, first.location - 2))
+                #expect(editor.source.utf16.starts(with: head.utf16), note)
+            }
+        }
+    }
+
+    @Test("A long document stays quick to type in")
+    func speed() {
+        let source = String(repeating: Self.samples[0], count: 2_000)
+        var editor = Editor("|" + source)
+        editor.selection.location = source.utf16.count / 2
+        let clock = ContinuousClock()
+        let time = clock.measure { for _ in 0..<5 { editor.type("a") } }
+        print("five keys in \(source.utf16.count) characters: \(time)")
+        #expect(time < .seconds(5))
+    }
+}

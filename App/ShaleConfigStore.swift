@@ -266,7 +266,7 @@ final class ShaleConfigStore {
             previewStyle: d.string(forKey: ShaleSettingsKeys.previewStyle) ?? defaults.previewStyle,
             windowTransparency: d.object(forKey: ShaleSettingsKeys.windowTransparency) as? Double ?? defaults.windowTransparency,
             vibrancyMaterial: d.string(forKey: ShaleSettingsKeys.vibrancyMaterial) ?? defaults.vibrancyMaterial,
-            hideInactiveSyntaxMarkers: d.object(forKey: ShaleSettingsKeys.hideInactiveSyntaxMarkers) as? Bool ?? defaults.hideInactiveSyntaxMarkers,
+            showMarkdownSymbols: MarkdownSymbols.current.rawValue,
             highlightCodeFencesInline: d.object(forKey: ShaleSettingsKeys.highlightCodeFencesInline) as? Bool ?? defaults.highlightCodeFencesInline,
             showDiagramsDrawerInInline: d.object(forKey: ShaleSettingsKeys.showDiagramsDrawerInInline) as? Bool ?? defaults.showDiagramsDrawerInInline,
             autoLinkPastedURLs: d.object(forKey: ShaleSettingsKeys.autoLinkPastedURLs) as? Bool ?? defaults.autoLinkPastedURLs,
@@ -320,7 +320,7 @@ final class ShaleConfigStore {
         setString(c.previewStyle, forKey: ShaleSettingsKeys.previewStyle)
         setDouble(c.windowTransparency, forKey: ShaleSettingsKeys.windowTransparency)
         setString(c.vibrancyMaterial, forKey: ShaleSettingsKeys.vibrancyMaterial)
-        setBool(c.hideInactiveSyntaxMarkers, forKey: ShaleSettingsKeys.hideInactiveSyntaxMarkers)
+        setString(c.showMarkdownSymbols, forKey: ShaleSettingsKeys.showMarkdownSymbols)
         setBool(c.highlightCodeFencesInline, forKey: ShaleSettingsKeys.highlightCodeFencesInline)
         setBool(c.showDiagramsDrawerInInline, forKey: ShaleSettingsKeys.showDiagramsDrawerInInline)
         setBool(c.autoLinkPastedURLs, forKey: ShaleSettingsKeys.autoLinkPastedURLs)
