@@ -183,7 +183,15 @@ final class NativeChromeUITests: XCTestCase {
         let heading = app.buttons["shale.outlineHeading.middle-section"]
 
         XCTAssertTrue(app.navigationBars["Outline"].waitForExistence(timeout: 5), "The sidebar should be titled Outline.")
-        XCTAssertTrue(eventually { heading.exists && heading.isHittable }, "The sidebar should list the headings.")
+        // `isHittable` records a failure of its own for a row that has slid off screen, so ask for
+        // it only while the row's frame is on screen.
+        let isShown = {
+            guard heading.exists else { return false }
+            let frame = heading.frame
+            return !frame.isEmpty && app.windows.firstMatch.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+                && heading.isHittable
+        }
+        XCTAssertTrue(eventually { isShown() }, "The sidebar should list the headings.")
 
         let toggle = app.buttons["shale.sidebarButton"]
         XCTAssertEqual(
@@ -191,11 +199,11 @@ final class NativeChromeUITests: XCTestCase {
             "There should be one sidebar button, not Shale's and the system's."
         )
         tapWhenReady(toggle, "The sidebar button should be available.")
-        XCTAssertTrue(eventually { !heading.exists || !heading.isHittable }, "The sidebar should collapse.")
+        XCTAssertTrue(eventually { !isShown() }, "The sidebar should collapse.")
         XCTAssertTrue(editor.isHittable, "The document should stay visible without the sidebar.")
 
         tapWhenReady(toggle, "The sidebar button should stay available while the sidebar is collapsed.")
-        XCTAssertTrue(eventually { heading.exists && heading.isHittable }, "The sidebar should come back.")
+        XCTAssertTrue(eventually { isShown() }, "The sidebar should come back.")
     }
 
     // MARK: - Find and palette
