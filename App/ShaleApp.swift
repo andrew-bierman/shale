@@ -10,6 +10,10 @@ import UIKit
 #if os(macOS)
 @MainActor
 final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
+    private var isPlainLaunch = false
+    private var hasRestoredWindows = false
+    private var isWaitingForRestoredWindows = false
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         // The welcome window takes the place of the Open panel `DocumentGroup` shows at launch.
         UserDefaults.standard.register(defaults: ["NSShowAppCentricOpenPanelInsteadOfUntitledFile": false])
@@ -21,12 +25,20 @@ final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
             forEventClass: AEEventClass(kCoreEventClass),
             andEventID: AEEventID(kAEOpenApplication)
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(didRestoreWindows),
+            name: NSApplication.didFinishRestoringWindowsNotification, object: nil
+        )
     }
 
-    /// A launch with no file to open. Restored windows are already back by now.
+    /// A launch with no file to open. It comes before `applicationDidFinishLaunching`.
     @objc private func handleOpenApplication(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
-        guard (ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"] ?? "").isEmpty else { return }
-        showLaunchWindow()
+        isPlainLaunch = true
+    }
+
+    @objc private func didRestoreWindows(_ notification: Notification) {
+        hasRestoredWindows = true
+        if isWaitingForRestoredWindows { showLaunchWindow() }
     }
 
     /// The welcome window or a blank note, as chosen in Settings, unless a document is already open.
@@ -47,10 +59,12 @@ final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"], !path.isEmpty else {
-            // A launch can arrive without the event above, as when the binary is run directly. A launch
-            // that opens a file is not a default one, and its document may not be there yet.
+            // Not a default launch when a file is opening or windows are coming back. Neither kind of
+            // document may be here yet, so a file is left to open and windows are waited for.
             if notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true {
                 Task { @MainActor in showLaunchWindow() }
+            } else if isPlainLaunch {
+                if hasRestoredWindows { showLaunchWindow() } else { isWaitingForRestoredWindows = true }
             }
             return
         }

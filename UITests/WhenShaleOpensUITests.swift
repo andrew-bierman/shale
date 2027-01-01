@@ -111,6 +111,27 @@ final class WhenShaleOpensUITests: XCTestCase {
     }
 
     @MainActor
+    func testANoteThatComesBackGetsNoBlankNoteBesideIt() throws {
+        let app = try blankNoteApp()
+        app.launch()
+        assertOnlyABlankNote(in: app, "A launch")
+        app.typeText("unsaved words")
+        // macOS keeps a copy of an unsaved note when its app loses focus.
+        XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        app.terminate()
+
+        app.launch()
+        XCTAssertTrue(
+            eventually { (app.textViews.firstMatch.value as? String) == "unsaved words" }, "The note should come back."
+        )
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        let windows = app.windows.count
+        discardNote(in: app)
+        XCTAssertEqual(windows, 1, "Only the note that came back should open.")
+    }
+
+    @MainActor
     func testOpeningAFileGivesNoBlankNote() throws {
         let file = try write("# Opened Directly\n", to: "direct.md")
         let app = try blankNoteApp()
