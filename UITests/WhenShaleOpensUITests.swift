@@ -60,7 +60,7 @@ final class WhenShaleOpensUITests: XCTestCase {
     @MainActor
     private func discardNote(in app: XCUIApplication) {
         app.typeKey("w", modifierFlags: .command)
-        let delete = app.buttons.matching(NSPredicate(format: "label IN %@", ["Delete", "Don’t Save"])).firstMatch
+        let delete = app.buttons["DontSaveButton"]
         if delete.waitForExistence(timeout: 5) { delete.click() }
         XCTAssertTrue(eventually { !app.windows["Untitled"].exists }, "The note should close.")
     }
