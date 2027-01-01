@@ -78,7 +78,11 @@ final class FormattedInlineEditing {
             storage.addAttributes(hidden, range: range)
         }
         for range in document.bulletRanges where NSMaxRange(range) <= storage.length {
-            storage.addAttribute(.inlineDisplayGlyph, value: "•", range: range)
+            storage.addAttributes([
+                .inlineDisplayGlyph: "•",
+                .font: InlineFont.systemFont(ofSize: options.fontSize, weight: .black),
+                .foregroundColor: palette.text.withAlphaComponent(0.75),
+            ], range: range)
         }
         for box in document.checkboxes where NSMaxRange(box.range) <= storage.length {
             storage.addAttributes(hidden, range: box.range)
