@@ -122,7 +122,7 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
         #if os(macOS)
         // Close the note without keeping it, so nothing is left for a later launch to recover.
         app.typeKey("w", modifierFlags: .command)
-        let delete = app.buttons.matching(NSPredicate(format: "label IN %@", ["Delete", "Don’t Save"])).firstMatch
+        let delete = app.buttons["DontSaveButton"]
         if delete.waitForExistence(timeout: 5) { delete.click() }
         #endif
     }
