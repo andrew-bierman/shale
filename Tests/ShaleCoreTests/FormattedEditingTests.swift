@@ -146,7 +146,7 @@ struct FormattedEditingTests {
         ("**b|**", "|"),
         ("a **b**|", "a |"),
         ("**a b|**", "**a** |"),
-        ("x**|bold**", "|**bold**"),
+        ("x**|bold**", "**|bold**"),
         ("# |Title", "|Title"),
         ("# |", "|"),
         ("- |item", "|item"),
@@ -156,7 +156,9 @@ struct FormattedEditingTests {
         ("- |**bold**", "|**bold**"),
         ("one\n|two", "one|two"),
         ("one\n# |Two", "one\n|Two"),
-        ("**a**\n|b", "**a|**b"),
+        ("**a**\n|b", "**a**|b"),
+        ("- \n|text", "- |text"),
+        ("- one\n- [ ] \n|text", "- one\n- [ ] |text"),
         ("[label](https://x.com)|", "[labe|](https://x.com)"),
         ("[l](https://x.com)|", "|"),
         ("`c`|", "|"),
@@ -172,6 +174,8 @@ struct FormattedEditingTests {
         ("**|bold**", "**|old**"),
         ("one|\n# Two", "one|Two"),
         ("one|\n- two", "one|two"),
+        ("|\n# Two", "# |Two"),
+        ("- |\ntwo", "- |two"),
     ])
     func forwardDelete(before: String, after: String) {
         #expect(edited(before) { $0.deleteForward() } == after)
@@ -341,8 +345,11 @@ struct FormattedEditingTests {
             var editor = Editor("|" + sample)
             for step in 0..<60 {
                 let length = editor.source.utf16.count
-                let start = Int.random(in: 0...length, using: &random)
-                let end = Bool.random(using: &random) ? start : min(length, start + Int.random(in: 0...12, using: &random))
+                func whole(_ offset: Int) -> Int {
+                    offset >= length ? length : (editor.source as NSString).rangeOfComposedCharacterSequence(at: offset).location
+                }
+                let start = whole(Int.random(in: 0...length, using: &random))
+                let end = Bool.random(using: &random) ? start : max(start, whole(start + Int.random(in: 0...12, using: &random)))
                 editor.selection = editor.document.restingSelection(NSRange(location: start, length: end - start))
                 editor.typingStyles = nil
                 let before = editor
@@ -359,12 +366,14 @@ struct FormattedEditingTests {
                 if action >= 4 {
                     #expect(editor.visible == before.visible, note)
                 }
-                if action == 0, before.selection.length == 0, !before.document.lines[before.document.lineIndex(at: before.selection.location)].isLiteral {
-                    #expect(editor.visible.utf16.count >= before.visible.utf16.count, note)
+                // Symbols left without a partner can find one as the text around them changes.
+                if action == 0, before.selection.length == 0, !before.visible.contains(where: { "`*_~[".contains($0) }) {
+                    #expect(editor.visible.utf16.count > before.visible.utf16.count, note)
                 }
-                let first = before.document.lines[before.document.lineIndex(at: before.selection.location)]
-                let head = (before.source as NSString).substring(to: max(0, first.location - 2))
-                #expect(editor.source.utf16.starts(with: head.utf16), note)
+                // Backspace can join a line to the one before it. Nothing earlier may change.
+                let line = before.document.lineIndex(at: before.selection.location)
+                let untouched = (before.source as NSString).substring(to: before.document.lines[max(0, line - 1)].location)
+                #expect(Array(editor.source.utf16.prefix(untouched.utf16.count)) == Array(untouched.utf16), note)
             }
         }
     }

@@ -76,6 +76,16 @@ public enum FormattedEditing {
         if position == units.count {
             guard lineIndex + 1 < document.lines.count else { return Result(edit: nil, typingStyles: nil) }
             let next = document.lines[lineIndex + 1]
+            if units.isEmpty, !line.hasPrefix {
+                // Taking away an empty line leaves the next one as it is, heading and all.
+                return Result(
+                    edit: MarkdownEdit(
+                        range: NSRange(location: line.location, length: line.next - line.location),
+                        replacement: "", caret: line.location + next.contentStart - next.location
+                    ),
+                    typingStyles: nil
+                )
+            }
             let end = max(next.contentStart, NSMaxRange(range))
             return replaceVisible(NSRange(location: line.end, length: end - line.end), with: "", in: document, native: range)
         }
@@ -314,7 +324,8 @@ public enum FormattedEditing {
         // Taking whole lines takes their heading, quote or list symbols too, and leaves the
         // symbols of the line that moves up.
         let takesFirstLine = start == 0 && range.length > 0
-            && (range.location < first.contentStart || lines.count > 1 && NSMaxRange(range) <= last.location)
+            && (range.location < first.contentStart
+                || !first.hasPrefix && lines.count > 1 && NSMaxRange(range) <= last.location)
         if takesFirstLine, first.hasPrefix || lines.count > 1 {
             let keepsLast = lines.count > 1 && NSMaxRange(range) <= last.location
             region.prefix = keepsLast
