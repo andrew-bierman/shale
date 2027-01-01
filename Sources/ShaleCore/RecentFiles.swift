@@ -17,6 +17,16 @@ public struct RecentFile: Codable, Sendable, Equatable, Identifiable {
     }
 
     public var folder: String {
+        let folder = directoryName
+        // Files keeps these under names of its own that it never shows anyone.
+        switch folder {
+        case "File Provider Storage": return "On This Device"
+        case "com~apple~CloudDocs": return "iCloud Drive"
+        default: return folder
+        }
+    }
+
+    private var directoryName: String {
         if let fast = Self.fastParentComponent(of: path) {
             return fast
         }
