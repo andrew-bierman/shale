@@ -340,7 +340,7 @@ public struct FormattedDocument: @unchecked Sendable {
         let units = units(of: lines[index])
         let position = Self.unitIndex(at: offset, in: units)
         if position < units.count { return cursorOffset(NSMaxRange(units[position].range)) }
-        guard index + 1 < lines.count else { return text.length }
+        guard index + 1 < lines.count else { return offset }
         return textStart(of: lines[index + 1], units: self.units(of: lines[index + 1]))
     }
 

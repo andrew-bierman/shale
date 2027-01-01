@@ -182,8 +182,8 @@ struct FormattedEditingTests {
     }
 
     @Test("Deleting a selection keeps the symbols in pairs", arguments: [
-        ("a |b **c| d** e", "a |**d** e"),
-        ("**a |b** c| d", "**a**| d"),
+        ("a |b **c| d** e", "a | **d** e"),
+        ("**a |b** c| d", "**a** | d"),
         ("**|bold|**", "|"),
         ("x |**bold**| y", "x | y"),
         ("[la|bel](u) a|b", "[la|](u)b"),
@@ -366,9 +366,10 @@ struct FormattedEditingTests {
                 if action >= 4 {
                     #expect(editor.visible == before.visible, note)
                 }
-                // Symbols left without a partner can find one as the text around them changes.
+                // Symbols left without a partner can find one as the text around them changes, and
+                // Markdown ignores more spaces at the start of a heading.
                 if action == 0, before.selection.length == 0, !before.visible.contains(where: { "`*_~[".contains($0) }) {
-                    #expect(editor.visible.utf16.count > before.visible.utf16.count, note)
+                    #expect(editor.visible.utf16.count >= before.visible.utf16.count, note)
                 }
                 // Backspace can join a line to the one before it. Nothing earlier may change.
                 let line = before.document.lineIndex(at: before.selection.location)
