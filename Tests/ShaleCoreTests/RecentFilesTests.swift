@@ -30,6 +30,15 @@ struct RecentFilesTests {
         #expect(recents.entries.first?.bookmark == Data("new".utf8))
     }
 
+    @Test("Storage folders are named as Files names them", arguments: [
+        ("/x/File Provider Storage/a.md", "On This Device"),
+        ("/x/Mobile Documents/com~apple~CloudDocs/a.md", "iCloud Drive"),
+        ("/x/File Provider Storage/Work/a.md", "Work")
+    ])
+    func storageFolderNames(path: String, folder: String) {
+        #expect(file(path).folder == folder)
+    }
+
     @Test("The folder is shown only when two names match")
     func titles() {
         var recents = RecentFiles()
