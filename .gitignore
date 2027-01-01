@@ -13,3 +13,4 @@ QuickLookExtension/Info.plist
 .codex/
 .cursor/
 CLAUDE.md
+__pycache__/

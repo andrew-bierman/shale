@@ -281,7 +281,8 @@ final class ShaleConfigStore {
             editorAutoClosePairs: d.object(forKey: ShaleSettingsKeys.editorAutoClosePairs) as? Bool ?? defaults.editorAutoClosePairs,
             exportTheme: d.string(forKey: ShaleSettingsKeys.exportTheme) ?? defaults.exportTheme,
             exportIncludeTableOfContents: d.object(forKey: ShaleSettingsKeys.exportIncludeTableOfContents) as? Bool ?? defaults.exportIncludeTableOfContents,
-            exportIncludePrintStyles: d.object(forKey: ShaleSettingsKeys.exportIncludePrintStyles) as? Bool ?? defaults.exportIncludePrintStyles
+            exportIncludePrintStyles: d.object(forKey: ShaleSettingsKeys.exportIncludePrintStyles) as? Bool ?? defaults.exportIncludePrintStyles,
+            launchBehavior: d.string(forKey: ShaleSettingsKeys.launchBehavior) ?? defaults.launchBehavior
         )
     }
 
@@ -335,6 +336,7 @@ final class ShaleConfigStore {
         setString(c.exportTheme, forKey: ShaleSettingsKeys.exportTheme)
         setBool(c.exportIncludeTableOfContents, forKey: ShaleSettingsKeys.exportIncludeTableOfContents)
         setBool(c.exportIncludePrintStyles, forKey: ShaleSettingsKeys.exportIncludePrintStyles)
+        setString(c.launchBehavior, forKey: ShaleSettingsKeys.launchBehavior)
     }
 
     private func startWatching() {

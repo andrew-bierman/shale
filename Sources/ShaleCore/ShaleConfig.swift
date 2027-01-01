@@ -19,6 +19,14 @@ public enum TitleBarStyle: String, CaseIterable, Identifiable, Sendable {
     public var id: Self { self }
 }
 
+/// What Shale shows when it opens with no document to return to.
+public enum LaunchBehavior: String, CaseIterable, Identifiable, Sendable {
+    case welcome = "Welcome Window"
+    case blankNote = "New Blank Note"
+
+    public var id: Self { self }
+}
+
 /// Portable JSON configuration model for Shale (`~/.config/shale/config.json`).
 ///
 /// Missing, `null`, or wrongly typed keys in a hand-edited JSON file fall back to their default values.
@@ -59,6 +67,10 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         "System", "Light", "Dark", "Sepia"
     ]
 
+    public static let allowedLaunchBehaviors: [String] = [
+        "Welcome Window", "New Blank Note"
+    ]
+
     /// Shared immutable default configuration instance.
     public static let defaultConfig = ShaleConfig()
 
@@ -72,6 +84,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     private static let allowedExternalReloadBehaviorSet = Set(allowedExternalReloadBehaviors)
     private static let allowedTitleBarStyleSet = Set(allowedTitleBarStyles)
     private static let allowedExportThemeSet = Set(allowedExportThemes)
+    private static let allowedLaunchBehaviorSet = Set(allowedLaunchBehaviors)
 
     private static let sharedDecoder = Mutex(JSONDecoder())
     private static let sharedEncoder: Mutex<JSONEncoder> = {
@@ -123,6 +136,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public var exportTheme: String
     public var exportIncludeTableOfContents: Bool
     public var exportIncludePrintStyles: Bool
+    public var launchBehavior: String
 
     public init(
         defaultViewMode: String = "Split",
@@ -153,7 +167,8 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         editorAutoClosePairs: Bool = true,
         exportTheme: String = "System",
         exportIncludeTableOfContents: Bool = false,
-        exportIncludePrintStyles: Bool = true
+        exportIncludePrintStyles: Bool = true,
+        launchBehavior: String = LaunchBehavior.welcome.rawValue
     ) {
         self.defaultViewMode = defaultViewMode
         self.toolbarModeStyle = toolbarModeStyle
@@ -184,6 +199,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         self.exportTheme = exportTheme
         self.exportIncludeTableOfContents = exportIncludeTableOfContents
         self.exportIncludePrintStyles = exportIncludePrintStyles
+        self.launchBehavior = launchBehavior
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -216,6 +232,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         case exportTheme
         case exportIncludeTableOfContents
         case exportIncludePrintStyles
+        case launchBehavior
     }
 
     public init(from decoder: Decoder) throws {
@@ -250,6 +267,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         exportTheme = c.decodeLenient(.exportTheme, fallback: d.exportTheme)
         exportIncludeTableOfContents = c.decodeLenient(.exportIncludeTableOfContents, fallback: d.exportIncludeTableOfContents)
         exportIncludePrintStyles = c.decodeLenient(.exportIncludePrintStyles, fallback: d.exportIncludePrintStyles)
+        launchBehavior = c.decodeLenient(.launchBehavior, fallback: d.launchBehavior)
     }
 
     public static func decode(_ data: Data) throws -> ShaleConfig {
@@ -308,6 +326,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
         copy.externalReloadBehavior = Self.sanitizeEnum(externalReloadBehavior, allowed: Self.allowedExternalReloadBehaviorSet, fallback: defaults.externalReloadBehavior)
         copy.titleBarStyle = Self.sanitizeEnum(titleBarStyle, allowed: Self.allowedTitleBarStyleSet, fallback: defaults.titleBarStyle)
         copy.exportTheme = Self.sanitizeEnum(exportTheme, allowed: Self.allowedExportThemeSet, fallback: defaults.exportTheme)
+        copy.launchBehavior = Self.sanitizeEnum(launchBehavior, allowed: Self.allowedLaunchBehaviorSet, fallback: defaults.launchBehavior)
 
         copy.fontSize = Self.sanitizeNumber(fontSize, range: Self.fontSizeRange, fallback: defaults.fontSize)
         copy.contentPadding = Self.sanitizeNumber(contentPadding, range: Self.contentPaddingRange, fallback: defaults.contentPadding)
@@ -345,7 +364,8 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
             StringEnumRule(key: "vibrancyMaterial", value: vibrancyMaterial, allowed: Self.allowedVibrancyMaterials, allowedSet: Self.allowedVibrancyMaterialSet),
             StringEnumRule(key: "externalReloadBehavior", value: externalReloadBehavior, allowed: Self.allowedExternalReloadBehaviors, allowedSet: Self.allowedExternalReloadBehaviorSet),
             StringEnumRule(key: "titleBarStyle", value: titleBarStyle, allowed: Self.allowedTitleBarStyles, allowedSet: Self.allowedTitleBarStyleSet),
-            StringEnumRule(key: "exportTheme", value: exportTheme, allowed: Self.allowedExportThemes, allowedSet: Self.allowedExportThemeSet)
+            StringEnumRule(key: "exportTheme", value: exportTheme, allowed: Self.allowedExportThemes, allowedSet: Self.allowedExportThemeSet),
+            StringEnumRule(key: "launchBehavior", value: launchBehavior, allowed: Self.allowedLaunchBehaviors, allowedSet: Self.allowedLaunchBehaviorSet)
         ]
     }
 

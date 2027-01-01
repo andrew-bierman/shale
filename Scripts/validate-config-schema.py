@@ -34,6 +34,7 @@ PROP_TO_ALLOWED_CONST = {
     "externalReloadBehavior": "allowedExternalReloadBehaviors",
     "titleBarStyle": "allowedTitleBarStyles",
     "exportTheme": "allowedExportThemes",
+    "launchBehavior": "allowedLaunchBehaviors",
 }
 
 PROP_TO_RANGE_CONST = {

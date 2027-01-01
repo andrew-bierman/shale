@@ -178,6 +178,12 @@
       "type": "boolean",
       "description": "Embed print-optimized @media print CSS in exported HTML documents.",
       "default": true
+    },
+    "launchBehavior": {
+      "type": "string",
+      "description": "What Shale shows when it opens with no document to return to.",
+      "enum": ["Welcome Window", "New Blank Note"],
+      "default": "Welcome Window"
     }
   }
 }

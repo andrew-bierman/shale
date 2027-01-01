@@ -25,24 +25,30 @@ final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
 
     /// A launch with no file to open. Restored windows are already back by now.
     @objc private func handleOpenApplication(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
-        guard (ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"] ?? "").isEmpty,
-              NSDocumentController.shared.documents.isEmpty else { return }
-        WelcomeWindow.show()
+        guard (ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"] ?? "").isEmpty else { return }
+        showLaunchWindow()
+    }
+
+    /// The welcome window or a blank note, as chosen in Settings, unless a document is already open.
+    private func showLaunchWindow() {
+        guard NSDocumentController.shared.documents.isEmpty else { return }
+        switch LaunchBehavior.current {
+        case .welcome: WelcomeWindow.show()
+        case .blankNote: NSDocumentController.shared.newDocument(nil)
+        }
     }
 
     /// A Dock click with nothing open. Left alone, `DocumentGroup` makes an empty untitled document.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard !flag, NSDocumentController.shared.documents.isEmpty else { return true }
-        WelcomeWindow.show()
+        showLaunchWindow()
         return false
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"], !path.isEmpty else {
             // A launch can arrive without the event above, as when the binary is run directly.
-            Task { @MainActor in
-                if NSDocumentController.shared.documents.isEmpty { WelcomeWindow.show() }
-            }
+            Task { @MainActor in showLaunchWindow() }
             return
         }
         let url = URL(fileURLWithPath: path)
@@ -380,10 +386,7 @@ private struct IOSDocumentRootView: View {
                     Task { @MainActor in await session.openRecent(recent) }
                 }
             },
-            newDocument: {
-                choseNewDocument = true
-                hasDocument = true
-            },
+            newDocument: startBlankNote,
             openDocument: { showOpenPicker = true }
         )
     }
@@ -502,10 +505,13 @@ private struct IOSDocumentRootView: View {
         }
         .onChange(of: session.openFile) { _, file in
             storedFile = file.flatMap { try? JSONEncoder().encode($0) }
+            // The file this window was coming back to could not be reopened.
+            if file == nil { skipWelcomeIfChosen() }
         }
         .task {
             prepareWindow()
             if !session.document.text.isEmpty { hasDocument = true }
+            skipWelcomeIfChosen()
             isReady = true
             await session.openLaunchFile()
         }
@@ -517,6 +523,16 @@ private struct IOSDocumentRootView: View {
         } message: {
             Text(session.errorMessage ?? "")
         }
+    }
+
+    private func startBlankNote() {
+        choseNewDocument = true
+        hasDocument = true
+    }
+
+    /// Goes straight to a blank note when Settings asks for one and there is nothing to return to.
+    private func skipWelcomeIfChosen() {
+        if showsWelcome, LaunchBehavior.current == .blankNote { startBlankNote() }
     }
 
     private func prepareWindow() {

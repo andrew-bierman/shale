@@ -2,6 +2,7 @@ import SwiftUI
 import ShaleCore
 
 enum ShaleSettingsKeys {
+    static let launchBehavior = "launchBehavior"
     static let defaultViewMode = "defaultViewMode"
     static let showOutlineByDefault = "showOutlineByDefault"
     static let toolbarModeStyle = "toolbarModeStyle"
@@ -35,6 +36,24 @@ enum ShaleSettingsKeys {
     static let hideTitleBar = "hideTitleBar"
     static let titleBarStyle = "titleBarStyle"
     static let showPinButtonInToolbar = "showPinButtonInToolbar"
+}
+
+extension LaunchBehavior {
+    /// The choice in Settings, for code that runs outside a view.
+    static var current: LaunchBehavior {
+        UserDefaults.standard.string(forKey: ShaleSettingsKeys.launchBehavior).flatMap(Self.init) ?? .welcome
+    }
+
+    var title: LocalizedStringKey {
+        switch self {
+        #if os(macOS)
+        case .welcome: "Show the Welcome Window"
+        #else
+        case .welcome: "Show the Welcome Screen"
+        #endif
+        case .blankNote: "Start a New Blank Note"
+        }
+    }
 }
 
 enum ToolbarModeStyle: String, CaseIterable, Identifiable, Sendable {
@@ -107,6 +126,7 @@ enum ExportThemePreset: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct ShaleSettingsView: View {
+    @AppStorage(ShaleSettingsKeys.launchBehavior) private var launchBehavior = LaunchBehavior.welcome.rawValue
     @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewMode = ShaleViewMode.split.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
     @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyle = ToolbarModeStyle.compactIcons.rawValue
@@ -273,6 +293,12 @@ struct ShaleSettingsView: View {
 
     @ViewBuilder
     private var generalControls: some View {
+        Picker("When Shale Opens", selection: $launchBehavior) {
+            ForEach(LaunchBehavior.allCases) { behavior in
+                Text(behavior.title).tag(behavior.rawValue)
+            }
+        }
+        .accessibilityIdentifier("shale.settings.launchBehavior")
         Picker("Default View Mode", selection: $defaultViewMode) {
             ForEach(ShaleViewMode.allCases) { mode in
                 Text(mode.rawValue).tag(mode.rawValue)

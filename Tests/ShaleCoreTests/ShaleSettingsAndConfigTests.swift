@@ -42,6 +42,23 @@ struct ShaleSettingsAndConfigTests {
         #expect(recovered.exportIncludeTableOfContents == true)
     }
 
+    @Test("launchBehavior defaults to the welcome window, round-trips, and rejects unknown values")
+    func launchBehavior() throws {
+        #expect(ShaleConfig.allowedLaunchBehaviors == LaunchBehavior.allCases.map(\.rawValue))
+        #expect(ShaleConfig.defaultConfig.launchBehavior == LaunchBehavior.welcome.rawValue)
+        #expect(try ShaleConfig.decode(Data("{}".utf8)).launchBehavior == LaunchBehavior.welcome.rawValue)
+
+        var config = ShaleConfig.defaultConfig
+        config.launchBehavior = LaunchBehavior.blankNote.rawValue
+        #expect(try ShaleConfig.decode(config.encodedJSON()) == config)
+        #expect(config.validate().isEmpty)
+        #expect(config.sanitized() == config)
+
+        config.launchBehavior = "Last Document"
+        #expect(config.validate().map(\.key) == ["launchBehavior"])
+        #expect(config.sanitized().launchBehavior == LaunchBehavior.welcome.rawValue)
+    }
+
     @Test("Invalid exportTheme is reported by validate() and reset by sanitized()")
     func exportThemeValidationAndSanitization() {
         var config = ShaleConfig()
