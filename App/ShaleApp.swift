@@ -47,8 +47,11 @@ final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"], !path.isEmpty else {
-            // A launch can arrive without the event above, as when the binary is run directly.
-            Task { @MainActor in showLaunchWindow() }
+            // A launch can arrive without the event above, as when the binary is run directly. A launch
+            // that opens a file is not a default one, and its document may not be there yet.
+            if notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true {
+                Task { @MainActor in showLaunchWindow() }
+            }
             return
         }
         let url = URL(fileURLWithPath: path)
