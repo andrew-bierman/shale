@@ -293,9 +293,10 @@ struct InlineMarkdownEditor: NSViewRepresentable {
         }
 
         if let focusRequest, access.handledFocus != focusRequest {
-            access.handledFocus = focusRequest
+            let access = access
             Task { @MainActor [weak editor] in
-                editor?.focusEditor()
+                // Counts only once the editor has the cursor: a new document asks before its window is ready.
+                editor?.focusEditor { access.handledFocus = focusRequest }
             }
         }
     }
@@ -361,8 +362,32 @@ final class InlineMacTextView: NSTextView {
         if wasComposing { onCompositionEnd?() }
     }
 
-    func focusEditor() {
-        window?.makeFirstResponder(self)
+    private var waitingForKeyWindow: (() -> Void)?
+
+    /// Takes the cursor now, or when the window is in front: a window that is still opening picks
+    /// its own first responder.
+    func focusEditor(then done: @escaping () -> Void = {}) {
+        waitingForKeyWindow = nil
+        guard let window, window.isKeyWindow else {
+            waitingForKeyWindow = done
+            return
+        }
+        if window.makeFirstResponder(self) { done() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        guard let window else { return }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowDidBecomeKey), name: NSWindow.didBecomeKeyNotification, object: window
+        )
+        windowDidBecomeKey()
+    }
+
+    @objc private func windowDidBecomeKey() {
+        guard let done = waitingForKeyWindow else { return }
+        Task { @MainActor [weak self] in self?.focusEditor(then: done) }
     }
 
     func resignEditorFocus() {
@@ -799,9 +824,10 @@ struct InlineMarkdownEditor: UIViewRepresentable {
         editor.applyInlineStyling()
 
         if let focusRequest, access.handledFocus != focusRequest {
-            access.handledFocus = focusRequest
+            let access = access
             Task { @MainActor [weak editor] in
-                editor?.focusEditor()
+                // Counts only once the editor has the cursor: a new document asks before its window is ready.
+                editor?.focusEditor { access.handledFocus = focusRequest }
             }
         }
     }
@@ -874,7 +900,20 @@ final class InlineMobileTextView: UITextView {
         if wasComposing { onCompositionEnd?() }
     }
 
-    func focusEditor() { becomeFirstResponder() }
+    private var waitingForWindow: (() -> Void)?
+
+    /// Takes the cursor now, or when the editor is in a window.
+    func focusEditor(then done: @escaping () -> Void = {}) {
+        waitingForWindow = window == nil ? done : nil
+        if becomeFirstResponder() { done() }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, let done = waitingForWindow else { return }
+        Task { @MainActor [weak self] in self?.focusEditor(then: done) }
+    }
+
     func resignEditorFocus() { if isFirstResponder { resignFirstResponder() } }
 
     func configure(palette: EditorPalette, isDark: Bool, options: InlineEditorOptions) {
