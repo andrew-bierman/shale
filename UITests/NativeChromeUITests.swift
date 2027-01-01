@@ -313,7 +313,11 @@ final class NativeChromeUITests: XCTestCase {
         editor.tap()
         tapWhenReady(formatMenu, "The Format menu should be tappable.")
         tapWhenReady(app.buttons["Bold"], "The Format menu should offer Bold.")
-        XCTAssertTrue(eventually(10) { contents(of: file).contains("**") }, "Bold should add Markdown markers and autosave.")
+        app.typeText("now")
+        XCTAssertTrue(
+            eventually(10) { contents(of: file).contains("**now**") },
+            "Text typed after Bold should be saved as bold, got \(contents(of: file).debugDescription)."
+        )
 
         tapWhenReady(app.navigationBars.buttons["Edit"], "The mode picker should stay available.")
         XCTAssertTrue(eventually { !formatMenu.exists }, "The Format menu belongs to the inline editor only.")
