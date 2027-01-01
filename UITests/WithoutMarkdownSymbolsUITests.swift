@@ -71,7 +71,7 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
         app.typeText("a **bold** word")
         expect("a **bold** word", in: editor, "Typed Markdown should stay as typed.")
         backspace(in: app, 6)
-        expect("a **bol** ".trimmingCharacters(in: .whitespaces), in: editor, "Backspace should take the last bold letter, not a symbol.")
+        expect("a **bol**", in: editor, "Backspace should take the last bold letter, not a symbol.")
         backspace(in: app, 3)
         expect("a ", in: editor, "The symbols should go with the last letter.")
         backspace(in: app, 2)
