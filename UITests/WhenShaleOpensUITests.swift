@@ -44,12 +44,11 @@ final class WhenShaleOpensUITests: XCTestCase {
         return file
     }
 
-    /// The app set to open with a blank note, not launched yet.
+    /// The app set to open with a blank note, not launched yet. No `viewMode` leaves it unpicked.
     @MainActor
-    private func blankNoteApp(viewMode: String = "Edit") throws -> XCUIApplication {
-        let config = try write(
-            #"{"launchBehavior":"New Blank Note","defaultViewMode":"\#(viewMode)"}"#, to: "config.json"
-        )
+    private func blankNoteApp(viewMode: String? = nil) throws -> XCUIApplication {
+        let view = viewMode.map { #","defaultViewMode":"\#($0)""# } ?? ""
+        let config = try write(#"{"launchBehavior":"New Blank Note"\#(view)}"#, to: "config.json")
         let app = XCUIApplication()
         app.launchEnvironment["SHALE_CONFIG_PATH"] = config.path
         return app
@@ -79,6 +78,9 @@ final class WhenShaleOpensUITests: XCTestCase {
         let app = try blankNoteApp()
         app.launch()
         assertOnlyABlankNote(in: app, "A launch")
+        let element = { app.descendants(matching: .any).matching(identifier: $0).firstMatch }
+        XCTAssertTrue(element("shale.inlineEditor").exists, "With no view picked, the note should be formatted.")
+        XCTAssertFalse(element("shale.sourceEditor").exists, "Raw Markdown should not be the default.")
 
         // No click first: the note has the cursor.
         app.typeText("first words")
@@ -155,8 +157,9 @@ final class WhenShaleOpensUITests: XCTestCase {
 
         let app = try blankNoteApp()
         app.launch()
-        let editor = app.textViews["shale.sourceEditor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 15), "A launch should give a blank note.")
+        let editor = app.textViews["shale.inlineEditor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 15), "A launch should give a blank, formatted note.")
+        XCTAssertFalse(app.textViews["shale.sourceEditor"].exists, "Raw Markdown should not be the default.")
         XCTAssertFalse(app.buttons["shale.welcome.new"].exists, "The welcome screen should be skipped.")
         XCTAssertEqual(editor.value as? String, "")
 
@@ -181,7 +184,7 @@ final class WhenShaleOpensUITests: XCTestCase {
         app.launchEnvironment["SHALE_OPEN_FILE"] = file.path
         app.launch()
         XCTAssertTrue(app.staticTexts["Opened Directly"].waitForExistence(timeout: 15), "The file should open in Preview.")
-        XCTAssertFalse(app.textViews["shale.sourceEditor"].exists)
+        XCTAssertFalse(app.textViews["shale.sourceEditor"].exists, "A picked view should be kept.")
     }
     #endif
 }

@@ -10,7 +10,7 @@
       "type": "string",
       "description": "Default view mode when opening documents.",
       "enum": ["Preview", "Inline", "Edit", "Split"],
-      "default": "Split"
+      "default": "Inline"
     },
     "toolbarModeStyle": {
       "type": "string",

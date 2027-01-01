@@ -38,7 +38,7 @@ struct ContentView: View {
     #else
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
-    @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewModeRaw = ShaleViewMode.split.rawValue
+    @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewModeRaw = ShaleViewMode.standard.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
     @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyleRaw = ToolbarModeStyle.compactIcons.rawValue
     @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
@@ -64,7 +64,7 @@ struct ContentView: View {
     @AppStorage(ShaleSettingsKeys.titleBarStyle) private var titleBarStyleRaw = TitleBarStyle.softBlur.rawValue
     @AppStorage(ShaleSettingsKeys.showPinButtonInToolbar) private var showPinButtonInToolbar = true
 
-    @State private var viewMode: ShaleViewMode = .split
+    @State private var viewMode = ShaleViewMode.standard
     @State private var lastEditMode: ShaleViewMode = .inline
     @State private var didApplyInitialDefaults = false
     @State private var showSettingsSheet = false
@@ -579,7 +579,7 @@ struct ContentView: View {
             .onAppear {
                 if !didApplyInitialDefaults {
                     didApplyInitialDefaults = true
-                    viewMode = ShaleViewMode(rawValue: defaultViewModeRaw) ?? .split
+                    viewMode = ShaleViewMode(rawValue: defaultViewModeRaw) ?? .standard
                     if startsBlank, viewMode == .preview { viewMode = .edit }
                     // A new document takes the cursor, so it does not read as an empty screen.
                     if startsBlank { editorFocusRequest = UUID() }

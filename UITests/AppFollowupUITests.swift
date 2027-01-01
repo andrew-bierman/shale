@@ -64,9 +64,19 @@ final class TouchAppFollowupUITests: XCTestCase {
         return (app, fixtureURL)
     }
 
+    /// Leaves the default Inline view for the raw source, beside the preview where there is room.
+    @MainActor
+    private func showSource(in app: XCUIApplication) {
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 15), "The mode picker should offer Edit.")
+        let split = app.buttons["Split"].firstMatch
+        (split.exists ? split : edit).tap()
+    }
+
     /// Waits for the source editor to show the fixture, which loads just after the window appears.
     @MainActor
     private func loadedSourceEditor(in app: XCUIApplication) -> XCUIElement {
+        showSource(in: app)
         let sourceEditor = app.textViews["shale.sourceEditor"]
         XCTAssertTrue(sourceEditor.waitForExistence(timeout: 15), "Source editor should be visible.")
         XCTAssertTrue(

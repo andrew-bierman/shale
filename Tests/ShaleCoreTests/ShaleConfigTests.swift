@@ -27,7 +27,7 @@ struct ShaleConfigTests {
         #expect(decoded.theme == "Catppuccin")
         #expect(decoded.windowTransparency == 0.35)
         #expect(decoded.fontSize == 17)
-        #expect(decoded.defaultViewMode == "Split")
+        #expect(decoded.defaultViewMode == "Inline")
         #expect(decoded.hideInactiveSyntaxMarkers == true)
     }
 

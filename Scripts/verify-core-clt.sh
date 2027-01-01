@@ -29,7 +29,7 @@ private func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
 
 private func runShaleConfigTests() throws {
     let defaults = ShaleConfig()
-    expect(defaults.defaultViewMode == "Split", "defaultViewMode should default to Split")
+    expect(defaults.defaultViewMode == "Inline", "defaultViewMode should default to Inline")
     expect(defaults.fontSize == 15, "fontSize should default to 15")
     expect(defaults.repairStreamingMarkdown == true, "repairStreamingMarkdown should default to true")
 

@@ -139,7 +139,7 @@ public struct ShaleConfig: Codable, Equatable, Sendable {
     public var launchBehavior: String
 
     public init(
-        defaultViewMode: String = "Split",
+        defaultViewMode: String = "Inline",
         toolbarModeStyle: String = "Compact Icons",
         showOutlineByDefault: Bool = true,
         showFormattingBarByDefault: Bool = false,

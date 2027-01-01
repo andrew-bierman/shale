@@ -17,7 +17,7 @@ App Store and TestFlight links coming soon. To build from source, see [CONTRIBUT
 - GitHub-style preview via [Textual](https://github.com/gonzalezreal/textual): tables, code blocks with a Copy button, clickable checklists, `NOTE`/`TIP`/`WARNING` alerts, collapsible headings.
 - On iPhone and iPad: unsaved text is kept until you save or discard it, a window reopens its file, and More > Open Recent lists your last ten.
 - Print (`⌘P`) and export to PDF or HTML: tables with repeating headers, shaded code, working links, titled alerts and drawn Mermaid diagrams, on A4 or US Letter by region.
-- Four views (Preview, Edit, Split, Inline editor) plus Focus, Typewriter, and Zen writing modes.
+- Opens documents formatted and editable in the Inline view. Preview, Edit (raw Markdown) and Split are one click away, plus Focus, Typewriter, and Zen writing modes.
 - On macOS: pin the window above everything, adjust transparency, hide the title bar, and preview Markdown in Finder with Quick Look.
 
 ## Keyboard Shortcuts (macOS)
@@ -46,7 +46,7 @@ Shale syncs Settings bidirectionally with `~/.config/shale/config.json` (on macO
 ```json
 {
   "launchBehavior": "Welcome Window",
-  "defaultViewMode": "Split",
+  "defaultViewMode": "Inline",
   "toolbarModeStyle": "Compact Icons",
   "showPinButtonInToolbar": true,
   "theme": "System",

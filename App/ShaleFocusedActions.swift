@@ -7,6 +7,9 @@ enum ShaleViewMode: String, CaseIterable, Identifiable, Sendable {
     case edit = "Edit"
     case split = "Split"
 
+    /// The view for anyone who has not picked one. `ShaleConfig` holds the choice.
+    static let standard = ShaleViewMode(rawValue: ShaleConfig.defaultConfig.defaultViewMode)!
+
     var id: String { rawValue }
 
     var systemImage: String {

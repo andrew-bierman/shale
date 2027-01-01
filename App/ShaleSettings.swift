@@ -127,7 +127,7 @@ enum ExportThemePreset: String, CaseIterable, Identifiable, Sendable {
 
 struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.launchBehavior) private var launchBehavior = LaunchBehavior.welcome.rawValue
-    @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewMode = ShaleViewMode.split.rawValue
+    @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewMode = ShaleViewMode.standard.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
     @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyle = ToolbarModeStyle.compactIcons.rawValue
     @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
