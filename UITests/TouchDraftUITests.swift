@@ -92,7 +92,18 @@ final class TouchDraftUITests: XCTestCase {
     @MainActor
     private func assertEditor(in app: XCUIApplication, contains expected: String, _ message: String) {
         let editor = editor(in: app)
-        XCTAssertTrue(eventually { text(of: editor).contains(expected) }, "\(message) Editor: \(text(of: editor))")
+        XCTAssertTrue(
+            eventually { text(of: editor).contains(expected) },
+            "\(message) Editor: \(text(of: editor)). On screen: \(onScreen(in: app))"
+        )
+    }
+
+    /// What a failed load left showing: an alert with the app's reason, or a menu still open.
+    @MainActor
+    private func onScreen(in app: XCUIApplication) -> String {
+        let alert = app.alerts.firstMatch
+        if alert.exists { return alert.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ") }
+        return app.collectionViews.firstMatch.exists ? "a menu is still open" : "no alert or menu"
     }
 
     @MainActor

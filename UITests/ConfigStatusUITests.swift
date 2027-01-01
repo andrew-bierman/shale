@@ -105,9 +105,15 @@ final class IOSConfigStatusUITests: XCTestCase {
         let malformed = Self.malformedConfig
         try malformed.write(to: configURL, options: .atomic)
 
+        // The More menu belongs to a document, so launch into one: with no file, and nothing to
+        // restore, Shale shows the welcome screen.
+        let documentURL = dir.appendingPathComponent("notes.md")
+        try Data("# Notes\n".utf8).write(to: documentURL, options: .atomic)
+
         // No SHALE_RESET_CONFIG here: a reset is the one path that overwrites the file.
         let app = XCUIApplication()
         app.launchEnvironment["SHALE_CONFIG_PATH"] = configURL.path
+        app.launchEnvironment["SHALE_OPEN_FILE"] = documentURL.path
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "Shale should launch into the foreground.")
 

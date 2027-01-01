@@ -149,6 +149,24 @@ final class ShaleUITests: XCTestCase {
     }
 
     @MainActor
+    func testS1LaunchWithNoFileShowsOnlyTheWelcomeWindow() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHALE_RESET_CONFIG"] = "1"
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "Shale should launch into the foreground.")
+
+        XCTAssertTrue(
+            app.windows["Welcome to Shale"].waitForExistence(timeout: 8),
+            "A launch with no file should show the welcome window."
+        )
+        XCTAssertFalse(
+            app.windows["Untitled"].waitForExistence(timeout: 2),
+            "A launch must not also make an untitled document."
+        )
+        XCTAssertEqual(app.windows.count, 1)
+    }
+
+    @MainActor
     func testS2ViewModeShortcuts() throws {
         let (app, _, _) = try launchMacApp()
 

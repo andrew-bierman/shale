@@ -13,12 +13,21 @@ final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // The welcome window takes the place of the Open panel `DocumentGroup` shows at launch.
         UserDefaults.standard.register(defaults: ["NSShowAppCentricOpenPanelInsteadOfUntitledFile": false])
+        // `DocumentGroup` answers the launch event with an untitled document, and never asks
+        // `applicationShouldOpenUntitledFile`, so take the event over.
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(handleOpenApplication(_:reply:)),
+            forEventClass: AEEventClass(kCoreEventClass),
+            andEventID: AEEventID(kAEOpenApplication)
+        )
     }
 
-    /// AppKit asks this when a launch or a Dock click leaves nothing on screen.
-    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        if (ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"] ?? "").isEmpty { WelcomeWindow.show() }
-        return false
+    /// A launch with no file to open. Restored windows are already back by now.
+    @objc private func handleOpenApplication(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard (ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"] ?? "").isEmpty,
+              NSDocumentController.shared.documents.isEmpty else { return }
+        WelcomeWindow.show()
     }
 
     /// A Dock click with nothing open. Left alone, `DocumentGroup` makes an empty untitled document.
@@ -30,7 +39,7 @@ final class ShaleAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let path = ProcessInfo.processInfo.environment["SHALE_OPEN_FILE"], !path.isEmpty else {
-            // Not asked above when restoration ran but restored no window.
+            // A launch can arrive without the event above, as when the binary is run directly.
             Task { @MainActor in
                 if NSDocumentController.shared.documents.isEmpty { WelcomeWindow.show() }
             }
