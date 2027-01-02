@@ -112,8 +112,11 @@ final class HiddenSymbolEditTests: XCTestCase {
             #endif
             let after = text(of: view), place = "\(name) at \(selection)"
             if after != note { changes += 1 }
+            // Code and table rows show the symbols of Markdown pasted into them.
+            let showsPasted = name.hasPrefix("Paste \"*")
+                && !FormattedEditing.takesLinks(in: FormattedDocument(note), selection: selection)
             XCTAssertFalse(
-                visible(after).contains { "*`[]()".contains($0) },
+                !showsPasted && visible(after).contains { "*`[]()".contains($0) },
                 "\(place) left a symbol: \(after.debugDescription)", line: line
             )
             XCTAssertEqual(saved.text, after, "\(place) should reach the document.", line: line)
