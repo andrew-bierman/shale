@@ -1161,8 +1161,16 @@ struct InlineMarkdownEditor: UIViewRepresentable {
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard !isSyncing, let editor = textView as? InlineMobileTextView else { return }
             editor.restSelection()
-            editor.applyInlineStyling()
             editor.updateTypingAttributes()
+            editor.styleAfterMenu()
+        }
+
+        func textView(_ textView: UITextView, willPresentEditMenuWith animator: any UIEditMenuInteractionAnimating) {
+            (textView as? InlineMobileTextView)?.menuMoves(with: animator)
+        }
+
+        func textView(_ textView: UITextView, willDismissEditMenuWith animator: any UIEditMenuInteractionAnimating) {
+            (textView as? InlineMobileTextView)?.menuMoves(with: animator)
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
@@ -1243,8 +1251,37 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate, UITextDragDel
 
     /// A table shows its plain text only while the cursor is in it. Waits a moment, so that the
     /// tap that brought the focus lands on what was on screen.
-    private func focusChanged() {
-        Task { @MainActor [weak self] in self?.applyInlineStyling() }
+    private func focusChanged() { styleAfterMenu() }
+
+    // MARK: Styling around iOS's edit menu
+    //
+    // Styling can change the size of the text, and iOS then moves its edit menu along with it. Doing
+    // that while the selection is still changing, or while the menu opens or closes, can crash.
+
+    private var movingMenus = 0
+    private var waitsToStyle = false
+
+    /// Styles the text for where the cursor is now, once iOS is done with the selection and its menu.
+    func styleAfterMenu() {
+        guard !waitsToStyle else { return }
+        waitsToStyle = true
+        Task { @MainActor [weak self] in self?.styleIfMenuRests() }
+    }
+
+    func menuMoves(with animator: any UIEditMenuInteractionAnimating) {
+        movingMenus += 1
+        animator.addCompletion { [weak self] in
+            guard let self else { return }
+            movingMenus -= 1
+            Task { @MainActor [weak self] in self?.styleIfMenuRests() }
+        }
+    }
+
+    private func styleIfMenuRests() {
+        guard waitsToStyle, movingMenus == 0 else { return }
+        waitsToStyle = false
+        applyInlineStyling()
+        updateTypingAttributes()
     }
 
     private var waitingForWindow: (() -> Void)?
@@ -1749,6 +1786,7 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate, UITextDragDel
         let highlighter = self.highlighter
         highlightTask = Task { @MainActor [weak self] in
             let results = await highlightCodeFenceBlocks(blocks, using: highlighter, appearance: appearance)
+            while let self, self.movingMenus > 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
             guard !Task.isCancelled, !results.isEmpty,
                   let self, self.text == source, self.markedTextRange == nil else { return }
             self.isApplyingStyling = true

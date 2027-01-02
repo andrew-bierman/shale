@@ -196,12 +196,20 @@ final class HiddenSymbolEditTests: XCTestCase {
         #endif
     }
 
+    /// Lets the styling that waits for iOS's edit menu happen.
+    private func settle() {
+        #if os(iOS)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        #endif
+    }
+
     func testMovingOnlyTheCursorDoesNotRestyle() throws {
         let (view, _, close) = try open(note, NSRange(location: 0, length: 0))
         defer { close() }
+        settle()
         let count = StylingCount(view.textStorage)
         for word in ["bold", "my link", "big", "code", "soft", "end"] {
-            XCTAssertEqual(count.during { moveCursor(in: view, to: word) }, 0, "Moving to \(word) restyled the text.")
+            XCTAssertEqual(count.during { moveCursor(in: view, to: word); settle() }, 0, "Moving to \(word) restyled the text.")
         }
         // Showing the symbols of the cursor's line does need it, which also shows that the count works.
         view.configure(
@@ -209,8 +217,68 @@ final class HiddenSymbolEditTests: XCTestCase {
             options: InlineEditorOptions(symbols: .activeLine)
         )
         view.applyInlineStyling()
-        XCTAssertGreaterThan(count.during { moveCursor(in: view, to: "big") }, 0)
+        XCTAssertGreaterThan(count.during { moveCursor(in: view, to: "big"); settle() }, 0)
     }
+
+    #if os(iOS)
+    private final class MenuAnimation: NSObject, UIEditMenuInteractionAnimating {
+        private var completions: [() -> Void] = []
+        func addAnimations(_ animations: @escaping () -> Void) {}
+        func addCompletion(_ completion: @escaping () -> Void) { completions.append(completion) }
+        func finish() { completions.forEach { $0() } }
+    }
+
+    /// Styling while the selection changes, or while the edit menu opens or closes, can crash iOS.
+    func testMovingTheCursorStylesOnlyOnceTheEditMenuRests() throws {
+        for symbols in [MarkdownSymbols.never, .activeLine] {
+            let (view, _, close) = try open("start\n\n| one | two |\n|---|---|\n| three | four |\n\n**end**\n", NSRange(location: 0, length: 0))
+            defer { close() }
+            view.configure(
+                palette: ShaleTheme.system.palette(dark: false, highContrast: false), isDark: false,
+                options: InlineEditorOptions(symbols: symbols)
+            )
+            view.applyInlineStyling()
+            settle()
+            let count = StylingCount(view.textStorage)
+            XCTAssertEqual(count.during { moveCursor(in: view, to: "one") }, 0, "\(symbols) styled during the change.")
+            XCTAssertGreaterThan(count.during { settle() }, 0, "\(symbols) should style after the change.")
+
+            let delegate = try XCTUnwrap(view.delegate)
+            let opening = MenuAnimation(), closing = MenuAnimation()
+            delegate.textView?(view, willPresentEditMenuWith: opening)
+            XCTAssertEqual(count.during { moveCursor(in: view, to: "end"); settle() }, 0, "\(symbols) styled as the menu opened.")
+            delegate.textView?(view, willDismissEditMenuWith: closing)
+            XCTAssertEqual(count.during { opening.finish(); settle() }, 0, "\(symbols) styled as the menu closed.")
+            XCTAssertGreaterThan(count.during { closing.finish(); settle() }, 0, "\(symbols) should style once the menu rests.")
+
+            delegate.textView?(view, willPresentEditMenuWith: MenuAnimation())
+            XCTAssertGreaterThan(count.during { view.insertText("x") }, 0, "Typing should not wait.")
+        }
+    }
+
+    /// The same with iOS's own menu, as quick taps would do it.
+    func testMovingTheCursorAsTheEditMenuOpensAndCloses() throws {
+        let (view, _, close) = try open(
+            "start\n\n| one | two |\n|---|---|\n| three | four |\n" + String(repeating: "line\n", count: 60), NSRange(location: 0, length: 0)
+        )
+        defer { close() }
+        settle()
+        let menu = try XCTUnwrap(view.interactions.compactMap { $0 as? UIEditMenuInteraction }.first)
+        for round in 0..<20 {
+            moveCursor(in: view, to: round.isMultiple(of: 2) ? "one" : "start")
+            menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: 80, y: 60)))
+            RunLoop.current.run(until: Date().addingTimeInterval(Double(round % 5) * 0.06))
+            moveCursor(in: view, to: round.isMultiple(of: 2) ? "start" : "one")
+            if round.isMultiple(of: 3) { menu.dismissMenu() }
+        }
+        menu.dismissMenu()
+        moveCursor(in: view, to: "one")
+        let count = StylingCount(view.textStorage)
+        let deadline = Date().addingTimeInterval(3)
+        while count.changes == 0, Date() < deadline { settle() }
+        XCTAssertGreaterThan(count.changes, 0, "The text should be styled once the menu is gone.")
+    }
+    #endif
 
     func testOnlyOpeningOrClosingABlockRestyles() throws {
         let (view, _, close) = try open(
@@ -218,12 +286,13 @@ final class HiddenSymbolEditTests: XCTestCase {
             NSRange(location: 0, length: 0)
         )
         defer { close() }
+        settle()
         let count = StylingCount(view.textStorage)
         // A table shows its plain text while the cursor is in it.
         for (word, restyles) in [
             ("middle", false), ("one", true), ("four", false), ("quote", true), ("let a", false), ("let b", false), ("end", false),
         ] {
-            XCTAssertEqual(count.during { moveCursor(in: view, to: word) } > 0, restyles, "Moving to \(word)")
+            XCTAssertEqual(count.during { moveCursor(in: view, to: word); settle() } > 0, restyles, "Moving to \(word)")
         }
     }
 
