@@ -58,7 +58,7 @@ public enum FormattedEditing {
             }
             guard lineIndex > 0 else { return Result(edit: nil, typingStyles: nil) }
             let previous = document.lines[lineIndex - 1]
-            return replaceVisible(NSRange(location: previous.end, length: line.location - previous.end), with: "", in: document)
+            return replaceVisible(NSRange(location: previous.end, length: line.location - previous.end), with: "", in: document, native: range)
         }
         let first = units.firstIndex { $0.range.location >= range.location } ?? units.count
         let start = first < position ? first : position - 1

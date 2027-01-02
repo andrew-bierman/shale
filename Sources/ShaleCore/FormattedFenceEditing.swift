@@ -169,6 +169,8 @@ extension FormattedEditing {
         var start = range.location
         let end = NSMaxRange(range)
         var kept: [NSRange] = []
+        // Nothing may share a line with a closing fence.
+        let typesAfterBlock = !replacement.isEmpty && document.lines[document.lineIndex(at: start)].fence == .closing
         for block in document.codeBlocks where block.range.location <= end && NSMaxRange(block.range) >= start {
             let opening = document.lines[block.firstLine]
             if start <= opening.contentStart, end >= NSMaxRange(block.range), block.closing != nil || start <= opening.location {
@@ -186,8 +188,13 @@ extension FormattedEditing {
                     continue
                 }
                 let first = document.lineIndex(at: start)
-                let startsLine = kept.isEmpty ? document.lines[first].location == start && replacement.isEmpty
-                    : NSMaxRange(kept[kept.count - 1]) == line.location
+                // Lines that go whole take their line break along, but code keeps a line to type on.
+                let startsLine = if let previous = kept.last {
+                    NSMaxRange(previous) == line.location || !typesAfterBlock
+                } else {
+                    document.lines[first].location == start && replacement.isEmpty
+                        && (first == 0 || document.lines[first - 1].fence != .opening)
+                }
                 let from = startsLine || index == first ? line.location : document.lines[index - 1].end
                 let to = end >= line.next ? line.next : min(end, line.contentStart)
                 if to > from { kept.append(NSRange(location: from, length: to - from)) }
@@ -204,18 +211,22 @@ extension FormattedEditing {
         parts.append(NSRange(location: offset, length: max(0, end - offset)))
 
         // Typing over a selection that starts at a fence goes on a line of its own.
+        let target = typesAfterBlock ? 1 : 0
         let startsAtFence = !replacement.isEmpty && kept.first?.location == start
             && document.lines[document.lineIndex(at: start)].location == start
         // From the last part to the first, so that the places of the others hold.
         var source = document.source
         var caret = start
         for (index, part) in parts.enumerated().reversed() {
-            let text = index > 0 ? "" : startsAtFence ? replacement + lineEnding(in: document) : replacement
+            let needsBreak = startsAtFence
+                || typesAfterBlock && kept.count > 1 && kept[1].location == NSMaxRange(kept[0])
+            let text = index != target ? "" : needsBreak ? replacement + lineEnding(in: document) : replacement
             guard part.length > 0 || !text.isEmpty else { continue }
-            let step = replaceVisible(part, with: text, in: FormattedDocument(source))?.edit
-                ?? MarkdownEdit(range: part, replacement: text, caret: part.location + text.utf16.count)
+            let plain = MarkdownEdit(range: part, replacement: text, caret: part.location + text.utf16.count)
+            let step = needsBreak && index == target
+                ? plain : replaceVisible(part, with: text, in: FormattedDocument(source))?.edit ?? plain
             source = (source as NSString).replacingCharacters(in: step.range, with: step.replacement)
-            if index == 0 { caret = startsAtFence ? start + replacement.utf16.count : step.selection.location }
+            if index == target { caret = needsBreak ? part.location + replacement.utf16.count : step.selection.location }
         }
         return Result(
             edit: smallest(from: document.source, to: source, selection: NSRange(location: caret, length: 0)),

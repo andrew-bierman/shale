@@ -162,6 +162,209 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
     }
     #endif
 
+    // MARK: Blocks
+
+    /// One of each block, with spacing and line endings that a rewrite would tidy up.
+    private static let blocks = """
+        > A quote\r
+        >> deeper
+
+        ```swift
+        let total = 50
+
+          indented()
+        ```
+
+        | Item |Cost|
+        |---|--:|
+        | **Camp** | $50 |
+        |Gas|  $80 |
+
+        - [x] packed
+        ---
+        ~~~
+        plain
+        ~~~
+        The end [map](https://a.com)
+
+        """
+
+    @MainActor
+    private func openFile(_ text: String) throws -> (app: XCUIApplication, editor: XCUIElement, file: URL) {
+        let directory = try XCTUnwrap(testDirectory)
+        let file = directory.appendingPathComponent("blocks.md")
+        try Data(text.utf8).write(to: file, options: .atomic)
+        let config = directory.appendingPathComponent("config.json")
+        try Data(#"{"defaultViewMode":"Inline","showMarkdownSymbols":"Never"}"#.utf8).write(to: config, options: .atomic)
+        let app = XCUIApplication()
+        app.launchEnvironment["SHALE_CONFIG_PATH"] = config.path
+        app.launchEnvironment["SHALE_OPEN_FILE"] = file.path
+        app.launch()
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+        expect(text, in: editor, "The file should open as it is.")
+        return (app, editor, file)
+    }
+
+    /// Clicks or taps every 12 points down the page, near the start of the lines and further in.
+    @MainActor
+    private func pressEverywhere(_ editor: XCUIElement, height: CGFloat) {
+        let origin = editor.coordinate(withNormalizedOffset: .zero)
+        for x in [CGFloat(70), 150] {
+            for y in stride(from: CGFloat(24), to: height, by: 12) {
+                let point = origin.withOffset(CGVector(dx: x, dy: y))
+                #if os(macOS)
+                point.click()
+                #else
+                point.tap()
+                #endif
+            }
+        }
+    }
+
+    @MainActor
+    func testClickingThroughEveryBlockLeavesTheFileAlone() throws {
+        let text = Self.blocks
+        let (app, editor, file) = try openFile(text)
+        pressEverywhere(editor, height: 460)
+        // The checkbox is the one thing here that a click is meant to change.
+        XCTAssertEqual(
+            (editor.value as? String)?.replacingOccurrences(of: "- [ ] packed", with: "- [x] packed"), text,
+            "Clicking should not change the text."
+        )
+        if (editor.value as? String) != text { app.typeKey("z", modifierFlags: .command) }
+
+        // A letter typed and taken back makes the app write the file.
+        app.typeKey(.downArrow, modifierFlags: .command)
+        app.typeText("x")
+        expect(text + "x", in: editor, "The cursor should reach the end of the text.")
+        try waitForFile(file, toBe: text + "x", app)
+        backspace(in: app)
+        try waitForFile(file, toBe: text, app)
+        discard(app)
+    }
+
+    @MainActor
+    private func waitForFile(_ file: URL, toBe text: String, _ app: XCUIApplication, line: UInt = #line) throws {
+        app.typeKey("s", modifierFlags: .command)
+        let deadline = Date().addingTimeInterval(15)
+        while try Data(contentsOf: file) != Data(text.utf8), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertEqual(try Data(contentsOf: file), Data(text.utf8), "The saved file should match, byte for byte.", line: line)
+    }
+
+    @MainActor
+    func testSelectAllCopyUndoAndFindWorkAcrossBlocks() throws {
+        let text = Self.blocks
+        let (app, editor, _) = try openFile(text)
+        editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 150, dy: 30)).press(forDuration: 0.1)
+        app.typeKey("a", modifierFlags: .command)
+        app.typeKey("c", modifierFlags: .command)
+        app.typeKey(.rightArrow, modifierFlags: [])
+        app.typeKey("v", modifierFlags: .command)
+        allowPaste()
+        expect(text + text, in: editor, "Everything copied should be everything in the file.")
+        app.typeKey("z", modifierFlags: .command)
+        expect(text, in: editor, "Undo should take the paste back.")
+        app.typeKey("a", modifierFlags: .command)
+        backspace(in: app)
+        expect("", in: editor, "Deleting everything should take the hidden symbols too.")
+        app.typeKey("z", modifierFlags: .command)
+        expect(text, in: editor, "Undo should bring every block back.")
+
+        app.typeKey("f", modifierFlags: .command)
+        let query = app.textFields["document-find-query"]
+        XCTAssertTrue(query.waitForExistence(timeout: 8), "Command-F should open Find.")
+        let status = app.staticTexts["document-find-status"]
+        for word in ["deeper", "indented", "$80", "plain"] {
+            app.typeKey("a", modifierFlags: .command)
+            app.typeText(word)
+            let deadline = Date().addingTimeInterval(5)
+            func label() -> String { status.exists ? [status.label, status.value as? String ?? ""].joined() : "" }
+            while !label().contains("1 of 1"), Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            }
+            XCTAssertTrue(label().contains("1 of 1"), "Find should see \(word) in its block, got \(label()).")
+        }
+        app.buttons["Close Find"].firstMatch.press(forDuration: 0.05)
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        expect(text, in: app.textViews.firstMatch, "Find should leave the text alone.")
+        discard(app)
+    }
+
+    @MainActor
+    private func allowPaste() {
+        #if os(iOS)
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
+        if allow.waitForExistence(timeout: 2) { allow.tap() }
+        #endif
+    }
+
+    @MainActor
+    func testTypingACodeBlockAndATable() throws {
+        let (app, editor) = try openBlankNote()
+        app.typeText("```swift\nlet a\nlet b")
+        expect("```swift\nlet a\nlet b\n```", in: editor, "The block should be closed as soon as it is opened.")
+        app.typeKey(.downArrow, modifierFlags: .command)
+        app.typeText("| a | b |\n| - | - |\n| 1 | 2 |\nend")
+        let text = "```swift\nlet a\nlet b\n```\n| a | b |\n| - | - |\n| 1 | 2 |\nend"
+        expect(text, in: editor, "Text typed after the block should go under it.")
+        // Into the table, which shows its plain text, and out again.
+        app.typeKey(.upArrow, modifierFlags: [])
+        app.typeText("x")
+        XCTAssertEqual((editor.value as? String)?.count, text.count + 1)
+        backspace(in: app)
+        expect(text, in: editor, "Typing in the table and taking it back should leave it as it was.")
+        discard(app)
+    }
+
+    #if os(iOS)
+    @MainActor
+    func testTappingACheckboxChecksIt() throws {
+        let (app, editor, _) = try openFile("- [ ] one\n- [x] two\n")
+        let origin = editor.coordinate(withNormalizedOffset: .zero)
+        let first = origin.withOffset(CGVector(dx: 36, dy: 30))
+        first.tap()
+        expect("- [x] one\n- [x] two\n", in: editor, "A tap should check the box.")
+        first.tap()
+        expect("- [ ] one\n- [x] two\n", in: editor, "Another tap should clear it.")
+        // A tap on the words places the cursor.
+        origin.withOffset(CGVector(dx: 62, dy: 30)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5) || app.toolbars.firstMatch.exists)
+        expect("- [ ] one\n- [x] two\n", in: editor, "A tap beside the box should leave it alone.")
+    }
+
+    @MainActor
+    func testALinksAddressCanBeChangedByTouch() throws {
+        let (app, editor) = try openBlankNote()
+        app.typeText("[map](https://a.com)")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeKey("k", modifierFlags: .command)
+        let address = app.alerts.textFields.firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5), "Command-K in a link should show its address.")
+        XCTAssertEqual(address.value as? String, "https://a.com")
+        address.tap()
+        backspace(in: app, 13)
+        app.typeText("https://b.com")
+        app.alerts.buttons["Save"].tap()
+        expect("[map](https://b.com)", in: editor, "The new address should be saved.")
+    }
+
+    @MainActor
+    func testAKeyboardsArrowsStopOnceForEachLetter() throws {
+        let (app, editor) = try openBlankNote()
+        app.typeText("a **b** c")
+        for _ in 0..<3 { app.typeKey(.leftArrow, modifierFlags: []) }
+        app.typeText("x")
+        expect("a x**b** c", in: editor, "The cursor should not stick on the hidden symbols.")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        app.typeKey(.rightArrow, modifierFlags: .shift)
+        app.typeText("y")
+        expect("a x**b**yc", in: editor, "Shift and an arrow should select one letter.")
+    }
+    #endif
+
     @MainActor
     private func discard(_ app: XCUIApplication) {
         #if os(macOS)

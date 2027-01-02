@@ -161,7 +161,7 @@ public struct FormattedDocument: @unchecked Sendable {
         }
         codeBlocks = FormattedCodeBlock.find(in: &lines, fenced: fenced, text: text, hidden: &hidden)
         quotes = FormattedQuote.find(quoteDepths, in: lines)
-        tables = tableLines.compactMap { FormattedTable(lines: lines[$0], text: text) }
+        tables = tableLines.compactMap { [lines, text] in FormattedTable(lines: lines[$0], text: text) }
         self.rules = rules
         self.lines = lines
         hiddenRanges = Self.merged(hidden)

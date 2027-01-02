@@ -1154,7 +1154,7 @@ final class InlineMobileTextView: UITextView {
         Task { @MainActor [weak self] in self?.focusEditor(then: done) }
     }
 
-    func resignEditorFocus() { if isFirstResponder { resignFirstResponder() } }
+    func resignEditorFocus() { if isFirstResponder { _ = resignFirstResponder() } }
 
     func configure(palette: EditorPalette, isDark: Bool, options: InlineEditorOptions) {
         guard self.palette != palette || self.isDark != isDark || self.options != options else { return }
@@ -1214,7 +1214,7 @@ final class InlineMobileTextView: UITextView {
 
     @objc private func tapBlock(_ tap: UITapGestureRecognizer) {
         if let offset = tableOffset(at: tap.location(in: self)) {
-            becomeFirstResponder()
+            _ = becomeFirstResponder()
             selectedRange = NSRange(location: offset, length: 0)
             return
         }

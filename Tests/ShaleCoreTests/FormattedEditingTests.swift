@@ -332,7 +332,9 @@ struct FormattedEditingTests {
         #expect(document.tables.first?.alignments == [.center, .right])
         #expect(document.tables.first?.rows.map { $0.cells.map(\.text) } == [["a", "b"], ["1 \\| 2", "`x|y`"]])
         #expect(document.tables.first?.rows[0].cells.map { text(NSRange(location: $0.end - 1, length: 1)) } == ["a", "b"])
-        #expect(Editor("|" + source).visible.hasPrefix("a\nb\nc\n\nswift\nlet x\n\n\n---\n|"))
+        let visible = NSMutableString(string: source)
+        for range in document.hiddenRanges.reversed() { visible.deleteCharacters(in: range) }
+        #expect(visible.hasPrefix("a\nb\nc\n\nswift\nlet x\n\n\n---\n|"))
     }
 
     @Test("A code block that is never closed runs to the end")
@@ -395,9 +397,9 @@ struct FormattedEditingTests {
     @Test("Deleting a selection leaves a fence or takes the whole block", arguments: [
         ("one| two\n```\nco|de\n```", "one|\n```\nde\n```"),
         ("**one| two**\n```\nco|de\n```", "**one|**\n```\nde\n```"),
-        ("|one\n```\nco|de\n```", "|```\nde\n```"),
+        ("|one\n```\nco|de\n```", "```|\nde\n```"),
         ("```\nco|de\n```\naf|ter", "```\nco|\n```\nter"),
-        ("```\n|code\n```\naf|ter", "```\n|```\nter"),
+        ("```\n|code\n```\naf|ter", "```\n|\n```\nter"),
         ("a|b\n```\ncode\n```\nc|d", "a|d"),
         ("|```\ncode\n```|\nx", "|\nx"),
         ("```|swift\ncode\n```|\nx", "|\nx"),
@@ -413,6 +415,9 @@ struct FormattedEditingTests {
         ("one| two\n```\nco|de\n```", "onex|\n```\nde\n```"),
         ("|```\nco|de\n```", "x|\n```\nde\n```"),
         ("```\nco|de\n```\naf|ter", "```\ncox|\n```\nter"),
+        ("```\na\n```|\naf|ter", "```\na\n```\nx|ter"),
+        ("```\na\n```|\n|", "```\na\n```\nx|"),
+        ("```\na\n```|\n```\nb|b\n```", "```\na\n```\nx|\n```\nb\n```"),
     ])
     func replaceAcrossFences(before: String, after: String) {
         #expect(edited(before) { $0.type("x") } == after)
