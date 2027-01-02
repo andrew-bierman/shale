@@ -181,6 +181,21 @@ final class HiddenSymbolEditTests: XCTestCase {
         XCTAssertGreaterThan(count.during { moveCursor(in: view, to: "big") }, 0)
     }
 
+    func testOnlyOpeningOrClosingABlockRestyles() throws {
+        let (view, _, close) = try open(
+            "start\nmiddle\n\n| one | two |\n|---|---|\n| three | four |\n\n> quote\n\n```swift\nlet a = 1\nlet b = 2\n```\nend\n",
+            NSRange(location: 0, length: 0)
+        )
+        defer { close() }
+        let count = StylingCount(view.textStorage)
+        // A table shows its plain text while the cursor is in it.
+        for (word, restyles) in [
+            ("middle", false), ("one", true), ("four", false), ("quote", true), ("let a", false), ("let b", false), ("end", false),
+        ] {
+            XCTAssertEqual(count.during { moveCursor(in: view, to: word) } > 0, restyles, "Moving to \(word)")
+        }
+    }
+
     private func copy(_ text: String) {
         #if os(macOS)
         NSPasteboard.general.clearContents()
