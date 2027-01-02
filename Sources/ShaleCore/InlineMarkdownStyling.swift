@@ -215,7 +215,7 @@ public enum InlineMarkdownStyler {
             }
 
             if inTableBody {
-                if !isFenced, utf16Length > 0, isTablePipeRow(content) {
+                if !isFenced, utf16Length > 0, isTablePipeRow(content), !startsOtherBlock(content) {
                     runs.append(InlineStyleRun(
                         range: NSRange(location: location, length: utf16Length),
                         kind: .tableRow
@@ -236,7 +236,7 @@ public enum InlineMarkdownStyler {
                 return true
             }
 
-            if isTablePipeRow(content) {
+            if isTablePipeRow(content), !startsOtherBlock(content) {
                 pendingPipeLine = (content, location, utf16Length)
                 return true
             }
@@ -1045,6 +1045,31 @@ public enum InlineMarkdownStyler {
             return hit
         }
         return line.utf8.contains(0x7C)
+    }
+
+    /// Whether a line opens a quote, heading or list item, which no row of a table can.
+    private static func startsOtherBlock(_ line: Substring) -> Bool {
+        let text = line.utf8.drop { $0 == 0x20 || $0 == 0x09 }
+        func isMarker(_ marker: Substring.UTF8View) -> Bool {
+            guard let next = marker.first else { return true }
+            return next == 0x20 || next == 0x09
+        }
+        guard let first = text.first else { return false }
+        switch first {
+        case UInt8(ascii: ">"):
+            return true
+        case UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+"):
+            return isMarker(text.dropFirst())
+        case UInt8(ascii: "#"):
+            let rest = text.drop { $0 == UInt8(ascii: "#") }
+            return text.count - rest.count <= 6 && isMarker(rest)
+        case UInt8(ascii: "0")...UInt8(ascii: "9"):
+            let rest = text.drop { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }
+            guard rest.first == UInt8(ascii: ".") || rest.first == UInt8(ascii: ")") else { return false }
+            return isMarker(rest.dropFirst())
+        default:
+            return false
+        }
     }
 
     private static func isTableDelimiterLine(_ line: Substring) -> Bool {
