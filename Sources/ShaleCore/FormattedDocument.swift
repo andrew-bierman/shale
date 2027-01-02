@@ -54,12 +54,19 @@ public struct FormattedDocument: @unchecked Sendable {
         /// Where the text starts, after any indent and `#`, `>`, bullet, number or checkbox.
         var contentStart: Int
         var isList = false
-        /// Shown as written: code blocks, tables and rules.
+        /// Nothing in the line is Markdown: code blocks, tables and rules.
         var isLiteral = false
+        /// Set on the lines that open and close a code block.
+        var fence: Fence?
         var spans: [Span] = []
 
         var next: Int { end + ending.utf16.count }
         var hasPrefix: Bool { contentStart > location }
+    }
+
+    enum Fence {
+        case opening
+        case closing
     }
 
     struct Unit {
@@ -78,6 +85,11 @@ public struct FormattedDocument: @unchecked Sendable {
     public let bulletRanges: [NSRange]
     /// `[ ]` and `[x]`, which are drawn as a box.
     public let checkboxes: [(range: NSRange, isChecked: Bool)]
+    public let codeBlocks: [FormattedCodeBlock]
+    public let quotes: [FormattedQuote]
+    public let tables: [FormattedTable]
+    /// Lines of `---`, which are drawn as a rule.
+    public let rules: [NSRange]
 
     public init(_ source: String) {
         self.source = source
@@ -86,6 +98,10 @@ public struct FormattedDocument: @unchecked Sendable {
         var hidden: [NSRange] = []
         var bullets: [NSRange] = []
         var checkboxes: [(range: NSRange, isChecked: Bool)] = []
+        var quoteDepths: [(line: Int, depth: Int)] = []
+        var fenced = IndexSet()
+        var tableLines: [ClosedRange<Int>] = []
+        var rules: [NSRange] = []
         let runs = InlineMarkdownStyler.styleRuns(in: source, activeSelection: NSRange(location: 0, length: 0))
 
         var lineIndex = 0
@@ -95,8 +111,17 @@ public struct FormattedDocument: @unchecked Sendable {
             while lineIndex + 1 < lines.count, run.range.location >= lines[lineIndex].next { lineIndex += 1 }
             let line = lines[lineIndex]
             switch run.kind {
-            case .codeFence, .tableHeader, .tableDelimiter, .tableRow, .horizontalRule:
+            case .codeFence:
+                fenced.insert(lineIndex)
+            case .tableHeader:
                 lines[lineIndex].isLiteral = true
+                tableLines.append(lineIndex...lineIndex)
+            case .tableDelimiter, .tableRow:
+                lines[lineIndex].isLiteral = true
+                if let table = tableLines.popLast() { tableLines.append(table.lowerBound...lineIndex) }
+            case .horizontalRule:
+                lines[lineIndex].isLiteral = true
+                rules.append(run.range)
             case .listMarker:
                 lines[lineIndex].isList = true
                 // One space belongs to the marker.
@@ -119,9 +144,14 @@ public struct FormattedDocument: @unchecked Sendable {
                     continue
                 }
                 let symbol = text.character(at: run.range.location)
-                if symbol == 0x23 || symbol == 0x3E { // `#` and `>`
+                if symbol == 0x23 { // `#`
                     lines[lineIndex].contentStart = NSMaxRange(run.range)
                     hidden.append(run.range)
+                } else if symbol == 0x3E { // `>`
+                    let quote = FormattedQuote.prefix(in: text, from: run.range.location, to: line.end)
+                    lines[lineIndex].contentStart = NSMaxRange(quote.range)
+                    hidden.append(quote.range)
+                    quoteDepths.append((lineIndex, quote.depth))
                 }
                 // What is left is a link with no label. Hiding its symbols would hide all of it.
             default:
@@ -129,6 +159,10 @@ public struct FormattedDocument: @unchecked Sendable {
             }
             index += 1
         }
+        codeBlocks = FormattedCodeBlock.find(in: &lines, fenced: fenced, text: text, hidden: &hidden)
+        quotes = FormattedQuote.find(quoteDepths, in: lines)
+        tables = tableLines.compactMap { FormattedTable(lines: lines[$0], text: text) }
+        self.rules = rules
         self.lines = lines
         hiddenRanges = Self.merged(hidden)
         bulletRanges = bullets
@@ -197,7 +231,7 @@ public struct FormattedDocument: @unchecked Sendable {
     /// Headings and quotes with no text yet, with the heading level or 0.
     public var emptyFormattedLines: [(range: NSRange, headingLevel: Int)] {
         lines.compactMap { line in
-            guard line.hasPrefix, line.contentStart == line.end, !line.isList else { return nil }
+            guard line.hasPrefix, line.contentStart == line.end, !line.isList, line.fence == nil else { return nil }
             let range = NSRange(location: line.location, length: line.next - line.location)
             let level = text.substring(with: range).prefix { $0 == "#" }.count
             return (range, level)
@@ -288,24 +322,41 @@ public struct FormattedDocument: @unchecked Sendable {
         units.first?.range.location ?? line.contentStart
     }
 
+    /// Whether the cursor passes over a line: one that closes a code block, unless the text ends
+    /// there and the cursor has nowhere else to go.
+    private func isPassedOver(_ index: Int) -> Bool {
+        lines[index].fence == .closing && index + 1 < lines.count
+    }
+
     /// `offset` moved out of the middle of a hidden symbol, to the same place on screen.
-    public func restingOffset(_ offset: Int) -> Int {
-        let line = lines[lineIndex(at: offset)]
+    /// `origin` is where the cursor came from, which decides the side of a code block's end.
+    public func restingOffset(_ offset: Int, from origin: Int? = nil) -> Int {
+        let index = lineIndex(at: offset)
+        let line = lines[index]
+        if line.fence == .closing {
+            guard isPassedOver(index) else { return line.end }
+            guard let origin, origin < line.location else { return lines[index - 1].end }
+            return textStart(of: lines[index + 1], units: units(of: lines[index + 1]))
+        }
         if offset < line.contentStart { return textStart(of: line, units: units(of: line)) }
         guard let hidden = hiddenRange(containing: offset), hidden.location < offset else { return offset }
         // A heading's own symbols can run into those of a span that opens its text.
         if offset == line.contentStart { return textStart(of: line, units: units(of: line)) }
         let units = units(of: line)
-        let index = Self.unitIndex(at: offset, in: units)
-        return index == 0 ? textStart(of: line, units: units) : NSMaxRange(units[index - 1].range)
+        let position = Self.unitIndex(at: offset, in: units)
+        return position == 0 ? textStart(of: line, units: units) : NSMaxRange(units[position - 1].range)
     }
 
     /// `restingOffset` for both ends. A selection may also start before a line's own symbols, which
     /// is how a whole line is selected.
-    public func restingSelection(_ range: NSRange) -> NSRange {
-        guard range.length > 0 else { return NSRange(location: restingOffset(range.location), length: 0) }
+    public func restingSelection(_ range: NSRange, from origin: Int? = nil) -> NSRange {
+        guard range.length > 0 else {
+            return NSRange(location: restingOffset(range.location, from: origin), length: 0)
+        }
         func rest(_ offset: Int) -> Int {
-            lines[lineIndex(at: offset)].location == offset ? offset : restingOffset(offset)
+            let line = lines[lineIndex(at: offset)]
+            if line.location == offset { return offset }
+            return line.fence == .closing ? line.end : restingOffset(offset)
         }
         let start = rest(range.location)
         return NSRange(location: start, length: max(0, rest(NSMaxRange(range)) - start))
@@ -321,8 +372,9 @@ public struct FormattedDocument: @unchecked Sendable {
 
     /// Where a click or an arrow key leaves the cursor: text typed there takes the style of the
     /// character before it, except that it does not grow a link.
-    public func cursorOffset(_ offset: Int) -> Int {
+    public func cursorOffset(_ offset: Int, from origin: Int? = nil) -> Int {
         let line = lines[lineIndex(at: offset)]
+        guard line.fence == nil else { return restingOffset(offset, from: origin) }
         guard !line.isLiteral else { return offset }
         let units = units(of: line)
         let index = offset < line.contentStart ? 0 : Self.unitIndex(at: offset, in: units)
@@ -341,7 +393,9 @@ public struct FormattedDocument: @unchecked Sendable {
         let position = Self.unitIndex(at: offset, in: units)
         if position < units.count { return cursorOffset(NSMaxRange(units[position].range)) }
         guard index + 1 < lines.count else { return offset }
-        return textStart(of: lines[index + 1], units: self.units(of: lines[index + 1]))
+        let next = isPassedOver(index + 1) ? index + 2 : index + 1
+        if lines[next].fence == .closing { return lines[next].end }
+        return textStart(of: lines[next], units: self.units(of: lines[next]))
     }
 
     /// The previous place on screen from `offset`, one visible character or line break back.
@@ -352,6 +406,6 @@ public struct FormattedDocument: @unchecked Sendable {
         let position = Self.unitIndex(at: offset, in: units)
         if position > 0 { return cursorOffset(units[position - 1].range.location) }
         guard index > 0 else { return textStart(of: line, units: units) }
-        return cursorOffset(lines[index - 1].end)
+        return cursorOffset(lines[isPassedOver(index - 1) ? index - 2 : index - 1].end)
     }
 }

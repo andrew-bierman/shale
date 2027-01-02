@@ -346,7 +346,7 @@ struct InlineMarkdownEditor: NSViewRepresentable {
             _ textView: NSTextView, willChangeSelectionFromCharacterRange old: NSRange, toCharacterRange new: NSRange
         ) -> NSRange {
             guard !isSyncing, let editor = textView as? InlineMacTextView else { return new }
-            return editor.restingSelection(new)
+            return editor.restingSelection(new, from: old.location)
         }
     }
 }
@@ -366,6 +366,8 @@ final class InlineMacTextView: NSTextView {
     private let formatted = FormattedInlineEditing()
     private var isMakingEdit = false
     private var isMovingThroughSymbols = false
+    private var hasFocus = false
+    private var lastStyledFocus = false
 
     var onCompositionEnd: (() -> Void)?
 
@@ -456,6 +458,7 @@ final class InlineMacTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        var tableOffset: Int?
         if isEditable, event.clickCount == 1,
            let layout = layoutManager, let container = textContainer {
             let point = convert(event.locationInWindow, from: nil)
@@ -463,6 +466,9 @@ final class InlineMacTextView: NSTextView {
                 x: point.x - textContainerOrigin.x,
                 y: point.y - textContainerOrigin.y
             )
+            if event.modifierFlags.isDisjoint(with: [.shift, .command]) {
+                tableOffset = (layout as? InlineLayoutManager)?.tableOffset(at: containerPoint)
+            }
             var fraction: CGFloat = 0
             let index = layout.characterIndex(
                 for: containerPoint,
@@ -499,15 +505,45 @@ final class InlineMacTextView: NSTextView {
                 }
             }
         }
+        let previous = selectedRange().location
         super.mouseDown(with: event)
-        settleCursor()
+        if let tableOffset, selectedRange().length == 0 {
+            setSelectedRange(NSRange(location: tableOffset, length: 0))
+        } else {
+            settleCursor(from: previous)
+        }
     }
 
     // MARK: - Hidden Markdown symbols
 
     private var hidesSymbols: Bool { options.symbols == .never }
 
-    func useFormattedGlyphs() { layoutManager?.delegate = formatted.glyphs }
+    func useFormattedGlyphs() {
+        guard let layoutManager, let textContainer else { return }
+        let blocks = InlineLayoutManager()
+        blocks.allowsNonContiguousLayout = layoutManager.allowsNonContiguousLayout
+        textContainer.replaceLayoutManager(blocks)
+        blocks.delegate = formatted.glyphs
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { focusChanged(to: true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { focusChanged(to: false) }
+        return accepted
+    }
+
+    /// A table shows its plain text only while the cursor is in it. Waits a moment, so that the
+    /// click that brought the focus lands on what was on screen.
+    private func focusChanged(to focused: Bool) {
+        hasFocus = focused
+        Task { @MainActor [weak self] in self?.applyInlineStyling() }
+    }
 
     /// Whether AppKit may make this edit itself. When not, the edit that suits the hidden symbols
     /// has been made in its place.
@@ -528,10 +564,10 @@ final class InlineMacTextView: NSTextView {
         formatted.setTypingStyles(result.typingStyles, at: selectedRange().location)
     }
 
-    func restingSelection(_ range: NSRange) -> NSRange {
+    func restingSelection(_ range: NSRange, from origin: Int) -> NSRange {
         guard hidesSymbols, !isMovingThroughSymbols, !hasMarkedText(), range.location != NSNotFound,
               NSMaxRange(range) <= string.utf16.count else { return range }
-        return formatted.document(for: string).restingSelection(range)
+        return formatted.document(for: string).restingSelection(range, from: origin)
     }
 
     /// Text being composed is not styled until it is committed, so it must not take the look of a
@@ -543,10 +579,10 @@ final class InlineMacTextView: NSTextView {
         ])
     }
 
-    private func settleCursor() {
+    private func settleCursor(from origin: Int) {
         let selection = selectedRange()
         guard hidesSymbols, selection.length == 0, !hasMarkedText() else { return }
-        let offset = formatted.document(for: string).cursorOffset(selection.location)
+        let offset = formatted.document(for: string).cursorOffset(selection.location, from: origin)
         if offset != selection.location { setSelectedRange(NSRange(location: offset, length: 0)) }
     }
 
@@ -566,9 +602,9 @@ final class InlineMacTextView: NSTextView {
         isMovingThroughSymbols = false
         let end = selectedRange()
         if end.length == 0 {
-            settleCursor()
+            settleCursor(from: start.location)
         } else {
-            let resting = restingSelection(end)
+            let resting = restingSelection(end, from: start.location)
             if resting != end { setSelectedRange(resting, affinity: selectionAffinity, stillSelecting: false) }
         }
     }
@@ -713,7 +749,7 @@ final class InlineMacTextView: NSTextView {
         guard !isApplyingStyling, !hasMarkedText(), let storage = textStorage, let palette else { return }
         let source = string
         let selection = selectedRange()
-        if !force && source == lastStyledSource && palette == lastStyledPalette && options == lastStyledOptions {
+        if !force && hasFocus == lastStyledFocus && source == lastStyledSource && palette == lastStyledPalette && options == lastStyledOptions {
             if selection == lastStyledSelection { return }
             if inlineCaretStaysOnLine(in: source, from: lastStyledSelection, to: selection) {
                 lastStyledSelection = selection
@@ -727,6 +763,7 @@ final class InlineMacTextView: NSTextView {
             // Folds are kept by line number, so an edit above one has to carry it along.
             foldedStartLines = EditorFolding.remapStartLines(foldedStartLines, from: lastStyledSource, to: source)
         }
+        lastStyledFocus = hasFocus
         lastStyledSource = source
         lastStyledSelection = selection
         lastStyledPalette = palette
@@ -821,7 +858,9 @@ final class InlineMacTextView: NSTextView {
             }
         }
         if options.symbols == .never {
-            formatted.style(storage, source: source, options: options, palette: palette)
+            formatted.style(
+                storage, source: source, cursor: hasFocus ? selection : nil, options: options, palette: palette
+            )
         }
         applyFoldStyling(in: source, storage: storage, palette: palette)
         storage.endEditing()
@@ -846,6 +885,8 @@ final class InlineMacTextView: NSTextView {
                 storage.addAttribute(.backgroundColor, value: palette.accent.withAlphaComponent(0.12), range: region.headerRange)
             }
             if region.bodyRange.length > 0, region.bodyRange.location >= 0, NSMaxRange(region.bodyRange) <= storage.length {
+                storage.removeAttribute(.inlineDecoration, range: region.bodyRange)
+                storage.removeAttribute(.inlineTableRow, range: region.bodyRange)
                 storage.addAttributes([
                     .font: NSFont.systemFont(ofSize: 0.01),
                     .foregroundColor: NSColor.clear,
@@ -926,7 +967,7 @@ struct InlineMarkdownEditor: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> InlineMobileTextView {
-        let editor = InlineMobileTextView(textKit1Frame: .zero)
+        let editor = InlineMobileTextView(textKit1Frame: .zero, layout: InlineLayoutManager())
         editor.backgroundColor = .clear
         editor.alwaysBounceVertical = true
         editor.keyboardDismissMode = .interactive
@@ -1025,8 +1066,9 @@ struct InlineMarkdownEditor: UIViewRepresentable {
     }
 }
 
-/// Claims a tap only when it lands on a checkbox, so that every other tap places the cursor.
-private final class CheckboxTapDelegate: NSObject, UIGestureRecognizerDelegate {
+/// Claims a tap only when it lands on a checkbox or a drawn table, so that every other tap places
+/// the cursor.
+private final class BlockTapDelegate: NSObject, UIGestureRecognizerDelegate {
     var shouldBegin: (CGPoint) -> Bool = { _ in false }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -1056,8 +1098,10 @@ final class InlineMobileTextView: UITextView {
     private var lastLayoutWidth: CGFloat = 0
     private let formatted = FormattedInlineEditing()
     private var isMakingEdit = false
-    private let checkboxTaps = CheckboxTapDelegate()
+    private let blockTaps = BlockTapDelegate()
     private var selectionAnchor = 0
+    private var restedOffset = 0
+    private var lastStyledFocus = false
 
     var onCompositionEnd: (() -> Void)?
 
@@ -1076,6 +1120,24 @@ final class InlineMobileTextView: UITextView {
         let wasComposing = markedTextRange != nil
         super.unmarkText()
         if wasComposing { onCompositionEnd?() }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { focusChanged() }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { focusChanged() }
+        return accepted
+    }
+
+    /// A table shows its plain text only while the cursor is in it. Waits a moment, so that the
+    /// tap that brought the focus lands on what was on screen.
+    private func focusChanged() {
+        Task { @MainActor [weak self] in self?.applyInlineStyling() }
     }
 
     private var waitingForWindow: (() -> Void)?
@@ -1126,9 +1188,9 @@ final class InlineMobileTextView: UITextView {
 
     func useFormattedGlyphs() {
         layoutManager.delegate = formatted.glyphs
-        let tap = UITapGestureRecognizer(target: self, action: #selector(toggleTappedCheckbox))
-        tap.delegate = checkboxTaps
-        checkboxTaps.shouldBegin = { [weak self] in self?.checkbox(at: $0) != nil }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapBlock))
+        tap.delegate = blockTaps
+        blockTaps.shouldBegin = { [weak self] in self?.checkbox(at: $0) != nil || self?.tableOffset(at: $0) != nil }
         addGestureRecognizer(tap)
     }
 
@@ -1143,7 +1205,19 @@ final class InlineMobileTextView: UITextView {
         }?.range
     }
 
-    @objc private func toggleTappedCheckbox(_ tap: UITapGestureRecognizer) {
+    private func tableOffset(at point: CGPoint) -> Int? {
+        guard hidesSymbols, isEditable, markedTextRange == nil else { return nil }
+        return (layoutManager as? InlineLayoutManager)?.tableOffset(
+            at: CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        )
+    }
+
+    @objc private func tapBlock(_ tap: UITapGestureRecognizer) {
+        if let offset = tableOffset(at: tap.location(in: self)) {
+            becomeFirstResponder()
+            selectedRange = NSRange(location: offset, length: 0)
+            return
+        }
         guard let box = checkbox(at: tap.location(in: self)) else { return }
         let state = NSRange(location: box.location + 1, length: 1)
         let isChecked = (text as NSString).substring(with: state) != " "
@@ -1172,7 +1246,8 @@ final class InlineMobileTextView: UITextView {
     func restSelection() {
         guard hidesSymbols, !isMakingEdit, !isApplyingStyling, markedTextRange == nil,
               NSMaxRange(selectedRange) <= text.utf16.count else { return }
-        let resting = formatted.document(for: text).restingSelection(selectedRange)
+        let resting = formatted.document(for: text).restingSelection(selectedRange, from: restedOffset)
+        restedOffset = resting.location
         if resting != selectedRange { selectedRange = resting }
     }
 
@@ -1318,7 +1393,8 @@ final class InlineMobileTextView: UITextView {
         guard !isApplyingStyling, markedTextRange == nil, let palette else { return }
         let source = text ?? ""
         let selection = selectedRange
-        if source == lastStyledSource && palette == lastStyledPalette && options == lastStyledOptions {
+        if isFirstResponder == lastStyledFocus && source == lastStyledSource
+            && palette == lastStyledPalette && options == lastStyledOptions {
             if selection == lastStyledSelection { return }
             if inlineCaretStaysOnLine(in: source, from: lastStyledSelection, to: selection) {
                 lastStyledSelection = selection
@@ -1328,6 +1404,7 @@ final class InlineMobileTextView: UITextView {
         isApplyingStyling = true
         defer { isApplyingStyling = false }
 
+        lastStyledFocus = isFirstResponder
         lastStyledSource = source
         lastStyledSelection = selection
         lastStyledPalette = palette
@@ -1426,7 +1503,9 @@ final class InlineMobileTextView: UITextView {
             }
         }
         if options.symbols == .never {
-            formatted.style(textStorage, source: source, options: options, palette: palette)
+            formatted.style(
+                textStorage, source: source, cursor: isFirstResponder ? selection : nil, options: options, palette: palette
+            )
         }
         textStorage.endEditing()
         if options.highlightCodeFences {

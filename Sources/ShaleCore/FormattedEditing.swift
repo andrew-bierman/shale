@@ -26,6 +26,7 @@ public enum FormattedEditing {
         typingStyles: Set<InlineTextStyle>? = nil
     ) -> Result? {
         guard range.location >= 0, NSMaxRange(range) <= document.text.length else { return nil }
+        if let result = fenceEdit(range, with: replacement, in: document, selection: selection) { return result }
         let isCursor = selection.length == 0
         if replacement.isEmpty {
             guard range.length > 0 else { return nil }
@@ -306,7 +307,7 @@ public enum FormattedEditing {
         }
     }
 
-    private static func replaceVisible(
+    static func replaceVisible(
         _ range: NSRange,
         with replacement: String,
         in document: FormattedDocument,
@@ -627,7 +628,7 @@ public enum FormattedEditing {
     }
 
     /// The smallest single replacement that turns `old` into `new`.
-    private static func smallest(from old: String, to new: String, selection: NSRange) -> MarkdownEdit? {
+    static func smallest(from old: String, to new: String, selection: NSRange) -> MarkdownEdit? {
         let (a, b) = (old as NSString, new as NSString)
         let limit = min(a.length, b.length)
         var head = 0

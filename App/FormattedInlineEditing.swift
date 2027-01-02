@@ -14,7 +14,7 @@ extension NSAttributedString.Key {
     static let inlineDisplayGlyph = NSAttributedString.Key("shale.inlineDisplayGlyph")
 }
 
-/// Draws list bullets and checkboxes. The text itself stays Markdown.
+/// Draws list bullets and checkboxes, and makes room for tables. The text itself stays Markdown.
 final class InlineGlyphDelegate: NSObject, NSLayoutManagerDelegate {
     func layoutManager(
         _ layoutManager: NSLayoutManager,
@@ -41,6 +41,26 @@ final class InlineGlyphDelegate: NSObject, NSLayoutManagerDelegate {
         )
         return glyphRange.length
     }
+
+    func layoutManager(
+        _ layoutManager: NSLayoutManager,
+        shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<CGRect>,
+        lineFragmentUsedRect: UnsafeMutablePointer<CGRect>,
+        baselineOffset: UnsafeMutablePointer<CGFloat>,
+        in textContainer: NSTextContainer,
+        forGlyphRange glyphRange: NSRange
+    ) -> Bool {
+        let index = layoutManager.characterIndexForGlyph(at: glyphRange.location)
+        guard let storage = layoutManager.textStorage, index < storage.length,
+              let row = storage.attribute(.inlineTableRow, at: index, effectiveRange: nil) as? Int,
+              let decoration = storage.attribute(.inlineDecoration, at: index, effectiveRange: nil) as? InlineDecoration,
+              case .table(let look) = decoration.kind else { return false }
+        let height = look.height(of: row, width: textContainer.size.width - 2 * textContainer.lineFragmentPadding)
+        lineFragmentRect.pointee.size.height = height
+        lineFragmentUsedRect.pointee.size.height = height
+        baselineOffset.pointee = height / 2
+        return true
+    }
 }
 
 /// What the inline editor needs to remember to edit text whose Markdown symbols are hidden.
@@ -51,6 +71,9 @@ final class FormattedInlineEditing {
     /// Styles switched on or off with no text selected, for what is typed next.
     private var typingStyles: (styles: Set<InlineTextStyle>, offset: Int)?
     private var cached: FormattedDocument?
+    /// Drawn tables by their text, so that typing elsewhere does not measure them again.
+    private var tables: [String: InlineTableLook] = [:]
+    private var tableStyle: (options: InlineEditorOptions, palette: EditorPalette)?
 
     func document(for source: String) -> FormattedDocument {
         if let cached, cached.source == source { return cached }
@@ -68,9 +91,14 @@ final class FormattedInlineEditing {
         typingStyles = styles.map { ($0, offset) }
     }
 
-    /// Hides the symbols, and draws bullets and checkboxes, over the usual styling.
-    func style(_ storage: NSTextStorage, source: String, options: InlineEditorOptions, palette: EditorPalette) {
+    /// Hides the symbols, and draws bullets, checkboxes and blocks, over the usual styling.
+    /// `cursor` is the selection while the editor has the keyboard. A table or rule around it shows
+    /// its plain text.
+    func style(
+        _ storage: NSTextStorage, source: String, cursor: NSRange?, options: InlineEditorOptions, palette: EditorPalette
+    ) {
         let document = document(for: source)
+        styleCode(document, in: storage, options: options, palette: palette)
         let hidden: [NSAttributedString.Key: Any] = [
             .font: InlineFont.systemFont(ofSize: 0.01), .foregroundColor: InlineColor.clear,
         ]
@@ -92,6 +120,22 @@ final class FormattedInlineEditing {
                 .inlineDisplayGlyph: box.isChecked ? "\u{2611}" : "\u{2610}",
             ], range: NSRange(location: box.range.location, length: 1))
         }
+        styleCodeEdges(document, in: storage, options: options, palette: palette)
+        for quote in document.quotes where NSMaxRange(quote.range) <= storage.length {
+            let indent = CGFloat(quote.depth) * InlineDecoration.quoteIndent
+            storage.addAttribute(.inlineDecoration, value: InlineDecoration(.quote(depth: quote.depth), color: palette.text), range: quote.range)
+            setParagraph(in: storage, range: quote.range) {
+                $0.firstLineHeadIndent = indent
+                $0.headIndent = indent
+            }
+        }
+        for rule in document.rules where NSMaxRange(rule) <= storage.length {
+            if let cursor, cursor.location >= rule.location, NSMaxRange(cursor) <= NSMaxRange(rule) { continue }
+            storage.addAttributes([
+                .foregroundColor: InlineColor.clear, .inlineDecoration: InlineDecoration(.rule, color: palette.text),
+            ], range: rule)
+        }
+        styleTables(document, in: storage, cursor: cursor, hidden: hidden, options: options, palette: palette)
         // A line with nothing but hidden symbols would be too short to show the cursor.
         for line in document.emptyFormattedLines where NSMaxRange(line.range) <= storage.length {
             let font = InlineFont.systemFont(
@@ -102,6 +146,93 @@ final class FormattedInlineEditing {
             paragraph.minimumLineHeight = (font.ascender - font.descender + font.leading).rounded(.up)
             storage.addAttribute(.paragraphStyle, value: paragraph, range: line.range)
         }
+    }
+
+    private func setParagraph(in storage: NSTextStorage, range: NSRange, _ change: (NSMutableParagraphStyle) -> Void) {
+        guard range.length > 0 else { return }
+        let current = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle
+        let paragraph = (current?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        change(paragraph)
+        storage.addAttribute(.paragraphStyle, value: paragraph, range: range)
+    }
+
+    private static func lineHeight(_ font: InlineFont) -> CGFloat {
+        (font.ascender - font.descender + font.leading).rounded(.up)
+    }
+
+    /// One background and indent for the whole block, empty lines included.
+    private func styleCode(
+        _ document: FormattedDocument, in storage: NSTextStorage, options: InlineEditorOptions, palette: EditorPalette
+    ) {
+        for block in document.codeBlocks where NSMaxRange(block.range) <= storage.length {
+            if let font = storage.attribute(.font, at: block.range.location, effectiveRange: nil) {
+                storage.addAttribute(.font, value: font, range: block.range)
+            }
+            storage.removeAttribute(.backgroundColor, range: block.range)
+            let endsText = block.closing != nil && NSMaxRange(block.range) == storage.length
+            let inset = endsText ? Self.lineHeight(.systemFont(ofSize: options.fontSize)) : 0
+            storage.addAttribute(
+                .inlineDecoration, value: InlineDecoration(.code(bottomInset: inset), color: palette.text), range: block.range
+            )
+            setParagraph(in: storage, range: block.range) {
+                $0.firstLineHeadIndent = InlineDecoration.codeIndent
+                $0.headIndent = InlineDecoration.codeIndent
+                $0.tailIndent = -InlineDecoration.codeIndent
+            }
+        }
+    }
+
+    /// The opening fence's line holds the language. The closing one is the space under the code.
+    private func styleCodeEdges(
+        _ document: FormattedDocument, in storage: NSTextStorage, options: InlineEditorOptions, palette: EditorPalette
+    ) {
+        let label = InlineFont.systemFont(ofSize: max(10, options.fontSize * 0.75), weight: .medium)
+        for block in document.codeBlocks where NSMaxRange(block.range) <= storage.length {
+            storage.addAttributes(
+                [.font: label, .foregroundColor: palette.text.withAlphaComponent(0.55)], range: block.language
+            )
+            setParagraph(in: storage, range: block.opening) {
+                $0.minimumLineHeight = Self.lineHeight(label) + 6
+                $0.lineSpacing = 2
+            }
+            guard let closing = block.closing else { continue }
+            let endsText = NSMaxRange(closing) == storage.length
+            setParagraph(in: storage, range: closing) {
+                // At the end of the text the cursor can be here, on what looks like the next line.
+                $0.minimumLineHeight = 8 + (endsText ? Self.lineHeight(.systemFont(ofSize: options.fontSize)) : 0)
+                $0.maximumLineHeight = $0.minimumLineHeight
+                $0.lineSpacing = 0
+            }
+        }
+    }
+
+    private func styleTables(
+        _ document: FormattedDocument, in storage: NSTextStorage, cursor: NSRange?,
+        hidden: [NSAttributedString.Key: Any], options: InlineEditorOptions, palette: EditorPalette
+    ) {
+        if tableStyle?.options != options || tableStyle?.palette != palette { tables = [:] }
+        tableStyle = (options, palette)
+        var used: [String: InlineTableLook] = [:]
+        for table in document.tables where NSMaxRange(table.range) <= storage.length {
+            let source = (document.source as NSString).substring(with: table.range)
+            let look = tables[source] ?? InlineTableLook(table, fontSize: options.fontSize, palette: palette)
+            used[source] = look
+            if let cursor, table.contains(cursor) { continue }
+            storage.addAttributes(hidden, range: table.range)
+            storage.removeAttribute(.backgroundColor, range: table.range)
+            storage.addAttribute(
+                .inlineDecoration, value: InlineDecoration(.table(look), color: palette.text), range: table.range
+            )
+            setParagraph(in: storage, range: table.range) {
+                $0.lineSpacing = 0
+                $0.lineBreakMode = .byClipping
+            }
+            storage.addAttribute(.inlineTableRow, value: InlineTableLook.delimiterRow, range: table.delimiter)
+            for (index, row) in table.rows.enumerated() {
+                storage.addAttribute(.inlineTableRow, value: index, range: row.range)
+            }
+        }
+        tables = used
     }
 
     static func headingSize(level: Int, base: CGFloat) -> CGFloat {

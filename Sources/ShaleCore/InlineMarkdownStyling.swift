@@ -461,6 +461,14 @@ public enum InlineMarkdownStyler {
         }
     }
 
+    /// Bold, links and other styles inside a line, for text that cannot hold a heading or a list,
+    /// such as a table cell.
+    public static func inlineRuns(in text: String) -> [InlineStyleRun] {
+        var runs: [InlineStyleRun] = []
+        appendInlineRuns(in: text, baseLocation: 0, isActive: false, into: &runs)
+        return runs
+    }
+
     /// Extracts fenced code block bodies and language tags for syntax highlighting.
     public static func codeFenceBlocks(in source: String) -> [InlineCodeFenceBlock] {
         guard !source.isEmpty, hasFenceMarker(in: source) else { return [] }
@@ -1135,7 +1143,7 @@ public enum InlineMarkdownStyler {
         }
     }
 
-    private static func parseFenceOpener(_ line: Substring) -> (marker: Character, count: Int, language: String?)? {
+    static func parseFenceOpener(_ line: Substring) -> (marker: Character, count: Int, language: String?)? {
         let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
         guard let marker = trimmed.first, marker == "`" || marker == "~" else { return nil }
         let run = trimmed.prefix(while: { $0 == marker })
@@ -1146,7 +1154,7 @@ public enum InlineMarkdownStyler {
         return (marker, run.count, lang)
     }
 
-    private static func isFenceCloser(_ line: Substring, marker: Character, minCount: Int) -> Bool {
+    static func isFenceCloser(_ line: Substring, marker: Character, minCount: Int) -> Bool {
         let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
         guard trimmed.first == marker else { return false }
         let run = trimmed.prefix(while: { $0 == marker })

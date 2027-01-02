@@ -317,6 +317,146 @@ struct FormattedEditingTests {
         }
     }
 
+    // MARK: Blocks
+
+    @Test("Fences, quotes, tables and rules are found and hidden")
+    func blocks() {
+        let source = "> a\n> > b\n>> c\n\n```swift\nlet x\n\n```\n---\n| a | b |\n|:-:|--:|\n| 1 \\| 2 | `x|y` |\n"
+        let document = FormattedDocument(source)
+        func text(_ range: NSRange) -> String { (source as NSString).substring(with: range) }
+        #expect(document.quotes.map { text($0.range) } == ["> a", "> > b\n>> c"])
+        #expect(document.quotes.map(\.depth) == [1, 2])
+        #expect(document.codeBlocks.map { text($0.range) } == ["```swift\nlet x\n\n```"])
+        #expect(document.rules.map(text) == ["---"])
+        #expect(document.tables.count == 1)
+        #expect(document.tables.first?.alignments == [.center, .right])
+        #expect(document.tables.first?.rows.map { $0.cells.map(\.text) } == [["a", "b"], ["1 \\| 2", "`x|y`"]])
+        #expect(document.tables.first?.rows[0].cells.map { text(NSRange(location: $0.end - 1, length: 1)) } == ["a", "b"])
+        #expect(Editor("|" + source).visible.hasPrefix("a\nb\nc\n\nswift\nlet x\n\n\n---\n|"))
+    }
+
+    @Test("A code block that is never closed runs to the end")
+    func unclosed() {
+        let document = FormattedDocument("a\n```\nb\n")
+        #expect(document.codeBlocks.map(\.range) == [NSRange(location: 2, length: 6)])
+        #expect(document.codeBlocks.first?.closing == nil)
+    }
+
+    @Test("Columns share the width they are given", arguments: [
+        ([50, 60], 200, [50, 60]), ([50, 500], 200, [50, 150]), ([300, 300, 30], 230, [100, 100, 30]),
+    ] as [([CGFloat], CGFloat, [CGFloat])])
+    func columns(natural: [CGFloat], total: CGFloat, widths: [CGFloat]) {
+        #expect(FormattedTable.columnWidths(natural: natural, total: total) == widths)
+    }
+
+    @Test("Typing a code block", arguments: [
+        ("|\n# Next", "```", "```|\n\n```\n# Next"),
+        ("|", "```swift\nlet a\nlet b", "```swift\nlet a\nlet b|\n```"),
+        ("|", "```\na\n```", "```\na\n```|"),
+        ("|\nend", "```\na\n```x", "```\na\n```\nx|end"),
+        ("```\na\n```|", "\n", "```\na\n```\n|"),
+        ("```\na\n```|", "b", "```\na\n```\nb|"),
+        ("```|\na\n```", "`", "```|\na\n```"),
+        ("```sw|\na\n```", "ift", "```swift|\na\n```"),
+        ("```swift|\na\n```", "\n", "```swift\n|\na\n```"),
+        ("```|swift\na\n```", "\n", "\n```|swift\na\n```"),
+    ])
+    func typingCode(before: String, typed: String, after: String) {
+        #expect(edited(before) { $0.type(typed) } == after)
+    }
+
+    @Test("Backspace beside a code block or a rule", arguments: [
+        ("```\n|\n```\nx", "|\nx"),
+        ("```|\n\n```\nx", "|\nx"),
+        ("```|swift\na\nb\n```\nx", "|a\nb\nx"),
+        ("```swift\n|a\n```", "```swift|\na\n```"),
+        ("```\na\n```\n|\nx", "```\na|\n```\nx"),
+        ("```\na\n```\n|x", "```\na|\n```\nx"),
+        ("```\na\n```\n**|x**", "```\na|\n```\n**x**"),
+        ("```\na\n```|", "```\na|\n```"),
+        ("```\na\n|b\n```", "```\na|b\n```"),
+        ("a\n---\n|b", "a\n|b"),
+    ])
+    func backspaceAtFence(before: String, after: String) {
+        #expect(edited(before) { $0.backspace() } == after)
+    }
+
+    @Test("Forward delete beside a code block", arguments: [
+        ("```\na|\n```\nx", "```\na|\n```\nx"),
+        ("a|\n```\nb\n```", "a|\n```\nb\n```"),
+        ("|\n```\nb\n```", "```|\nb\n```"),
+        ("```|\nb\n```", "```|\nb\n```"),
+        ("**a|**\n```\nb\n```", "**a|**\n```\nb\n```"),
+    ])
+    func forwardDeleteAtFence(before: String, after: String) {
+        #expect(edited(before) { $0.deleteForward() } == after)
+    }
+
+    @Test("Deleting a selection leaves a fence or takes the whole block", arguments: [
+        ("one| two\n```\nco|de\n```", "one|\n```\nde\n```"),
+        ("**one| two**\n```\nco|de\n```", "**one|**\n```\nde\n```"),
+        ("|one\n```\nco|de\n```", "|```\nde\n```"),
+        ("```\nco|de\n```\naf|ter", "```\nco|\n```\nter"),
+        ("```\n|code\n```\naf|ter", "```\n|```\nter"),
+        ("a|b\n```\ncode\n```\nc|d", "a|d"),
+        ("|```\ncode\n```|\nx", "|\nx"),
+        ("```|swift\ncode\n```|\nx", "|\nx"),
+        ("```sw|ift\nco|de\n```", "```sw|\nde\n```"),
+        ("```\na|a\n```\nmid\n```\nb|b\n```", "```\na|\n```\n```\nb\n```"),
+        ("```\n|a\n|b\n```", "```\n|b\n```"),
+    ])
+    func deleteAcrossFences(before: String, after: String) {
+        #expect(edited(before) { $0.backspace() } == after)
+    }
+
+    @Test("Typing over a selection that crosses a fence", arguments: [
+        ("one| two\n```\nco|de\n```", "onex|\n```\nde\n```"),
+        ("|```\nco|de\n```", "x|\n```\nde\n```"),
+        ("```\nco|de\n```\naf|ter", "```\ncox|\n```\nter"),
+    ])
+    func replaceAcrossFences(before: String, after: String) {
+        #expect(edited(before) { $0.type("x") } == after)
+    }
+
+    @Test("The cursor passes over the end of a code block")
+    func passingOver() {
+        var editor = Editor("```\na|\n```\nb")
+        editor.moveRight()
+        #expect(editor.marked == "```\na\n```\n|b")
+        editor.moveLeft()
+        #expect(editor.marked == "```\na|\n```\nb")
+        #expect(editor.document.restingOffset(7, from: 5) == 10)
+        #expect(editor.document.restingOffset(7, from: 10) == 5)
+    }
+
+    @Test("Random editing never leaves half a code block", arguments: 1...60)
+    func randomFences(seed: Int) {
+        var random = Random(state: UInt64(seed) &* 0x9E37_79B9_7F4A_7C15)
+        for sample in ["One **bold**\n\n```swift\nlet a\n\nlet b\n```\n\nTwo\n```\nx\n```", "```\r\na\r\n```\r\nend\r\n---\r\n"] {
+            var editor = Editor("|" + sample)
+            for step in 0..<50 {
+                let length = editor.source.utf16.count
+                func whole(_ offset: Int) -> Int {
+                    offset >= length ? length : (editor.source as NSString).rangeOfComposedCharacterSequence(at: offset).location
+                }
+                let start = whole(Int.random(in: 0...length, using: &random))
+                let end = Bool.random(using: &random) ? start : max(start, whole(start + Int.random(in: 0...20, using: &random)))
+                editor.selection = editor.document.restingSelection(NSRange(location: start, length: end - start))
+                let before = editor
+                switch Int.random(in: 0..<5, using: &random) {
+                case 0: editor.type("w")
+                case 1: editor.type("\n")
+                case 2: editor.deleteForward()
+                default: editor.backspace()
+                }
+                #expect(
+                    editor.document.codeBlocks.allSatisfy { $0.closing != nil },
+                    "seed \(seed) step \(step): \(before.marked.debugDescription) -> \(editor.marked.debugDescription)"
+                )
+            }
+        }
+    }
+
     // MARK: Everything at once
 
     private struct Random: RandomNumberGenerator {
