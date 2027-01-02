@@ -235,6 +235,7 @@ struct InlineMarkdownEditor: NSViewRepresentable {
         editor.setAccessibilityLabel("Inline Markdown Editor")
         editor.useFormattedGlyphs()
         editor.string = text
+        editor.acceptText()
         editor.delegate = context.coordinator
         let coordinator = context.coordinator
         editor.onCompositionEnd = { [weak editor, weak coordinator] in
@@ -281,6 +282,7 @@ struct InlineMarkdownEditor: NSViewRepresentable {
                 return NSValue(range: NSRange(location: loc, length: len))
             }
             editor.selectedRanges = clamped
+            editor.acceptText()
             context.coordinator.isSyncing = false
         } else {
             savedScrollOrigin = nil
@@ -313,6 +315,7 @@ struct InlineMarkdownEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard !isSyncing, let editor = notification.object as? InlineMacTextView else { return }
+            if editor.repairUncheckedEdit() { return }
             if !editor.hasMarkedText(), !editor.string.utf16.elementsEqual(text.wrappedValue.utf16) {
                 text.wrappedValue = editor.string
             }
@@ -323,6 +326,7 @@ struct InlineMarkdownEditor: NSViewRepresentable {
         /// sends no `textDidChange`, so push the committed text to the binding here.
         func compositionEnded(in editor: InlineMacTextView) {
             guard !isSyncing, !editor.hasMarkedText() else { return }
+            if editor.repairUncheckedEdit() { return }
             if !editor.string.utf16.elementsEqual(text.wrappedValue.utf16) {
                 text.wrappedValue = editor.string
             }
@@ -366,6 +370,7 @@ final class InlineMacTextView: NSTextView {
     private var foldedStartLines: Set<Int> = []
     private let formatted = FormattedInlineEditing()
     private var isMakingEdit = false
+    private var isComposing = false
     private var isMovingThroughSymbols = false
 
     var onCompositionEnd: (() -> Void)?
@@ -514,15 +519,44 @@ final class InlineMacTextView: NSTextView {
     /// Whether AppKit may make this edit itself. When not, the edit that suits the hidden symbols
     /// has been made in its place.
     func allowsPlainEdit(in range: NSRange, replacement: String) -> Bool {
-        guard hidesSymbols, !isMakingEdit, !hasMarkedText(),
+        guard hidesSymbols, !isMakingEdit, !isComposing, !hasMarkedText(),
               undoManager?.isUndoing != true, undoManager?.isRedoing != true else { return true }
         let selection = selectedRange()
         guard let result = FormattedEditing.replace(
             range, with: replacement, in: formatted.document(for: string), selection: selection,
             typingStyles: formatted.typingStyles(at: selection)
-        ) else { return true }
+        ) else {
+            formatted.allow(range, replacement: replacement, in: string)
+            return true
+        }
         apply(result)
         return false
+    }
+
+    /// The text is as the document has it.
+    func acceptText() { formatted.accept(string) }
+
+    /// Puts right a change that came some other way than through `allowsPlainEdit`, such as text
+    /// composed with an input method. Undo takes back the change and this together.
+    func repairUncheckedEdit() -> Bool {
+        guard hidesSymbols else {
+            acceptText()
+            return false
+        }
+        guard !isMakingEdit, !hasMarkedText() else { return false }
+        let isUndo = undoManager?.isUndoing == true || undoManager?.isRedoing == true
+        guard !isUndo, let result = formatted.repair(string) else {
+            acceptText()
+            return false
+        }
+        apply(result)
+        return true
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        isComposing = true
+        defer { isComposing = false }
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
     }
 
     private func apply(_ result: FormattedEditing.Result) {
@@ -599,6 +633,12 @@ final class InlineMacTextView: NSTextView {
     override func moveWordBackwardAndModifySelection(_ sender: Any?) { move(super.moveWordBackwardAndModifySelection, sender) }
     override func moveWordForwardAndModifySelection(_ sender: Any?) { move(super.moveWordForwardAndModifySelection, sender) }
 
+    override func transpose(_ sender: Any?) {
+        guard hidesSymbols, isEditable, !hasMarkedText(), selectedRange().length == 0 else { return super.transpose(sender) }
+        let document = formatted.document(for: string)
+        if let result = FormattedEditing.transpose(at: selectedRange().location, in: document) { apply(result) }
+    }
+
     /// Copies, cuts and drags Markdown, not text with invisible characters in it.
     override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         guard hidesSymbols, selectedRange().length > 0 else { return super.writeSelection(to: pboard, types: types) }
@@ -664,6 +704,7 @@ final class InlineMacTextView: NSTextView {
         defer { isMakingEdit = false }
         if shouldChangeText(in: edit.range, replacementString: edit.replacement) {
             textStorage?.replaceCharacters(in: edit.range, with: edit.replacement)
+            acceptText()
             setSelectedRange(edit.selection)
             didChangeText()
         }
@@ -956,6 +997,7 @@ struct InlineMarkdownEditor: UIViewRepresentable {
         editor.accessibilityLabel = "Inline Markdown Editor"
         editor.useFormattedGlyphs()
         editor.text = text
+        editor.acceptText()
         editor.delegate = context.coordinator
         let coordinator = context.coordinator
         editor.onCompositionEnd = { [weak editor, weak coordinator] in
@@ -984,6 +1026,7 @@ struct InlineMarkdownEditor: UIViewRepresentable {
             let maxLen = text.utf16.count
             let loc = min(prev.location, maxLen)
             editor.selectedRange = NSRange(location: loc, length: min(prev.length, maxLen - loc))
+            editor.acceptText()
             context.coordinator.isSyncing = false
         }
 
@@ -1010,6 +1053,7 @@ struct InlineMarkdownEditor: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             guard !isSyncing, let editor = textView as? InlineMobileTextView else { return }
+            if editor.repairUncheckedEdit() { return }
             if editor.markedTextRange == nil, !editor.text.utf16.elementsEqual(text.wrappedValue.utf16) {
                 text.wrappedValue = editor.text
             }
@@ -1020,6 +1064,7 @@ struct InlineMarkdownEditor: UIViewRepresentable {
         /// sends no `textViewDidChange`, so push the committed text to the binding here.
         func compositionEnded(in editor: InlineMobileTextView) {
             guard !isSyncing, editor.markedTextRange == nil else { return }
+            if editor.repairUncheckedEdit() { return }
             if !editor.text.utf16.elementsEqual(text.wrappedValue.utf16) {
                 text.wrappedValue = editor.text
             }
@@ -1073,6 +1118,7 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate {
     private var lastLayoutWidth: CGFloat = 0
     private let formatted = FormattedInlineEditing()
     private var isMakingEdit = false
+    private var isComposing = false
     private let checkboxTaps = CheckboxTapDelegate()
     private var selectionAnchor = 0
 
@@ -1171,14 +1217,43 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate {
     /// Whether UIKit may make this edit itself. When not, the edit that suits the hidden symbols
     /// has been made in its place.
     func allowsPlainEdit(in range: NSRange, replacement: String) -> Bool {
-        guard hidesSymbols, !isMakingEdit, markedTextRange == nil,
+        guard hidesSymbols, !isMakingEdit, !isComposing, markedTextRange == nil,
               undoManager?.isUndoing != true, undoManager?.isRedoing != true else { return true }
         guard let result = FormattedEditing.replace(
             range, with: replacement, in: formatted.document(for: text), selection: selectedRange,
             typingStyles: formatted.typingStyles(at: selectedRange)
-        ) else { return true }
+        ) else {
+            formatted.allow(range, replacement: replacement, in: text)
+            return true
+        }
         apply(result)
         return false
+    }
+
+    /// The text is as the document has it.
+    func acceptText() { formatted.accept(text) }
+
+    /// Puts right a change that came some other way than through `allowsPlainEdit`, such as text
+    /// composed with an input method. Undo takes back the change and this together.
+    func repairUncheckedEdit() -> Bool {
+        guard hidesSymbols else {
+            acceptText()
+            return false
+        }
+        guard !isMakingEdit, markedTextRange == nil else { return false }
+        let isUndo = undoManager?.isUndoing == true || undoManager?.isRedoing == true
+        guard !isUndo, let result = formatted.repair(text) else {
+            acceptText()
+            return false
+        }
+        apply(result)
+        return true
+    }
+
+    override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        isComposing = true
+        defer { isComposing = false }
+        super.setMarkedText(markedText, selectedRange: selectedRange)
     }
 
     private func apply(_ result: FormattedEditing.Result) {
@@ -1386,6 +1461,7 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate {
         selectedRange = edit.selection
         isApplyingStyling = false
         isMakingEdit = false
+        acceptText()
         delegate?.textViewDidChange?(self)
     }
 

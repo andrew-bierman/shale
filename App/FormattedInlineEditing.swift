@@ -68,6 +68,26 @@ final class FormattedInlineEditing {
         typingStyles = styles.map { ($0, offset) }
     }
 
+    // MARK: Checking edits
+    //
+    // Edits are checked before they are made. What the text should be is kept here as well, so that
+    // a change that got in another way is noticed afterwards and put right.
+
+    private var checked: String?
+
+    func accept(_ source: String) { checked = source }
+
+    /// An edit the system was told it may make.
+    func allow(_ range: NSRange, replacement: String, in source: String) {
+        checked = (source as NSString).replacingCharacters(in: range, with: replacement)
+    }
+
+    /// The edit that puts right a change nobody asked about.
+    func repair(_ source: String) -> FormattedEditing.Result? {
+        guard let checked, !checked.utf16.elementsEqual(source.utf16) else { return nil }
+        return FormattedEditing.repair(from: checked, to: source)
+    }
+
     /// Hides the symbols, and draws bullets and checkboxes, over the usual styling.
     func style(_ storage: NSTextStorage, source: String, options: InlineEditorOptions, palette: EditorPalette) {
         let document = document(for: source)
