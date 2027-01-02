@@ -102,6 +102,12 @@ final class FormattedInlineEditing {
     // a change that got in another way is noticed afterwards and put right.
 
     private var checked: String?
+    /// The styles switched on where an input method started to compose text.
+    private var composing: (styles: Set<InlineTextStyle>, offset: Int)?
+
+    func startComposing(at selection: NSRange) {
+        composing = typingStyles(at: selection).map { ($0, selection.location) }
+    }
 
     func accept(_ source: String) { checked = source }
 
@@ -112,8 +118,9 @@ final class FormattedInlineEditing {
 
     /// The edit that puts right a change nobody asked about.
     func repair(_ source: String) -> FormattedEditing.Result? {
+        defer { composing = nil }
         guard let checked, !checked.utf16.elementsEqual(source.utf16) else { return nil }
-        return FormattedEditing.repair(from: checked, to: source, typing: typingStyles)
+        return FormattedEditing.repair(from: checked, to: source, typing: composing)
     }
 
     /// The latest deletions, as they were and as Markdown that stands on its own. AppKit has one
