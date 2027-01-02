@@ -67,6 +67,16 @@ struct InlineMarkdownStylingTests {
         #expect(!runs.contains { $0.kind == .italic })
     }
 
+    @Test("A quote, heading or list item is not part of a table", arguments: ["> a | b", "# a | b", "- a | b", "1. a | b"])
+    func otherBlocksAreNotTables(line: String) {
+        func runs(_ source: String) -> [InlineStyleRun] {
+            InlineMarkdownStyler.styleRuns(in: source, activeSelection: NSRange(location: 0, length: 0))
+        }
+        #expect(!runs(line + "\n|---|---|\n").contains { $0.kind == .tableHeader })
+        #expect(!runs("a | b\n---|---\n" + line).contains { $0.kind == .tableRow })
+        #expect(runs("1 | b\n---|---\n-1 | c").contains { $0.kind == .tableRow })
+    }
+
     @Test("Styles GFM table headers, delimiters, rows, and pipe characters")
     func stylesGFMTables() {
         let source = """

@@ -129,6 +129,7 @@ public struct FormattedDocument: @unchecked Sendable {
             }
             index += 1
         }
+        for index in lines.indices where lines[index].spans.count > 1 { Self.nest(&lines[index].spans) }
         self.lines = lines
         hiddenRanges = Self.merged(hidden)
         bulletRanges = bullets
@@ -155,6 +156,21 @@ public struct FormattedDocument: @unchecked Sendable {
             close: text.substring(with: runs[index + 2].range),
             content: runs[index + 1].range
         )
+    }
+
+    /// In `***a** b*` the styler takes the first two asterisks for the bold, which is the inner of
+    /// the two. Gives the first one to the italics, so that the one is inside the other.
+    private static func nest(_ spans: inout [Span]) {
+        for outer in spans.indices where spans[outer].style == .italic {
+            let end = NSMaxRange(spans[outer].content)
+            guard let inner = spans.indices.first(where: {
+                spans[$0].style == .bold && spans[$0].content.location + 1 == spans[outer].content.location
+                    && NSMaxRange(spans[$0].content) < end
+            }) else { continue }
+            let bold = spans[inner].content
+            spans[outer].content = NSRange(location: bold.location - 1, length: end - bold.location + 1)
+            spans[inner].content = NSRange(location: bold.location + 1, length: bold.length - 1)
+        }
     }
 
     private static func splitLines(_ text: NSString) -> [Line] {

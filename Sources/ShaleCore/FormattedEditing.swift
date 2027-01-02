@@ -48,7 +48,11 @@ public enum FormattedEditing {
         let new = replacement as NSString
         guard range.length > 0, new.length == range.length else { return false }
         let hidden = document.hiddenRanges.map { NSIntersectionRange($0, range) }.filter { $0.length > 0 }
-        return !hidden.isEmpty && hidden.allSatisfy {
+        let words = NSMutableString(string: replacement)
+        for symbol in hidden.reversed() {
+            words.deleteCharacters(in: NSRange(location: symbol.location - range.location, length: symbol.length))
+        }
+        return !hidden.isEmpty && isPlain(words as String) && hidden.allSatisfy {
             new.substring(with: NSRange(location: $0.location - range.location, length: $0.length))
                 == document.text.substring(with: $0)
         }
@@ -392,15 +396,38 @@ public enum FormattedEditing {
         }
         region.items.removeSubrange(start..<end)
 
-        var inserted = pieces(of: replacement, nextPrefix: nextPrefix)
+        let styled = last.isLiteral || nextPrefix != nil ? nil : styledRegion(of: replacement)
+        var inserted = styled?.items ?? pieces(of: replacement, nextPrefix: nextPrefix)
         let hasBreak = inserted.contains(where: \.isBreak)
-        if !inserted.isEmpty, !hasBreak {
-            if let typingStyles { stack = apply(typingStyles, to: stack, at: start, in: &region) }
-            for index in inserted.indices { inserted[index].stack = stack }
+        if !inserted.isEmpty, !hasBreak, let typingStyles {
+            stack = apply(typingStyles, to: stack, at: start, in: &region)
         }
         let wanted = region.styles(stack)
+        // Several lines stand on their own, and so do not take the style around them.
+        let around = hasBreak ? [] : stack
+        if let styled {
+            let base = region.spans.count
+            region.spans += styled.spans
+            let isInCode = region.styles(around).contains(.code)
+            for index in inserted.indices {
+                // Bold pasted into bold is bold once, and a link cannot hold another.
+                inserted[index].stack = around + inserted[index].stack.map { $0 + base }.filter { span in
+                    !isInCode && !around.contains { region.spans[$0].style == region.spans[span].style }
+                }
+            }
+            if start == 0, region.prefix.isEmpty {
+                region.prefix = styled.prefix
+            } else if start > 0 || region.prefix != styled.prefix {
+                inserted = pieces(of: styled.prefix, nextPrefix: nil).map { Item(text: $0.text, stack: around) } + inserted
+            }
+        } else {
+            for index in inserted.indices where !hasBreak { inserted[index].stack = around }
+        }
         region.items.insert(contentsOf: inserted, at: start)
-        if inserted.isEmpty { region.joinSpans(at: start) }
+        if inserted.isEmpty || styled != nil {
+            region.joinSpans(at: start)
+            region.joinSpans(at: start + inserted.count)
+        }
         region.trimSpans()
 
         // A space typed at the end of a bold word goes outside it, but the next word is still bold.
@@ -409,7 +436,7 @@ public enum FormattedEditing {
         if !inserted.isEmpty, !hasBreak, region.styles(region.items[cursor - 1].stack) != wanted { carried = wanted }
 
         let plain = document.text.replacingCharacters(in: native ?? range, with: replacement)
-        let isPlainText = !replacement.contains { "\\`*_~[]()#>+-|!".contains($0) }
+        let isPlainText = styled != nil || isPlain(replacement)
         let attempts: [(inout Region) -> Void] = [
             { _ in },
             // `_` only works at the edge of a word; `*` works anywhere.
@@ -455,6 +482,8 @@ public enum FormattedEditing {
             let result = Result(edit: smallest(from: document.source, to: source, selection: selection), typingStyles: carried)
             let written = FormattedDocument(source)
             if candidate.readsBack(in: source, as: written, except: except) { return result }
+            // A table's row shows its Markdown, so what joins it comes whole, symbols and all.
+            if first.isLiteral, written.lines[lines.lowerBound].isLiteral { return result }
             guard hasBreak else { continue }
             // A line break can make new paragraphs, so the lines may differ, but not what they say.
             if candidate.hasSameWords(as: written) { return result }
@@ -462,6 +491,17 @@ public enum FormattedEditing {
         }
         return broken
     }
+
+    /// Pasted Markdown with styles or links in it, or nil for any other text.
+    private static func styledRegion(of text: String) -> Region? {
+        guard text.utf16.count > 2 else { return nil }
+        let document = FormattedDocument(text)
+        guard document.lines.contains(where: { !$0.spans.isEmpty }), !document.lines.contains(where: \.isLiteral) else { return nil }
+        return Region(document, lines: 0...document.lines.count - 1)
+    }
+
+    /// Whether no character could be a symbol of Markdown.
+    private static func isPlain(_ text: String) -> Bool { !text.contains { "\\`*_~[]()#>+-|!".contains($0) } }
 
     private static func isBreak(_ text: String) -> Bool { text == "\n" || text == "\r\n" || text == "\r" }
 

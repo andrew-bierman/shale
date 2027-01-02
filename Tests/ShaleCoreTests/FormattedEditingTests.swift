@@ -32,11 +32,22 @@ private struct Editor {
         return text as String
     }
 
+    /// Every whole symbol. A checkbox is drawn over its `[x]`. A table's row shows its symbols, but
+    /// half of one is as wrong there as anywhere.
+    static func symbolRanges(in text: String) -> [NSRange] {
+        let document = FormattedDocument(text)
+        let rows = document.lines.filter(\.isLiteral).flatMap { line in
+            let row = document.text.substring(with: NSRange(location: line.location, length: line.end - line.location))
+            guard row.contains("|") else { return [NSRange]() }
+            return FormattedDocument(row).hiddenRanges
+                .map { NSRange(location: $0.location + line.location, length: $0.length) }
+        }
+        return document.hiddenRanges + document.checkboxes.map(\.range) + rows
+    }
+
     /// What a person reads of part of `text`.
     func reading(_ text: String, from start: Int = 0, upTo end: Int? = nil) -> String {
-        let document = FormattedDocument(text)
-        // A checkbox is drawn over its `[x]`.
-        let hidden = document.hiddenRanges + document.checkboxes.map(\.range)
+        let hidden = Self.symbolRanges(in: text)
         let units = Array(text.utf16)
         return String(decoding: (start..<(end ?? units.count)).filter { offset in
             !hidden.contains { NSLocationInRange(offset, $0) }
@@ -406,7 +417,7 @@ struct FormattedEditingTests {
 
     /// Nothing a person reads in these has a symbol in it, so a symbol that shows was left behind.
     @Test("No edit of any selection leaves half a symbol", arguments: [
-        "a **bold** and [my *soft* link](https://x.com) end", "# T **b**\n- [ ] ~~old~~ x\n> `code` q\n\nlast",
+        "a **bold** and [my *soft* link](https://x.com) end", "a ***bold** soft* b *c **d*** ***e* f**", "# T **b**\n- [ ] ~~old~~ x\n> `code` q\n\nlast",
     ])
     func everySelection(source: String) throws {
         let document = FormattedDocument(source)
@@ -428,7 +439,7 @@ struct FormattedEditingTests {
             for end in start...source.utf16.count {
                 let range = document.restingSelection(NSRange(location: start, length: end - start))
                 let note = "\(range) from \(start)..<\(end)"
-                for text in ["", "x", "two words", "one\ntwo"] where range.length > 0 || !text.isEmpty {
+                for text in ["", "x", "two words", "one\ntwo", "**ld**", "*a* [t](v)", "**a**\n- *b*"] where range.length > 0 || !text.isEmpty {
                     try check(
                         FormattedEditing.replace(range, with: text, in: document, selection: range),
                         MarkdownEdit(range: range, replacement: text, caret: 0), "\(note) \(text.debugDescription)"
@@ -454,12 +465,34 @@ struct FormattedEditingTests {
         #expect(FormattedEditing.takesLinks(in: document, selection: NSRange(location: 0, length: 1)))
     }
 
+    @Test("A link cut where it meets a table stays whole")
+    func joiningATableRow() {
+        var editor = Editor("")
+        editor.source = "| a | b |\n|---|---|\n| 1 | 2 |\nx [my *link*](u)\n"
+        editor.selection = NSRange(location: 27, length: 6)
+        editor.replace(editor.selection, with: "")
+        #expect(editor.source == "| a | b |\n|---|---|\n| 1 | 2[my *link*](u)\n")
+    }
+
+    @Test("Pasted styles join the styles around them", arguments: [
+        ("a **bo|ld** c", "**ld**", "a **boldld** c"), ("a b|c", "**ld**", "a b**ld**c"),
+        ("**bo|ld**", "*a* [t](v)", "**bo*a* [t](v)ld**"), ("[a|b](u)", "x [t](v)", "[ax tb](u)"),
+        ("`a|b`", "**ld**", "`aldb`"), ("***bold |\u{1F389}**| and*", "*a* [t](v)", "***bold a [t](v)** and*"),
+        ("***bold |\u{1F389}**| and* __unde__", "*a* [t](v)", "***bold a [t](v)** and* __unde__"), ("|", "- **a**", "- **a**"), ("**a|**", "**b**\n**c**", "**ab**\n**c**"),
+    ])
+    func pastingStyles(marked: String, pasted: String, expected: String) {
+        var editor = Editor(marked)
+        editor.replace(editor.selection, with: pasted)
+        #expect(editor.source == expected)
+    }
+
     /// Notes with every kind of styling, and no symbol in the words a person reads.
     private static let styledNotes = [
         "# Trip *plan* one\n\nWe leave **Friday after work** and _get_ ~~back~~ late `now`.\n\n- Tent\n- **Stove** with `two` cans\n",
         "A [camp *ground* map](https://example.com/a_b) and ~~old~~ **new *mixed* text** here.\r\n\r\n> A **quote**\r\n> two\r\n",
         "- [ ] one **b**\n- [x] **two**\n  - deep [link](u)\n\n1. first\n2. *second*\n\n## ***both*** ways\n",
         "Emoji \u{1F469}\u{200D}\u{1F680} **bold \u{1F389}** and __under__ `a b` [**x**](https://y.com) end",
+        "> q **r**\n> deep\n\n| x | yes |\n|---|---|\n| 1 | 2 |\nend *now* and [*a* link](u)\n- one **two**\n",
     ]
 
     /// Without the bullets and numbers that a list adds.
@@ -468,9 +501,8 @@ struct FormattedEditingTests {
     }
 
     private static func symbols(in source: String) -> String {
-        let document = FormattedDocument(source)
         let text = NSMutableString(string: source)
-        for range in (document.hiddenRanges + document.checkboxes.map(\.range)).sorted(by: { $0.location > $1.location }) {
+        for range in Editor.symbolRanges(in: source).sorted(by: { $0.location > $1.location }) {
             text.deleteCharacters(in: range)
         }
         return String((text as String).filter { "*_`~[]()#>".contains($0) })
@@ -496,19 +528,30 @@ struct FormattedEditingTests {
                 var range = NSRange(location: start, length: end - start)
                 let document = FormattedDocument(before)
                 if hidden { range = document.restingSelection(range) }
+                // A table's row shows its symbols and is edited as plain text, so a person can take
+                // half of one on purpose.
+                let lines = document.lines[document.lineIndex(at: range.location)...document.lineIndex(at: NSMaxRange(range))]
+                let isStyledRow = lines.contains { line in
+                    line.isLiteral && Editor.symbolRanges(in: before).contains { $0.location >= line.location && $0.location < line.end }
+                }
+                if isStyledRow { continue }
                 let kind = Int.random(in: 0..<8, using: &random)
                 var edit: MarkdownEdit?
                 var typed = ""
                 switch kind {
                 case 0...4:
                     typed = ["", "x", " ", "two words", "\n", "one\ntwo", "\u{1F389}"].randomElement(using: &random)!
+                    // Something copied with its styles. Code and tables would show its symbols.
+                    if kind == 4, FormattedEditing.takesLinks(in: document, selection: range) {
+                        typed = ["**ld**", "*a* [t](v)", "`c`"].randomElement(using: &random)!
+                    }
                     guard range.length > 0 || !typed.isEmpty else { continue }
                     let plain = MarkdownEdit(range: range, replacement: typed, caret: range.location + typed.utf16.count)
                     edit = plain
                     if hidden, let result = FormattedEditing.replace(range, with: typed, in: document, selection: range) {
                         edit = result.edit
                     }
-                    if hidden, Bool.random(using: &random) {
+                    if hidden, kind < 4, Bool.random(using: &random) {
                         // The same edit, made by something that did not ask first.
                         let slipped = try #require(plain.applying(to: before))
                         let repaired = FormattedEditing.repair(from: before, to: slipped)?.edit?.applying(to: slipped) ?? slipped
@@ -547,7 +590,7 @@ struct FormattedEditingTests {
                     // The words that were not selected are all still there, in order.
                     if kind <= 4 {
                         let old = Editor("").reading(before, upTo: range.location), rest = Editor("").reading(before, from: NSMaxRange(range))
-                        #expect(Self.words(Editor("").reading(after)) == Self.words(old + typed + rest), what)
+                        #expect(Self.words(Editor("").reading(after)) == Self.words(old + Editor("").reading(typed) + rest), what)
                     }
                 }
                 let inverse = MarkdownEdit(

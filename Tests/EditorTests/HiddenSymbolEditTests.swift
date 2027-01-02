@@ -141,7 +141,7 @@ final class HiddenSymbolEditTests: XCTestCase {
     func testCut() throws { try check("Cut") { $0.cut(nil) } }
 
     func testPaste() throws {
-        for text in ["plain", "two\nlines", "https://y.com/a"] {
+        for text in ["plain", "two\nlines", "https://y.com/a", "**ld**", "*a* [t](https://z.com)"] {
             copy(text)
             try check("Paste \(text.debugDescription)") { $0.paste(nil) }
         }
