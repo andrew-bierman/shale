@@ -481,7 +481,7 @@ public enum FormattedEditing {
             let written = FormattedDocument(source)
             if candidate.readsBack(in: source, as: written, except: except) { return result }
             // A table's row shows its Markdown, so what joins it comes whole, symbols and all.
-            if first.isLiteral, written.lines[lines.lowerBound].isLiteral { return result }
+            if first.isLiteral || last.isLiteral, written.lines[lines.lowerBound].isLiteral { return result }
             guard hasBreak else { continue }
             // A line break can make new paragraphs, so the lines may differ, but not what they say.
             if candidate.hasSameWords(as: written) { return result }
