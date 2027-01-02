@@ -797,7 +797,10 @@ final class InlineMacTextView: NSTextView {
         let selection = selectedRange()
         if !force && source == lastStyledSource && palette == lastStyledPalette && options == lastStyledOptions {
             if selection == lastStyledSelection { return }
-            if inlineCaretStaysOnLine(in: source, from: lastStyledSelection, to: selection) {
+            // Only the symbols of the active line depend on where the cursor is. Restyling for nothing
+            // also moves the text under iOS's edit menu, which can crash.
+            if options.symbols != .activeLine
+                || inlineCaretStaysOnLine(in: source, from: lastStyledSelection, to: selection) {
                 lastStyledSelection = selection
                 return
             }
@@ -1499,7 +1502,10 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate {
         let selection = selectedRange
         if source == lastStyledSource && palette == lastStyledPalette && options == lastStyledOptions {
             if selection == lastStyledSelection { return }
-            if inlineCaretStaysOnLine(in: source, from: lastStyledSelection, to: selection) {
+            // Only the symbols of the active line depend on where the cursor is. Restyling for nothing
+            // also moves the text under iOS's edit menu, which can crash.
+            if options.symbols != .activeLine
+                || inlineCaretStaysOnLine(in: source, from: lastStyledSelection, to: selection) {
                 lastStyledSelection = selection
                 return
             }
