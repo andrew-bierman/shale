@@ -156,21 +156,26 @@ public struct FormattedTable: Equatable, Sendable {
     }
 
     /// Columns take the width they ask for when they fit. When they do not, the narrow ones still
-    /// do and the wide ones share what is left.
-    public static func columnWidths(natural: [CGFloat], total: CGFloat) -> [CGFloat] {
+    /// do and the wide ones share what is left, but none gets less than its longest word needs
+    /// unless the words alone are too wide.
+    public static func columnWidths(natural: [CGFloat], longestWord: [CGFloat], total: CGFloat) -> [CGFloat] {
         guard natural.reduce(0, +) > total else { return natural }
+        let words = longestWord.reduce(0, +)
+        guard words < total else { return longestWord.map { $0 * total / words } }
         var widths = natural
         var open = Array(natural.indices)
         var space = total
         while !open.isEmpty {
             let share = space / CGFloat(open.count)
-            let fitting = open.filter { natural[$0] <= share }
-            guard !fitting.isEmpty else {
+            var fixed = open.filter { longestWord[$0] > share }
+            for column in fixed { widths[column] = longestWord[column] }
+            if fixed.isEmpty { fixed = open.filter { natural[$0] <= share } }
+            guard !fixed.isEmpty else {
                 for column in open { widths[column] = share }
                 break
             }
-            for column in fitting { space -= natural[column] }
-            open.removeAll(where: fitting.contains)
+            for column in fixed { space -= widths[column] }
+            open.removeAll(where: fixed.contains)
         }
         return widths
     }

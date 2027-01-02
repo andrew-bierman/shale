@@ -119,13 +119,26 @@ final class InlineTableLook {
         }
     }
 
+    private static func longestWord(in cell: NSAttributedString) -> CGFloat {
+        var widest: CGFloat = 0
+        (cell.string as NSString).enumerateSubstrings(
+            in: NSRange(location: 0, length: cell.length), options: [.byWords, .substringNotRequired]
+        ) { _, range, _, _ in
+            widest = max(widest, cell.attributedSubstring(from: range).size().width)
+        }
+        return widest
+    }
+
     private func layout(width: CGFloat) -> (columns: [CGFloat], heights: [CGFloat]) {
         if let measured, measured.width == width { return (measured.columns, measured.heights) }
         let inset = Self.padding.width * 2
         let natural = (0..<table.columnCount).map { column in
             rows.map { ceil($0[column].size().width) + inset + 1 }.max() ?? inset
         }
-        let columns = FormattedTable.columnWidths(natural: natural, total: width)
+        let words = (0..<table.columnCount).map { column in
+            rows.map { ceil(Self.longestWord(in: $0[column])) + inset + 1 }.max() ?? inset
+        }
+        let columns = FormattedTable.columnWidths(natural: natural, longestWord: words, total: width)
         let heights = rows.map { row in
             let tallest = zip(row, columns).map { cell, column in
                 ceil(cell.boundingRect(
