@@ -405,7 +405,7 @@ private struct TableBlock {
     }
 }
 
-private struct TableRow {
+struct TableRow {
     struct Cell {
         let text: String
         let source: ClosedRange<Int>

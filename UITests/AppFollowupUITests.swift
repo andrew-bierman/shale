@@ -64,9 +64,19 @@ final class TouchAppFollowupUITests: XCTestCase {
         return (app, fixtureURL)
     }
 
+    /// Leaves the default Inline view for the raw source, beside the preview where there is room.
+    @MainActor
+    private func showSource(in app: XCUIApplication) {
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 15), "The mode picker should offer Edit.")
+        let split = app.buttons["Split"].firstMatch
+        (split.exists ? split : edit).tap()
+    }
+
     /// Waits for the source editor to show the fixture, which loads just after the window appears.
     @MainActor
     private func loadedSourceEditor(in app: XCUIApplication) -> XCUIElement {
+        showSource(in: app)
         let sourceEditor = app.textViews["shale.sourceEditor"]
         XCTAssertTrue(sourceEditor.waitForExistence(timeout: 15), "Source editor should be visible.")
         XCTAssertTrue(
@@ -99,7 +109,7 @@ final class TouchAppFollowupUITests: XCTestCase {
     // MARK: - A. Inline formatting registers undo
 
     /// Opens the fixture in Inline mode, shows the Format menu, puts the caret in the editor and
-    /// chooses Bold. Bold is the first and only edit, so it is the only action on the undo stack.
+    /// chooses Bold and types a letter. That is the first and only edit, so it is the only action on the undo stack.
     @MainActor
     private func applyBoldInInlineEditor() throws -> (
         app: XCUIApplication, fixtureURL: URL, editor: XCUIElement, textBeforeBold: String
@@ -132,15 +142,17 @@ final class TouchAppFollowupUITests: XCTestCase {
         let boldButton = app.buttons["Bold"].firstMatch
         XCTAssertTrue(boldButton.waitForExistence(timeout: 10), "The Format menu should offer Bold.")
         boldButton.tap()
+        // With nothing selected, Bold adds no markers until there is text to put in them.
+        app.typeText("x")
         XCTAssertTrue(
-            waitForCondition(timeout: 15.0) { (inlineEditor.value as? String)?.contains("**") == true },
-            "Bold should insert ** markers into the inline editor."
+            waitForCondition(timeout: 15.0) { (inlineEditor.value as? String)?.contains("**x**") == true },
+            "Text typed after Bold should be bold."
         )
         let textAfterBold = (inlineEditor.value as? String) ?? ""
         XCTAssertEqual(
-            textAfterBold.replacingOccurrences(of: "**", with: ""),
+            textAfterBold.replacingOccurrences(of: "**x**", with: ""),
             textBeforeBold,
-            "Bold should add only its markers and leave the rest of the text alone."
+            "Bold should add only the typed letter and its markers."
         )
         return (app, fixtureURL, inlineEditor, textBeforeBold)
     }

@@ -301,7 +301,7 @@ struct RealFileWorkflowTests {
             try Data(forwardJSON.utf8).write(to: forwardURL, options: .atomic)
             let forwardConfig = try ShaleConfig.decode(try Data(contentsOf: forwardURL))
             #expect(forwardConfig.theme == "Nord")
-            #expect(forwardConfig.defaultViewMode == "Split")
+            #expect(forwardConfig.defaultViewMode == "Inline")
 
             // Full round-trip of window/view settings
             let roundTripURL = dir.appendingPathComponent("window-view-config.json")

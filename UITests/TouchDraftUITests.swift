@@ -79,8 +79,8 @@ final class TouchDraftUITests: XCTestCase {
 
     @MainActor
     private func editor(in app: XCUIApplication) -> XCUIElement {
-        let editor = app.textViews["shale.sourceEditor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 15), "Source editor should be visible.")
+        let editor = app.textViews["shale.inlineEditor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 15), "The editor should be visible.")
         return editor
     }
 

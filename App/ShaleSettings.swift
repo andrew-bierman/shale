@@ -2,6 +2,7 @@ import SwiftUI
 import ShaleCore
 
 enum ShaleSettingsKeys {
+    static let launchBehavior = "launchBehavior"
     static let defaultViewMode = "defaultViewMode"
     static let showOutlineByDefault = "showOutlineByDefault"
     static let toolbarModeStyle = "toolbarModeStyle"
@@ -19,7 +20,7 @@ enum ShaleSettingsKeys {
     static let windowTransparency = "windowTransparency"
     static let vibrancyMaterial = "vibrancyMaterial"
 
-    static let hideInactiveSyntaxMarkers = "hideInactiveSyntaxMarkers"
+    static let showMarkdownSymbols = "showMarkdownSymbols"
     static let highlightCodeFencesInline = "highlightCodeFencesInline"
     static let showDiagramsDrawerInInline = "showDiagramsDrawerInInline"
     static let autoLinkPastedURLs = "autoLinkPastedURLs"
@@ -35,6 +36,46 @@ enum ShaleSettingsKeys {
     static let hideTitleBar = "hideTitleBar"
     static let titleBarStyle = "titleBarStyle"
     static let showPinButtonInToolbar = "showPinButtonInToolbar"
+}
+
+extension MarkdownSymbols {
+    /// The saved choice, or the one that matches the on/off setting it replaced.
+    static var current: MarkdownSymbols {
+        let defaults = UserDefaults.standard
+        if let saved = defaults.string(forKey: ShaleSettingsKeys.showMarkdownSymbols) {
+            return Self(rawValue: saved) ?? standard
+        }
+        let old = defaults.object(forKey: "hideInactiveSyntaxMarkers") as? Bool
+        return old.map(Self.init(hidingInactiveMarkers:)) ?? standard
+    }
+
+    private static let standard = Self(rawValue: ShaleConfig.defaultConfig.showMarkdownSymbols)!
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .never: "Never"
+        case .activeLine: "On the Line I'm Editing"
+        case .always: "Always"
+        }
+    }
+}
+
+extension LaunchBehavior {
+    /// The choice in Settings, for code that runs outside a view.
+    static var current: LaunchBehavior {
+        UserDefaults.standard.string(forKey: ShaleSettingsKeys.launchBehavior).flatMap(Self.init) ?? .welcome
+    }
+
+    var title: LocalizedStringKey {
+        switch self {
+        #if os(macOS)
+        case .welcome: "Show the Welcome Window"
+        #else
+        case .welcome: "Show the Welcome Screen"
+        #endif
+        case .blankNote: "Start a New Blank Note"
+        }
+    }
 }
 
 enum ToolbarModeStyle: String, CaseIterable, Identifiable, Sendable {
@@ -107,7 +148,8 @@ enum ExportThemePreset: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct ShaleSettingsView: View {
-    @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewMode = ShaleViewMode.split.rawValue
+    @AppStorage(ShaleSettingsKeys.launchBehavior) private var launchBehavior = LaunchBehavior.welcome.rawValue
+    @AppStorage(ShaleSettingsKeys.defaultViewMode) private var defaultViewMode = ShaleViewMode.standard.rawValue
     @AppStorage(ShaleSettingsKeys.showOutlineByDefault) private var showOutlineByDefault = true
     @AppStorage(ShaleSettingsKeys.toolbarModeStyle) private var toolbarModeStyle = ToolbarModeStyle.compactIcons.rawValue
     @AppStorage(ShaleSettingsKeys.showFormattingBarByDefault) private var showFormattingBarByDefault = false
@@ -124,7 +166,7 @@ struct ShaleSettingsView: View {
     @AppStorage(ShaleSettingsKeys.windowTransparency) private var windowTransparency = 0.0
     @AppStorage(ShaleSettingsKeys.vibrancyMaterial) private var vibrancyMaterial = WindowVibrancyStyle.hud.rawValue
 
-    @AppStorage(ShaleSettingsKeys.hideInactiveSyntaxMarkers) private var hideInactiveSyntaxMarkers = true
+    @AppStorage(ShaleSettingsKeys.showMarkdownSymbols) private var showMarkdownSymbols = MarkdownSymbols.current.rawValue
     @AppStorage(ShaleSettingsKeys.highlightCodeFencesInline) private var highlightCodeFencesInline = true
     @AppStorage(ShaleSettingsKeys.showDiagramsDrawerInInline) private var showDiagramsDrawerInInline = true
     @AppStorage(ShaleSettingsKeys.autoLinkPastedURLs) private var autoLinkPastedURLs = true
@@ -273,6 +315,12 @@ struct ShaleSettingsView: View {
 
     @ViewBuilder
     private var generalControls: some View {
+        Picker("When Shale Opens", selection: $launchBehavior) {
+            ForEach(LaunchBehavior.allCases) { behavior in
+                Text(behavior.title).tag(behavior.rawValue)
+            }
+        }
+        .accessibilityIdentifier("shale.settings.launchBehavior")
         Picker("Default View Mode", selection: $defaultViewMode) {
             ForEach(ShaleViewMode.allCases) { mode in
                 Text(mode.rawValue).tag(mode.rawValue)
@@ -353,7 +401,12 @@ struct ShaleSettingsView: View {
 
     @ViewBuilder
     private var editorControls: some View {
-        Toggle("Hide Syntax Markers on Inactive Lines", isOn: $hideInactiveSyntaxMarkers)
+        Picker("Show Markdown Symbols", selection: $showMarkdownSymbols) {
+            ForEach(MarkdownSymbols.allCases) { choice in
+                Text(choice.title).tag(choice.rawValue)
+            }
+        }
+        .accessibilityIdentifier("shale.settings.showMarkdownSymbols")
         Toggle("Syntax-Highlight Fenced Code Blocks", isOn: $highlightCodeFencesInline)
         Toggle("Show Diagrams & Math Drawer in Inline Mode", isOn: $showDiagramsDrawerInInline)
         Toggle("Auto-Link Pasted URLs Over Selected Text", isOn: $autoLinkPastedURLs)

@@ -266,7 +266,7 @@ final class ShaleConfigStore {
             previewStyle: d.string(forKey: ShaleSettingsKeys.previewStyle) ?? defaults.previewStyle,
             windowTransparency: d.object(forKey: ShaleSettingsKeys.windowTransparency) as? Double ?? defaults.windowTransparency,
             vibrancyMaterial: d.string(forKey: ShaleSettingsKeys.vibrancyMaterial) ?? defaults.vibrancyMaterial,
-            hideInactiveSyntaxMarkers: d.object(forKey: ShaleSettingsKeys.hideInactiveSyntaxMarkers) as? Bool ?? defaults.hideInactiveSyntaxMarkers,
+            showMarkdownSymbols: MarkdownSymbols.current.rawValue,
             highlightCodeFencesInline: d.object(forKey: ShaleSettingsKeys.highlightCodeFencesInline) as? Bool ?? defaults.highlightCodeFencesInline,
             showDiagramsDrawerInInline: d.object(forKey: ShaleSettingsKeys.showDiagramsDrawerInInline) as? Bool ?? defaults.showDiagramsDrawerInInline,
             autoLinkPastedURLs: d.object(forKey: ShaleSettingsKeys.autoLinkPastedURLs) as? Bool ?? defaults.autoLinkPastedURLs,
@@ -281,7 +281,8 @@ final class ShaleConfigStore {
             editorAutoClosePairs: d.object(forKey: ShaleSettingsKeys.editorAutoClosePairs) as? Bool ?? defaults.editorAutoClosePairs,
             exportTheme: d.string(forKey: ShaleSettingsKeys.exportTheme) ?? defaults.exportTheme,
             exportIncludeTableOfContents: d.object(forKey: ShaleSettingsKeys.exportIncludeTableOfContents) as? Bool ?? defaults.exportIncludeTableOfContents,
-            exportIncludePrintStyles: d.object(forKey: ShaleSettingsKeys.exportIncludePrintStyles) as? Bool ?? defaults.exportIncludePrintStyles
+            exportIncludePrintStyles: d.object(forKey: ShaleSettingsKeys.exportIncludePrintStyles) as? Bool ?? defaults.exportIncludePrintStyles,
+            launchBehavior: d.string(forKey: ShaleSettingsKeys.launchBehavior) ?? defaults.launchBehavior
         )
     }
 
@@ -319,7 +320,7 @@ final class ShaleConfigStore {
         setString(c.previewStyle, forKey: ShaleSettingsKeys.previewStyle)
         setDouble(c.windowTransparency, forKey: ShaleSettingsKeys.windowTransparency)
         setString(c.vibrancyMaterial, forKey: ShaleSettingsKeys.vibrancyMaterial)
-        setBool(c.hideInactiveSyntaxMarkers, forKey: ShaleSettingsKeys.hideInactiveSyntaxMarkers)
+        setString(c.showMarkdownSymbols, forKey: ShaleSettingsKeys.showMarkdownSymbols)
         setBool(c.highlightCodeFencesInline, forKey: ShaleSettingsKeys.highlightCodeFencesInline)
         setBool(c.showDiagramsDrawerInInline, forKey: ShaleSettingsKeys.showDiagramsDrawerInInline)
         setBool(c.autoLinkPastedURLs, forKey: ShaleSettingsKeys.autoLinkPastedURLs)
@@ -335,6 +336,7 @@ final class ShaleConfigStore {
         setString(c.exportTheme, forKey: ShaleSettingsKeys.exportTheme)
         setBool(c.exportIncludeTableOfContents, forKey: ShaleSettingsKeys.exportIncludeTableOfContents)
         setBool(c.exportIncludePrintStyles, forKey: ShaleSettingsKeys.exportIncludePrintStyles)
+        setString(c.launchBehavior, forKey: ShaleSettingsKeys.launchBehavior)
     }
 
     private func startWatching() {

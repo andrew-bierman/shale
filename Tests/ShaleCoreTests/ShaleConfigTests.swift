@@ -27,8 +27,8 @@ struct ShaleConfigTests {
         #expect(decoded.theme == "Catppuccin")
         #expect(decoded.windowTransparency == 0.35)
         #expect(decoded.fontSize == 17)
-        #expect(decoded.defaultViewMode == "Split")
-        #expect(decoded.hideInactiveSyntaxMarkers == true)
+        #expect(decoded.defaultViewMode == "Inline")
+        #expect(decoded.showMarkdownSymbols == "Never")
     }
 
     @Test("Ignores unknown keys in JSON for forward compatibility")

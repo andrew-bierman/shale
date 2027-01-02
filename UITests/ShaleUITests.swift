@@ -399,9 +399,19 @@ final class ShaleUITests: XCTestCase {
         return (app, fixtureURL)
     }
 
+    /// Leaves the default Inline view for the raw source, beside the preview where there is room.
+    @MainActor
+    private func showSource(in app: XCUIApplication) {
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 15), "The mode picker should offer Edit.")
+        let split = app.buttons["Split"].firstMatch
+        (split.exists ? split : edit).tap()
+    }
+
     /// Waits for the source editor to show the fixture, which loads just after the window appears.
     @MainActor
     private func loadedSourceEditor(in app: XCUIApplication) -> XCUIElement {
+        showSource(in: app)
         let sourceEditor = app.textViews["shale.sourceEditor"]
         XCTAssertTrue(sourceEditor.waitForExistence(timeout: 8), "Source editor should be visible.")
         XCTAssertTrue(
@@ -469,11 +479,11 @@ final class ShaleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["shale.welcome.open"].waitForExistence(timeout: 5), "The welcome screen should offer Open.")
         app.buttons["shale.welcome.new"].tap()
 
-        let sourceEditor = app.textViews["shale.sourceEditor"]
         XCTAssertTrue(
-            sourceEditor.waitForExistence(timeout: 5),
-            "New Document should open the editor."
+            app.textViews["shale.inlineEditor"].waitForExistence(timeout: 5),
+            "New Document should open the formatted editor."
         )
+        XCTAssertFalse(app.textViews["shale.sourceEditor"].exists, "Raw Markdown should not be the default.")
 
         // Default UI mode switcher should be icon-only (accessible via labels, without visible text segments)
         let modePicker = app.descendants(matching: .any)["shale.viewModePicker"]
@@ -500,6 +510,7 @@ final class ShaleUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
 
         app.buttons["shale.welcome.new"].tap()
+        showSource(in: app)
         let sourceEditor = app.textViews["shale.sourceEditor"]
         XCTAssertTrue(sourceEditor.waitForExistence(timeout: 5))
 
@@ -685,7 +696,7 @@ final class ShaleUITests: XCTestCase {
         XCTAssertTrue(diagramHeading.waitForExistence(timeout: 8), "The inline outline should list the fixture headings.")
         XCTAssertFalse(app.buttons["shale.outlineButton"].exists, "iPad should not fall back to the compact Outline sheet.")
 
-        // The default Split mode shows the editor beside the preview, and the picker offers it.
+        // Split mode shows the editor beside the preview, and the picker offers it.
         XCTAssertTrue(app.descendants(matching: .any)["shale.viewModePicker"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Split"].exists, "Regular width should offer Split mode.")
         XCTAssertTrue(waitForCondition(timeout: 5.0) { previewIsVisible(in: app) }, "Split should show the preview pane.")

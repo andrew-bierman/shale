@@ -142,9 +142,8 @@ extension UITextView {
     ///
     /// `init(usingTextLayoutManager:)` is an Objective-C factory that leaves a Swift subclass's stored
     /// properties uninitialized, which crashed the inline editor when a document opened straight into it.
-    convenience init(textKit1Frame frame: CGRect) {
+    convenience init(textKit1Frame frame: CGRect, layout: NSLayoutManager = NSLayoutManager()) {
         let storage = NSTextStorage()
-        let layout = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: frame.width, height: .greatestFiniteMagnitude))
         container.widthTracksTextView = true
         layout.addTextContainer(container)

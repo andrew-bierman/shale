@@ -14,6 +14,13 @@ public struct MarkdownEdit: Equatable, Sendable {
         self.fallsThrough = fallsThrough
     }
 
+    public init(range: NSRange, replacement: String, selection: NSRange) {
+        self.range = range
+        self.replacement = replacement
+        self.selection = selection
+        fallsThrough = false
+    }
+
     public func applying(to source: String) -> String? {
         guard let range = source.editorRange(range) else { return nil }
         return source.replacingCharacters(in: range, with: replacement)

@@ -10,7 +10,7 @@
       "type": "string",
       "description": "Default view mode when opening documents.",
       "enum": ["Preview", "Inline", "Edit", "Split"],
-      "default": "Split"
+      "default": "Inline"
     },
     "toolbarModeStyle": {
       "type": "string",
@@ -96,10 +96,11 @@
       "enum": ["HUD Glass", "Sidebar Glass", "Popover Glass"],
       "default": "HUD Glass"
     },
-    "hideInactiveSyntaxMarkers": {
-      "type": "boolean",
-      "description": "Hide Markdown syntax markers on inactive lines in inline mode.",
-      "default": true
+    "showMarkdownSymbols": {
+      "type": "string",
+      "description": "When inline mode shows Markdown symbols such as ** and #. Replaces hideInactiveSyntaxMarkers, which is still read: false means Always.",
+      "enum": ["Never", "Active Line", "Always"],
+      "default": "Never"
     },
     "highlightCodeFencesInline": {
       "type": "boolean",
@@ -178,6 +179,12 @@
       "type": "boolean",
       "description": "Embed print-optimized @media print CSS in exported HTML documents.",
       "default": true
+    },
+    "launchBehavior": {
+      "type": "string",
+      "description": "What Shale shows when it opens with no document to return to.",
+      "enum": ["Welcome Window", "New Blank Note"],
+      "default": "Welcome Window"
     }
   }
 }

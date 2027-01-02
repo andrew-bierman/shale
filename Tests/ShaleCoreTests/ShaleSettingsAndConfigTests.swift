@@ -42,6 +42,40 @@ struct ShaleSettingsAndConfigTests {
         #expect(recovered.exportIncludeTableOfContents == true)
     }
 
+    @Test("showMarkdownSymbols defaults to Never and reads the on/off setting it replaced", arguments: [
+        (#"{}"#, MarkdownSymbols.never),
+        (#"{"hideInactiveSyntaxMarkers": false}"#, .always),
+        (#"{"hideInactiveSyntaxMarkers": true}"#, .never),
+        (#"{"hideInactiveSyntaxMarkers": false, "showMarkdownSymbols": "Active Line"}"#, .activeLine),
+        (#"{"hideInactiveSyntaxMarkers": "no"}"#, .never),
+    ])
+    func showMarkdownSymbols(json: String, expected: MarkdownSymbols) throws {
+        #expect(ShaleConfig.allowedMarkdownSymbols == MarkdownSymbols.allCases.map(\.rawValue))
+        let config = try ShaleConfig.decode(Data(json.utf8))
+        #expect(config.showMarkdownSymbols == expected.rawValue)
+        #expect(config.validate().isEmpty)
+        let saved = try config.encodedJSON()
+        #expect(try ShaleConfig.decode(saved) == config)
+        #expect(!String(decoding: saved, as: UTF8.self).contains("hideInactiveSyntaxMarkers"))
+    }
+
+    @Test("launchBehavior defaults to the welcome window, round-trips, and rejects unknown values")
+    func launchBehavior() throws {
+        #expect(ShaleConfig.allowedLaunchBehaviors == LaunchBehavior.allCases.map(\.rawValue))
+        #expect(ShaleConfig.defaultConfig.launchBehavior == LaunchBehavior.welcome.rawValue)
+        #expect(try ShaleConfig.decode(Data("{}".utf8)).launchBehavior == LaunchBehavior.welcome.rawValue)
+
+        var config = ShaleConfig.defaultConfig
+        config.launchBehavior = LaunchBehavior.blankNote.rawValue
+        #expect(try ShaleConfig.decode(config.encodedJSON()) == config)
+        #expect(config.validate().isEmpty)
+        #expect(config.sanitized() == config)
+
+        config.launchBehavior = "Last Document"
+        #expect(config.validate().map(\.key) == ["launchBehavior"])
+        #expect(config.sanitized().launchBehavior == LaunchBehavior.welcome.rawValue)
+    }
+
     @Test("Invalid exportTheme is reported by validate() and reset by sanitized()")
     func exportThemeValidationAndSanitization() {
         var config = ShaleConfig()

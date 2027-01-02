@@ -10,14 +10,14 @@ App Store and TestFlight links coming soon. To build from source, see [CONTRIBUT
 
 ## What it does
 
-- Opens on a welcome screen with New Document, Open and your recent files, unless there is a document to return to.
+- Opens on a welcome screen with New Document, Open and your recent files, unless there is a document to return to. Settings > General > When Shale Opens can start a new blank note instead.
 - Opens and saves plain `.md` / `.markdown` files in place. On iPhone and iPad, edits autosave to the file you opened (`⌘S` saves at once on a hardware keyboard).
 - Streaming repair: while an agent is still writing a file, unfinished code fences, math, and links render cleanly instead of breaking the page.
 - Mermaid flowcharts, sequence, class, ER, and state diagrams, drawn natively via [MermaidKit](https://github.com/2389-research/MermaidKit).
 - GitHub-style preview via [Textual](https://github.com/gonzalezreal/textual): tables, code blocks with a Copy button, clickable checklists, `NOTE`/`TIP`/`WARNING` alerts, collapsible headings.
 - On iPhone and iPad: unsaved text is kept until you save or discard it, a window reopens its file, and More > Open Recent lists your last ten.
 - Print (`⌘P`) and export to PDF or HTML: tables with repeating headers, shaded code, working links, titled alerts and drawn Mermaid diagrams, on A4 or US Letter by region.
-- Four views (Preview, Edit, Split, Inline editor) plus Focus, Typewriter, and Zen writing modes.
+- Opens documents formatted and editable in the Inline view. Preview, Edit (raw Markdown) and Split are one click away, plus Focus, Typewriter, and Zen writing modes.
 - On macOS: pin the window above everything, adjust transparency, hide the title bar, and preview Markdown in Finder with Quick Look.
 
 ## Keyboard Shortcuts (macOS)
@@ -45,7 +45,8 @@ Shale syncs Settings bidirectionally with `~/.config/shale/config.json` (on macO
 
 ```json
 {
-  "defaultViewMode": "Split",
+  "launchBehavior": "Welcome Window",
+  "defaultViewMode": "Inline",
   "toolbarModeStyle": "Compact Icons",
   "showPinButtonInToolbar": true,
   "theme": "System",
