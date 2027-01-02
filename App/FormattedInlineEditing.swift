@@ -135,6 +135,12 @@ final class FormattedInlineEditing {
         return markdown
     }
 
+    /// Whether the cursor moved without going in or out of a block that shows its plain text.
+    func opensSameBlock(_ old: NSRange, _ new: NSRange, in source: String) -> Bool {
+        let document = document(for: source)
+        return document.openBlock(at: old) == document.openBlock(at: new)
+    }
+
     /// Hides the symbols, and draws bullets, checkboxes and blocks, over the usual styling.
     /// `cursor` is the selection while the editor has the keyboard. A table or rule around it shows
     /// its plain text.

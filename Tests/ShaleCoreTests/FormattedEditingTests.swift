@@ -652,6 +652,22 @@ struct FormattedEditingTests {
         #expect(editor.source == expected)
     }
 
+    @Test("Only a table, rule or opening fence around the whole selection is open")
+    func openBlocks() {
+        let document = FormattedDocument("a\n---\n```\nlet b\n```\n| a | b |\n|---|---|\n| 1 | 2 |\nend")
+        func open(_ location: Int, _ length: Int = 0) -> Int? {
+            document.openBlock(at: NSRange(location: location, length: length))
+        }
+        #expect(open(0) == nil)
+        #expect(open(3) == 2)
+        #expect(open(7) == 6)
+        #expect(open(12) == nil)
+        #expect(open(22) == 20)
+        #expect(open(42) == 20)
+        #expect(open(12, 12) == nil)
+        #expect(open(51) == nil)
+    }
+
     /// Notes with every kind of styling, and no symbol in the words a person reads.
     private static let styledNotes = [
         "# Trip *plan* one\n\nWe leave **Friday after work** and _get_ ~~back~~ late `now`.\n\n- Tent\n- **Stove** with `two` cans\n",

@@ -383,6 +383,15 @@ public struct FormattedDocument: @unchecked Sendable {
         return NSRange(location: start, length: max(0, rest(NSMaxRange(range)) - start))
     }
 
+    /// Where the table, rule or opening fence starts that holds the whole selection. These look
+    /// different while the cursor is in them.
+    public func openBlock(at selection: NSRange) -> Int? {
+        if let table = tables.first(where: { $0.contains(selection) }) { return table.range.location }
+        return (rules + codeBlocks.map(\.opening)).first {
+            selection.location >= $0.location && NSMaxRange(selection) <= NSMaxRange($0)
+        }?.location
+    }
+
     /// Whether two offsets are the same place on screen.
     public func looksSame(_ first: Int, _ second: Int) -> Bool {
         let index = lineIndex(at: first)
