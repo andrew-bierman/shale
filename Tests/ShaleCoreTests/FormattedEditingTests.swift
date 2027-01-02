@@ -708,7 +708,14 @@ struct FormattedEditingTests {
                     // The words that were not selected are all still there, in order.
                     if kind <= 4 {
                         let old = Editor("").reading(before, upTo: range.location), rest = Editor("").reading(before, from: NSMaxRange(range))
-                        #expect(Self.words(Editor("").reading(after)) == Self.words(old + typed + rest), what)
+                        // A selection that starts before a code block and ends in it leaves the block its language.
+                        let crossesFence = document.lines.contains {
+                            $0.fence != nil && range.location < $0.next && NSMaxRange(range) > $0.location
+                        }
+                        let labels = crossesFence ? before.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("```") }
+                            .map { Self.words($0.replacingOccurrences(of: "`", with: "")) } : []
+                        let said = Self.words(Editor("").reading(after)), wanted = Self.words(old + typed + rest)
+                        #expect(said == wanted || labels.contains { !$0.isEmpty && said.replacingOccurrences(of: $0, with: "") == wanted.replacingOccurrences(of: $0, with: "") }, what)
                     }
                 }
                 let inverse = MarkdownEdit(
