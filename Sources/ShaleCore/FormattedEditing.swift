@@ -54,21 +54,16 @@ public enum FormattedEditing {
         }
     }
 
-    /// Control-T: swaps the characters on either side of the cursor, and leaves hidden symbols
-    /// between them where they are.
+    /// Control-T: swaps the characters a person sees on either side of the cursor.
     public static func transpose(at cursor: Int, in document: FormattedDocument) -> Result? {
         let units = document.units(of: document.lines[document.lineIndex(at: cursor)])
         let second = min(FormattedDocument.unitIndex(at: cursor, in: units), units.count - 1)
         guard second > 0 else { return nil }
         let (left, right) = (units[second - 1], units[second])
-        let end = NSMaxRange(left.range)
-        let between = document.text.substring(with: NSRange(location: end, length: right.range.location - end))
-        return Result(
-            edit: MarkdownEdit(
-                range: NSUnionRange(left.range, right.range), replacement: right.text + between + left.text,
-                caret: NSMaxRange(right.range)
-            ),
-            typingStyles: nil
+        let range = NSUnionRange(left.range, right.range)
+        let swapped = right.text + left.text
+        return replaceVisible(range, with: swapped, in: document) ?? Result(
+            edit: MarkdownEdit(range: range, replacement: swapped, caret: NSMaxRange(range)), typingStyles: nil
         )
     }
 

@@ -88,6 +88,22 @@ final class FormattedInlineEditing {
         return FormattedEditing.repair(from: checked, to: source)
     }
 
+    private var deleted: (raw: String, markdown: String)?
+
+    func noteDeletion(of range: NSRange, in source: String) {
+        deleted = (
+            (source as NSString).substring(with: range), FormattedEditing.markdown(in: range, of: document(for: source))
+        )
+    }
+
+    /// Deleted text as Markdown that stands on its own, or else as the words alone.
+    func killed(_ raw: String) -> String {
+        if let deleted, deleted.raw == raw { return deleted.markdown }
+        let text = NSMutableString(string: raw)
+        for range in FormattedDocument(raw).hiddenRanges.reversed() { text.deleteCharacters(in: range) }
+        return text as String
+    }
+
     /// Hides the symbols, and draws bullets and checkboxes, over the usual styling.
     func style(_ storage: NSTextStorage, source: String, options: InlineEditorOptions, palette: EditorPalette) {
         let document = document(for: source)

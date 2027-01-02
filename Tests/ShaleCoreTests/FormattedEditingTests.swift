@@ -337,7 +337,7 @@ struct FormattedEditingTests {
                 if let result = FormattedEditing.transpose(at: editor.selection.location, in: editor.document) { editor.apply(result) }
             }
         }
-        #expect(transposed("a**|b**") == "b**a|**")
+        #expect(transposed("a **|bold**") == "ab |**old**")
         #expect(transposed("a **bo|ld**") == "a **blo|d**")
         #expect(transposed("|ab") == "|ab")
     }

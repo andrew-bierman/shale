@@ -190,6 +190,18 @@ final class HiddenSymbolEditTests: XCTestCase {
         try check("Cut and yank") { $0.deleteToEndOfParagraph(nil); $0.yank(nil) }
     }
 
+    func testComposing() throws {
+        let none = NSRange(location: NSNotFound, length: 0)
+        for selecting in [true, false] {
+            try check("Composing", selecting: selecting) { view in
+                for text in ["n", "ni"] {
+                    view.setMarkedText(text, selectedRange: NSRange(location: text.count, length: 0), replacementRange: none)
+                }
+                view.insertText("\u{4F60}", replacementRange: none)
+            }
+        }
+    }
+
     func testSymbolsShownKeepSeveralSelections() throws {
         let (view, _, close) = try open("one\ntwo\n", NSRange(location: 0, length: 0))
         let two = [NSValue(range: NSRange(location: 0, length: 1)), NSValue(range: NSRange(location: 4, length: 1))]
@@ -269,6 +281,17 @@ final class HiddenSymbolEditTests: XCTestCase {
     func testDelete() throws {
         try check("Delete", selecting: false) { $0.deleteBackward() }
         try check("Delete a selection") { $0.deleteBackward() }
+    }
+
+    func testComposing() throws {
+        for selecting in [true, false] {
+            try check("Composing", selecting: selecting) { view in
+                for text in ["n", "ni", "\u{4F60}"] {
+                    view.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+                }
+                view.unmarkText()
+            }
+        }
     }
 
     /// Corrections, suggestions and dictation name the text they replace.
