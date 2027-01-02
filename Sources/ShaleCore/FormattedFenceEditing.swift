@@ -49,7 +49,8 @@ extension FormattedEditing {
         guard let block = block(at: first, in: document), let closing = block.closing,
               block.body.contains(first), block.body.contains(last) else { return nil }
         let start = document.lines[first].location
-        let touched = NSRange(location: start, length: document.lines[last].end - start)
+        // A delete may end between the two halves of a line break.
+        let touched = NSRange(location: start, length: max(document.lines[last].end, NSMaxRange(range)) - start)
         let text = (document.text.substring(with: touched) as NSString).replacingCharacters(
             in: NSRange(location: range.location - start, length: range.length), with: replacement
         )
@@ -90,7 +91,7 @@ extension FormattedEditing {
         let first = document.lineIndex(at: start), last = document.lineIndex(at: end)
         let opens = block(at: first, in: document), ends = block(at: last, in: document)
         var before = "", after = ""
-        if let opens, first == last, document.lines[first].fence == .opening {
+        if opens != nil, first == last, document.lines[first].fence == .opening {
             // Some of the language is only text.
             start = min(max(start, document.lines[first].contentStart), end)
             return (NSRange(location: start, length: end - start), "", "")

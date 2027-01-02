@@ -741,6 +741,34 @@ struct FormattedEditingTests {
         #expect(FormattedEditing.markdown(in: editor.selection, of: editor.document) == copied)
     }
 
+    @Test("No selection copies half a code block, and no fence put into code lets the code out", arguments: [
+        "a\n```swift\nlet b\n\nlet c\n```\nmid\n```\nd\n```\nend", "```\r\na\r\nb\r\n```\r\nend\r\n", "~~~~ x\na\n~~\n~~~~  \nend",
+    ])
+    func everySelectionOfCode(note: String) {
+        let document = FormattedDocument(note), length = note.utf16.count
+        let places = (0...length).filter { $0 == 0 || $0 == length || document.text.character(at: $0 - 1) != 0x0D }
+        for start in places {
+            for end in places where end >= start {
+                let range = document.restingSelection(NSRange(location: start, length: end - start))
+                guard let block = document.codeBlocks.first(where: {
+                    range.location > NSMaxRange($0.opening) && NSMaxRange(range) < $0.closing!.location
+                }) else {
+                    let copied = FormattedDocument(FormattedEditing.markdown(in: range, of: document) + "\nrest")
+                    #expect(copied.lines.last?.isLiteral == false, "\(range): \(copied.source.debugDescription)")
+                    continue
+                }
+                for text in ["```", "x\n~~~~\ny", "\n```\n"] {
+                    let plain = MarkdownEdit(range: range, replacement: text, caret: 0)
+                    let result = FormattedEditing.replace(range, with: text, in: document, selection: range)
+                    let after = FormattedDocument((result == nil ? plain : result!.edit!).applying(to: note)!)
+                    #expect(after.codeBlocks.count == document.codeBlocks.count, "\(range) \(text): \(after.source.debugDescription)")
+                    #expect(after.codeBlocks.allSatisfy { $0.closing != nil }, "\(range) \(text): \(after.source.debugDescription)")
+                    #expect(after.source.hasSuffix(document.text.substring(from: NSMaxRange(block.range))))
+                }
+            }
+        }
+    }
+
     @Test("Symbols of styles in a cell are hidden, apart or touching", arguments: [
         ("[docs](https://x.com)**new**", "docsnew"), ("`npm i`**required**", "npm irequired"),
         ("[a](`u`)", "a"), ("[a](`u`) and more", "a and more"), ("**a** *b*", "a b"), ("[](u)", "[](u)"),
