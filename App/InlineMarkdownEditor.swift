@@ -464,7 +464,11 @@ final class InlineMacTextView: NSTextView {
             pasteAsPlainText(sender)
             return
         }
-        if hidesSymbols { return setLink(pasted, selection: selectedRange(), in: formatted.document(for: string)) }
+        if hidesSymbols {
+            let document = formatted.document(for: string)
+            guard FormattedEditing.takesLinks(in: document, selection: selectedRange()) else { return pasteAsPlainText(sender) }
+            return setLink(pasted, selection: selectedRange(), in: document)
+        }
         applyMarkdownEdit(edit)
     }
 
@@ -1540,7 +1544,11 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate {
             super.paste(sender)
             return
         }
-        if hidesSymbols { return setLink(pasted, selection: selectedRange, in: formatted.document(for: text)) }
+        if hidesSymbols {
+            let document = formatted.document(for: text)
+            guard FormattedEditing.takesLinks(in: document, selection: selectedRange) else { return super.paste(sender) }
+            return setLink(pasted, selection: selectedRange, in: document)
+        }
         applyMarkdownEdit(edit)
     }
 

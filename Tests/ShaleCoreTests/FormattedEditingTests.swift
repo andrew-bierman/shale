@@ -604,6 +604,16 @@ struct FormattedEditingTests {
         }
     }
 
+    @Test("An address pasted into code does not become a link")
+    func noLinksInCode() {
+        let document = FormattedDocument("a\n```\nlet b\n```\n")
+        for selection in [NSRange(location: 8, length: 0), NSRange(location: 6, length: 3), NSRange(location: 0, length: 9)] {
+            #expect(!FormattedEditing.takesLinks(in: document, selection: selection))
+            #expect(FormattedEditing.setLink("https://y.com", in: document, selection: selection) == nil)
+        }
+        #expect(FormattedEditing.takesLinks(in: document, selection: NSRange(location: 0, length: 1)))
+    }
+
     /// Notes with every kind of styling, and no symbol in the words a person reads.
     private static let styledNotes = [
         "# Trip *plan* one\n\nWe leave **Friday after work** and _get_ ~~back~~ late `now`.\n\n- Tent\n- **Stove** with `two` cans\n",
@@ -632,7 +642,8 @@ struct FormattedEditingTests {
     func randomEditsAndUndo(seed: Int, hidden: Bool) throws {
         var random = Random(state: UInt64(seed) &* 0xD134_2543_DE82_EF95)
         for note in Self.styledNotes {
-            var editor = Editor(note)
+            var editor = Editor("")
+            editor.source = note
             var undo: [(edit: MarkdownEdit, source: String)] = []
             for step in 0..<40 {
                 let before = editor.source, text = before as NSString
