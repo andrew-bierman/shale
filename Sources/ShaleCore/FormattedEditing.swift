@@ -737,6 +737,11 @@ public enum FormattedEditing {
     /// The selected text as Markdown that stands on its own: a word copied out of a bold sentence
     /// comes with its own `**`.
     public static func markdown(in range: NSRange, of document: FormattedDocument) -> String {
+        let copied = copiedFences(wholeRules(range, in: document), in: document)
+        return copied.before + lines(in: copied.range, of: document) + copied.after
+    }
+
+    private static func lines(in range: NSRange, of document: FormattedDocument) -> String {
         let raw = document.text.substring(with: range)
         let lines = document.lineIndex(at: range.location)...document.lineIndex(at: NSMaxRange(range))
         guard var region = Region(document, lines: lines) else { return raw }

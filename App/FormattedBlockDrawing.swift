@@ -73,9 +73,7 @@ final class InlineTableLook {
             .foregroundColor: palette.text,
             .paragraphStyle: paragraph,
         ])
-        var hidden: [NSRange] = []
-        let runs = InlineMarkdownStyler.inlineRuns(in: source)
-        for (index, run) in runs.enumerated() {
+        for run in InlineMarkdownStyler.inlineRuns(in: source) {
             switch run.kind {
             case .bold: addTrait(bold: true, to: text, range: run.range)
             case .italic: addTrait(bold: false, to: text, range: run.range)
@@ -90,17 +88,10 @@ final class InlineTableLook {
                 text.addAttributes([
                     .foregroundColor: palette.accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
                 ], range: run.range)
-            case .syntaxMarker:
-                // A link with no label would vanish.
-                let isEmpty = index + 1 < runs.count && runs[index + 1].range.location == NSMaxRange(run.range)
-                    && runs[index + 1].kind == run.kind
-                let closesEmpty = index > 0 && NSMaxRange(runs[index - 1].range) == run.range.location
-                    && runs[index - 1].kind == run.kind
-                if !isEmpty, !closesEmpty { hidden.append(run.range) }
             default: break
             }
         }
-        for range in hidden.sorted(by: { $0.location > $1.location }) { text.deleteCharacters(in: range) }
+        for range in FormattedDocument.hiddenRanges(inCell: source).reversed() { text.deleteCharacters(in: range) }
         return text
     }
 

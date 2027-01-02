@@ -196,6 +196,28 @@ final class HiddenSymbolEditTests: XCTestCase {
         }
     }
 
+    func testOnlyMovingTheCursorByDeletingIsNothingToUndo() throws {
+        let note = "```\na\n```\nend"
+        let (view, _, close) = try open(note, NSRange(location: 10, length: 0))
+        defer { close() }
+        #if os(macOS)
+        view.deleteBackward(nil)
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 5, length: 0))
+        #else
+        view.deleteBackward()
+        XCTAssertEqual(view.selectedRange, NSRange(location: 5, length: 0))
+        #endif
+        XCTAssertEqual(text(of: view), note)
+        XCTAssertFalse(try XCTUnwrap(view.undoManager).canUndo)
+    }
+
+    func testATableCellWithCodeInALinksAddressIsDrawn() throws {
+        let note = "| a | b |\n|---|---|\n| [a](`u`) | `c`**d** |\n\nend\n"
+        let (view, _, close) = try open(note, NSRange(location: (note as NSString).length, length: 0))
+        defer { close() }
+        XCTAssertEqual(text(of: view), note)
+    }
+
     private func copy(_ text: String) {
         #if os(macOS)
         NSPasteboard.general.clearContents()

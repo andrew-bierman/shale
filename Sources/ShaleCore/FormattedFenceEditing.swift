@@ -12,6 +12,7 @@ extension FormattedEditing {
             return result
         }
         guard !document.codeBlocks.isEmpty || !document.rules.isEmpty else { return nil }
+        if let result = codeWithFence(range, with: replacement, in: document) { return result }
         if range.length == 0 { return insertion(replacement, at: range.location, line: index, in: document) }
         if replacement.isEmpty, selection.length == 0 {
             if NSMaxRange(range) <= selection.location {
@@ -20,7 +21,107 @@ extension FormattedEditing {
                 return result
             }
         }
-        return aroundFences(range, with: replacement, in: document)
+        let line = document.lines[index]
+        if line.fence == .opening, range.location > line.location, let block = block(at: index, in: document),
+           NSMaxRange(range) < NSMaxRange(block.range), replacement.contains(block.marker) { return nothing }
+        let whole = selection.length == 0 ? range : wholeRules(range, in: document)
+        if let result = aroundFences(whole, with: replacement, in: document) { return result }
+        guard whole != range else { return nil }
+        return replaceVisible(whole, with: replacement, in: document)
+            ?? edit(whole, replacement, caret: whole.location + replacement.utf16.count)
+    }
+
+    /// `range` with all of a rule that it reaches into from outside: half of one shows its dashes.
+    static func wholeRules(_ range: NSRange, in document: FormattedDocument) -> NSRange {
+        document.rules.reduce(range) { range, rule in
+            let shared = NSIntersectionRange(range, rule).length
+            let isInside = range.location >= rule.location && NSMaxRange(range) <= NSMaxRange(rule)
+            return shared > 0 && !isInside ? NSUnionRange(range, rule) : range
+        }
+    }
+
+    /// Code that comes to hold a line like its own closing fence, which would end the block there and
+    /// turn the text below into code. Longer fences around it keep it code.
+    private static func codeWithFence(
+        _ range: NSRange, with replacement: String, in document: FormattedDocument
+    ) -> Result? {
+        let first = document.lineIndex(at: range.location), last = document.lineIndex(at: NSMaxRange(range))
+        guard let block = block(at: first, in: document), let closing = block.closing,
+              block.body.contains(first), block.body.contains(last) else { return nil }
+        let start = document.lines[first].location
+        let touched = NSRange(location: start, length: document.lines[last].end - start)
+        let text = (document.text.substring(with: touched) as NSString).replacingCharacters(
+            in: NSRange(location: range.location - start, length: range.length), with: replacement
+        )
+        func length(_ fence: Substring) -> Int {
+            fence.drop { $0 == " " || $0 == "\t" }.prefix { $0 == block.marker }.count
+        }
+        let count = length(Substring(document.text.substring(with: block.opening)))
+        let longest = text.split(whereSeparator: \.isNewline)
+            .filter { InlineMarkdownStyler.isFenceCloser($0, marker: block.marker, minCount: count) }.map(length).max()
+        guard let longest else { return nil }
+        let source = NSMutableString(string: document.source)
+        var added = 0
+        /// Goes in front of the fence's own symbols.
+        func lengthen(_ fence: NSRange) {
+            let text = Substring(document.text.substring(with: fence))
+            added = max(0, longest + 1 - length(text))
+            let indent = text.prefix { $0 == " " || $0 == "\t" }.utf16.count
+            source.insert(String(repeating: block.marker, count: added), at: fence.location + indent)
+        }
+        lengthen(closing)
+        source.replaceCharacters(in: range, with: replacement)
+        lengthen(block.opening)
+        let caret = range.location + replacement.utf16.count + added
+        return Result(
+            edit: smallest(from: document.source, to: source as String, selection: NSRange(location: caret, length: 0)),
+            typingStyles: nil
+        )
+    }
+
+    // MARK: Copying
+
+    /// What to copy so that no fence comes without its other half: the range, and what goes before
+    /// and after it.
+    static func copiedFences(
+        _ range: NSRange, in document: FormattedDocument
+    ) -> (range: NSRange, before: String, after: String) {
+        var start = range.location, end = NSMaxRange(range)
+        let first = document.lineIndex(at: start), last = document.lineIndex(at: end)
+        let opens = block(at: first, in: document), ends = block(at: last, in: document)
+        var before = "", after = ""
+        if let opens, first == last, document.lines[first].fence == .opening {
+            // Some of the language is only text.
+            start = min(max(start, document.lines[first].contentStart), end)
+            return (NSRange(location: start, length: end - start), "", "")
+        }
+        if let opens {
+            let line = document.lines[first]
+            if line.fence == .closing {
+                start = min(line.next, end)
+            } else if line.fence == .opening, start <= line.contentStart {
+                start = line.location
+            } else if let closing = opens.closing, end > closing.location {
+                if line.fence == .opening { start = line.next }
+                before = document.text.substring(with: opens.opening) + lineEnding(in: document)
+            }
+        }
+        if let ends, document.lines[last].fence != .closing, start <= ends.range.location {
+            let line = document.lines[last]
+            if line.fence == .opening, end <= line.contentStart {
+                end = max(start, line.location)
+            } else {
+                let fence = document.text.substring(with: ends.opening).drop { $0 == " " || $0 == "\t" }
+                    .prefix { $0 == ends.marker }
+                let breaks = document.lines[last].location == end && line.fence == nil
+                after = (breaks ? "" : lineEnding(in: document)) + fence
+            }
+        } else if let ends, document.lines[last].fence == .closing, end > document.lines[last].location {
+            end = max(start, NSMaxRange(ends.range))
+        } else if let ends, document.lines[last].fence == .closing, start <= ends.range.location {
+            end = NSMaxRange(ends.range)
+        }
+        return (NSRange(location: start, length: end - start), before, after)
     }
 
     private static let nothing = Result(edit: nil, typingStyles: nil)
@@ -212,7 +313,7 @@ extension FormattedEditing {
 
         // Typing over a selection that starts at a fence goes on a line of its own.
         let target = typesAfterBlock ? 1 : 0
-        let startsAtFence = !replacement.isEmpty && kept.first?.location == start
+        let startsAtFence = !typesAfterBlock && !replacement.isEmpty && kept.first?.location == start
             && document.lines[document.lineIndex(at: start)].location == start
         // From the last part to the first, so that the places of the others hold.
         var source = document.source

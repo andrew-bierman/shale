@@ -232,6 +232,24 @@ public struct FormattedDocument: @unchecked Sendable {
         (0x0A...0x0D).contains(unit) || unit == 0x85 || unit == 0x2028 || unit == 0x2029
     }
 
+    /// The symbols not drawn in the text of a table's cell.
+    public static func hiddenRanges(inCell source: String) -> [NSRange] {
+        let text = source as NSString
+        let runs = InlineMarkdownStyler.inlineRuns(in: source)
+        var spans: [Span] = []
+        var index = 0
+        while index < runs.count {
+            guard case .syntaxMarker = runs[index].kind, let span = span(at: index, in: runs, text: text) else {
+                index += 1
+                continue
+            }
+            spans.append(span)
+            index += 3
+        }
+        nest(&spans)
+        return merged(spans.flatMap(\.symbols))
+    }
+
     private static func merged(_ ranges: [NSRange]) -> [NSRange] {
         var result: [NSRange] = []
         for range in ranges.sorted(by: { $0.location < $1.location }) where range.length > 0 {

@@ -441,6 +441,7 @@ struct FormattedEditingTests {
         ("|```\ncode\n```|\nx", "|\nx"),
         ("```|swift\ncode\n```|\nx", "|\nx"),
         ("```sw|ift\nco|de\n```", "```sw|\nde\n```"),
+        ("a|b\n-|--\nc", "a|\nc"),
         ("```\na|a\n```\nmid\n```\nb|b\n```", "```\na|\n```\n```\nb\n```"),
         ("```\n|a\n|b\n```", "```\n|b\n```"),
     ])
@@ -453,6 +454,7 @@ struct FormattedEditingTests {
         ("|```\nco|de\n```", "x|\n```\nde\n```"),
         ("```\nco|de\n```\naf|ter", "```\ncox|\n```\nter"),
         ("```\na\n```|\naf|ter", "```\na\n```\nx|ter"),
+        ("```\na\n|```\naf|ter", "```\na\n```\nx|ter"),
         ("```\na\n```|\n|", "```\na\n```\nx|"),
         ("```\na\n```|\n```\nb|b\n```", "```\na\n```\nx|\n```\nb\n```"),
     ])
@@ -650,6 +652,44 @@ struct FormattedEditingTests {
         var editor = Editor(marked)
         editor.replace(editor.selection, with: pasted)
         #expect(editor.source == expected)
+    }
+
+    @Test("Code that holds a fence of its own gets longer fences around it", arguments: [
+        ("```\na\n``|\nb\n```\nrest", "`", "````\na\n```|\nb\n````\nrest"),
+        ("``` swift\n|\nb\n```  \nrest", "x\n````\ny", "````` swift\nx\n````\ny|\nb\n`````  \nrest"),
+        ("````\n``|\nb\n````", "`", "````\n```|\nb\n````"),
+        ("```|swift|\na\n```\nrest", "`", "```|swift|\na\n```\nrest"),
+        ("```|swift|\na\n```\nrest", "`x`", "```|swift|\na\n```\nrest"),
+    ])
+    func fencesInCode(before: String, text: String, after: String) {
+        #expect(edited(before) { $0.replace($0.selection, with: text) } == after)
+    }
+
+    @Test("Copied code brings both of its fences or neither", arguments: [
+        ("```swift\nlet a\n|let b\n```\naf|ter", "```swift\nlet b\n```\naf"),
+        ("be|fore\n```swift\nlet a|\nlet b\n```", "fore\n```swift\nlet a\n```"),
+        ("be|fore\n```swift\nlet a\n|let b\n```", "fore\n```swift\nlet a\n```"),
+        ("be|fore\n```|\nlet a\n```", "fore\n"),
+        ("```\na|\n```\nmid\n```\nb|b\n```", "```\n\n```\nmid\n```\nb\n```"),
+        ("```\na\n|```\naf|ter", "af"),
+        ("```\n|a\nb|\n```", "a\nb"),
+        ("```s|wif|t\na\n```", "wif"),
+        ("|```swift\na\n```|", "```swift\na\n```"),
+        ("a|b\n-|--\nc", "b\n---"),
+    ])
+    func copyingCode(marked: String, copied: String) {
+        let editor = Editor(marked)
+        #expect(FormattedEditing.markdown(in: editor.selection, of: editor.document) == copied)
+    }
+
+    @Test("Symbols of styles in a cell are hidden, apart or touching", arguments: [
+        ("[docs](https://x.com)**new**", "docsnew"), ("`npm i`**required**", "npm irequired"),
+        ("[a](`u`)", "a"), ("[a](`u`) and more", "a and more"), ("**a** *b*", "a b"), ("[](u)", "[](u)"),
+    ])
+    func cellSymbols(source: String, visible: String) {
+        let text = NSMutableString(string: source)
+        for range in FormattedDocument.hiddenRanges(inCell: source).reversed() { text.deleteCharacters(in: range) }
+        #expect(text as String == visible)
     }
 
     @Test("Only a table, rule or opening fence around the whole selection is open")

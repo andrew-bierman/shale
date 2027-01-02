@@ -626,7 +626,14 @@ final class InlineMacTextView: NSTextView {
     }
 
     private func apply(_ result: FormattedEditing.Result) {
-        if let edit = result.edit { applyMarkdownEdit(edit) }
+        if let edit = result.edit {
+            // Only moves the cursor, which is nothing to undo.
+            if edit.range.length == 0, edit.replacement.isEmpty {
+                setSelectedRange(edit.selection)
+            } else {
+                applyMarkdownEdit(edit)
+            }
+        }
         formatted.setTypingStyles(result.typingStyles, at: selectedRange().location)
     }
 
@@ -1366,7 +1373,14 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate {
     }
 
     private func apply(_ result: FormattedEditing.Result) {
-        if let edit = result.edit { applyMarkdownEdit(edit) }
+        if let edit = result.edit {
+            // Only moves the cursor, which is nothing to undo.
+            if edit.range.length == 0, edit.replacement.isEmpty {
+                selectedRange = edit.selection
+            } else {
+                applyMarkdownEdit(edit)
+            }
+        }
         formatted.setTypingStyles(result.typingStyles, at: selectedRange.location)
     }
 
