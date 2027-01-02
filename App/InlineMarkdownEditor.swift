@@ -1059,7 +1059,7 @@ private extension UIViewController {
     var topmostPresented: UIViewController { presentedViewController?.topmostPresented ?? self }
 }
 
-final class InlineMobileTextView: UITextView {
+final class InlineMobileTextView: UITextView, UITextPasteDelegate {
     private var palette: EditorPalette?
     private var isDark = false
     private var options = InlineEditorOptions()
@@ -1117,6 +1117,7 @@ final class InlineMobileTextView: UITextView {
         self.isDark = isDark
         self.options = options
         updateInsetsForViewport()
+        pasteDelegate = hidesSymbols ? self : nil
         tintColor = palette.accent
     }
 
@@ -1250,6 +1251,22 @@ final class InlineMobileTextView: UITextView {
         edit(selectedRange, replacement: "") { super.deleteBackward() }
     }
 
+    /// Pasted and dropped text. UIKit records its own undo for these even when the delegate has
+    /// made the edit itself, and undoing both leaves the wrong text behind.
+    func textPasteConfigurationSupporting(
+        _ textPasteConfigurationSupporting: any UITextPasteConfigurationSupporting,
+        performPasteOf attributedString: NSAttributedString,
+        to textRange: UITextRange
+    ) -> UITextRange {
+        let target = characterRange(textRange), pasted = attributedString.string
+        edit(target, replacement: pasted) {
+            applyMarkdownEdit(MarkdownEdit(
+                range: target, replacement: pasted, caret: target.location + pasted.utf16.count
+            ))
+        }
+        return selectedTextRange ?? textRange
+    }
+
     // MARK: Edits that do not ask the delegate
     //
     // UIKit asks `shouldChangeTextIn` about typing, pasting and dropping, but not about edits made
@@ -1273,10 +1290,13 @@ final class InlineMobileTextView: UITextView {
     }
 
     override func replace(_ range: UITextRange, withText text: String) {
-        let target = NSRange(
+        edit(characterRange(range), replacement: text) { super.replace(range, withText: text) }
+    }
+
+    private func characterRange(_ range: UITextRange) -> NSRange {
+        NSRange(
             location: offset(from: beginningOfDocument, to: range.start), length: offset(from: range.start, to: range.end)
         )
-        edit(target, replacement: text) { super.replace(range, withText: text) }
     }
 
     private func setLink(_ address: String, selection: NSRange, in document: FormattedDocument) {

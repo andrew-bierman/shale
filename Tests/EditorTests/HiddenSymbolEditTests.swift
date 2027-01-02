@@ -224,11 +224,11 @@ final class HiddenSymbolEditTests: XCTestCase {
     }
 
     /// Text dragged within the editor.
-    @MainActor private final class Drop: NSObject, NSDraggingInfo {
+    private final class Drop: NSObject, NSDraggingInfo {
         private let view: NSTextView, point: NSPoint
         let draggingPasteboard = NSPasteboard(name: .init("shale.test.drag"))
 
-        init(view: NSTextView, offset: Int) {
+        @MainActor init(view: NSTextView, offset: Int) {
             self.view = view
             let glyph = view.layoutManager!.glyphIndexForCharacter(at: offset)
             let rect = view.layoutManager!.boundingRect(
