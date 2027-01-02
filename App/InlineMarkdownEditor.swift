@@ -1137,6 +1137,7 @@ struct InlineMarkdownEditor: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            (textView as? InlineMobileTextView).map { InlineMobileTextView.probe("didChange \($0.probeState)") }
             guard !isSyncing, let editor = textView as? InlineMobileTextView else { return }
             if editor.repairUncheckedEdit() { return }
             if editor.markedTextRange == nil, !editor.text.utf16.elementsEqual(text.wrappedValue.utf16) {
@@ -1166,6 +1167,7 @@ struct InlineMarkdownEditor: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            InlineMobileTextView.probe("shouldChange \(range) \(text.debugDescription)")
             guard !isSyncing, let editor = textView as? InlineMobileTextView else { return true }
             return editor.allowsPlainEdit(in: range, replacement: text)
         }
@@ -1191,6 +1193,56 @@ private extension UIViewController {
 }
 
 final class InlineMobileTextView: UITextView, UITextPasteDelegate, UITextDragDelegate {
+    static let probePath = ProcessInfo.processInfo.environment["PROBE_LOG"]
+    static func probe(_ line: String) {
+        guard let path = probePath else { return }
+        if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+        guard let file = FileHandle(forWritingAtPath: path) else { return }
+        file.seekToEndOfFile(); file.write(Data((line + "\n").utf8)); try? file.close()
+    }
+    var probeState: String {
+        guard let u = undoManager else { return "undo=nil first=\(isFirstResponder)" }
+        return "undo=\(ObjectIdentifier(u).hashValue % 10000) can=\(u.canUndo) level=\(u.groupingLevel) enabled=\(u.isUndoRegistrationEnabled) first=\(isFirstResponder) sel=\(selectedRange)"
+    }
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        Self.probe("presses \(presses.compactMap { $0.key?.charactersIgnoringModifiers })"); super.pressesBegan(presses, with: event)
+    }
+    private func probeWatch() {
+        Task { @MainActor [weak self] in
+            var undone = false
+            let started = Date()
+            while let self {
+                try? await Task.sleep(for: .seconds(1))
+                let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                let windows = scenes.flatMap(\.windows).map { "\(type(of: $0))\($0.isKeyWindow ? "*" : "")" }
+                var top = self.window?.rootViewController; while let next = top?.presentedViewController { top = next }
+                Self.probe("state t=\(Int(Date().timeIntervalSince(started))) \(self.probeState) windows=\(windows) top=\(top.map { String(describing: type(of: $0)) } ?? "-") len=\(self.text.utf16.count)")
+                if let path = Self.probePath, !undone, FileManager.default.fileExists(atPath: path + ".undo") {
+                    undone = true
+                    self.undoManager?.undo()
+                    Self.probe("CALLED undo() -> \(self.text.debugDescription)")
+                }
+            }
+        }
+    }
+    func probeStart() {
+        probeWatch()
+        for name in ["NSUndoManagerDidOpenUndoGroupNotification", "NSUndoManagerDidCloseUndoGroupNotification", "NSUndoManagerDidUndoChangeNotification", "NSUndoManagerCheckpointNotification"] {
+            NotificationCenter.default.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { n in
+                let id = ObjectIdentifier(n.object as AnyObject).hashValue % 10000
+                MainActor.assumeIsolated { Self.probe("  note \(name) \(id)") }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: textStorage, queue: nil) { [weak self] n in
+            MainActor.assumeIsolated {
+                guard let self, self.textStorage.editedMask.contains(.editedCharacters) else { return }
+                Self.probe("EDIT range=\(self.textStorage.editedRange) delta=\(self.textStorage.changeInLength) \(self.probeState)\n" + Thread.callStackSymbols.prefix(45).joined(separator: "\n"))
+            }
+        }
+    }
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        ProcessInfo.processInfo.environment["PROBE_NO_MENU"] != "1" && super.canPerformAction(action, withSender: sender)
+    }
     private var palette: EditorPalette?
     private var isDark = false
     private var options = InlineEditorOptions()
@@ -1296,6 +1348,7 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate, UITextDragDel
     private var hidesSymbols: Bool { options.symbols == .never }
 
     func useFormattedGlyphs() {
+        probeStart()
         layoutManager.delegate = formatted.glyphs
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapBlock))
         tap.delegate = blockTaps
@@ -1370,6 +1423,7 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate, UITextDragDel
     }
 
     override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        Self.probe("setMarked \(markedText.debugDescription)")
         if markedTextRange == nil { formatted.startComposing(at: self.selectedRange) }
         isComposing = true
         defer { isComposing = false }
@@ -1493,10 +1547,12 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate, UITextDragDel
     }
 
     override func insertText(_ text: String) {
+        Self.probe("insertText \(text.debugDescription) \(probeState)"); defer { Self.probe("insertText done \(probeState)") }
         edit(selectedRange, replacement: text) { super.insertText(text) }
     }
 
     override func deleteBackward() {
+        Self.probe("deleteBackward \(probeState)")
         var range = selectedRange
         if range.length == 0, range.location > 0 {
             range = (text as NSString).rangeOfComposedCharacterSequence(at: range.location - 1)
@@ -1505,6 +1561,7 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate, UITextDragDel
     }
 
     override func replace(_ range: UITextRange, withText text: String) {
+        Self.probe("replace \(text.debugDescription) \(probeState)"); defer { Self.probe("replace done \(probeState)") }
         edit(characterRange(range), replacement: text) { super.replace(range, withText: text) }
     }
 
