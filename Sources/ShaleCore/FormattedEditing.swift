@@ -72,13 +72,17 @@ public enum FormattedEditing {
     }
 
     /// The edit that puts right a change already made without asking `replace`, or nil when it did
-    /// no harm.
-    public static func repair(from old: String, to new: String) -> Result? {
-        guard old != new, let change = smallest(from: old, to: new, selection: NSRange()) else { return nil }
+    /// no harm. `typing` holds the styles switched on for text typed at an offset.
+    public static func repair(
+        from old: String, to new: String, typing: (styles: Set<InlineTextStyle>, offset: Int)? = nil
+    ) -> Result? {
+        guard !old.utf16.elementsEqual(new.utf16), let change = smallest(from: old, to: new, selection: NSRange()) else { return nil }
         let result = replace(
-            change.range, with: change.replacement, in: FormattedDocument(old), selection: change.range
+            change.range, with: change.replacement, in: FormattedDocument(old), selection: change.range,
+            typingStyles: change.range == NSRange(location: typing?.offset ?? -1, length: 0) ? typing?.styles : nil
         )
-        guard let result, let wanted = result.edit?.applying(to: old) ?? Optional(old), wanted != new else { return nil }
+        guard let result, let wanted = result.edit?.applying(to: old) ?? Optional(old),
+              !wanted.utf16.elementsEqual(new.utf16) else { return nil }
         let caret = result.edit?.selection ?? NSRange(location: change.range.location, length: 0)
         return Result(edit: smallest(from: new, to: wanted, selection: caret), typingStyles: result.typingStyles)
     }
@@ -176,19 +180,42 @@ public enum FormattedEditing {
         guard let first = marker.first, first != "#" else { return nil }
         let digits = marker.prefix { $0.isASCII && $0.isNumber }
         if !digits.isEmpty {
-            guard let number = Int(digits) else { return nil }
+            guard let number = Int(digits), number < Int.max else { return nil }
             return "\(indent)\(number + 1)\(marker.dropFirst(digits.count))"
         }
         return prefix.replacingOccurrences(of: "[x]", with: "[ ]").replacingOccurrences(of: "[X]", with: "[ ]")
     }
 
-    /// `edit` with the numbers after a new item in a numbered list moved up by one.
+    /// `edit` with the numbers after a new item in a numbered list moved up by one. Stops at the
+    /// first number that does not follow on, such as in a list that only uses `1.`.
     private static func renumbered(_ edit: MarkdownEdit, in source: String) -> MarkdownEdit {
-        guard let edited = edit.applying(to: source),
-              let fix = MarkdownWritingTools.renumberListAtSelection(in: edited, selection: edit.selection),
-              fix.range.location >= edit.selection.location || fix.range.length == fix.replacement.utf16.count,
-              let final = fix.applying(to: edited) else { return edit }
-        return smallest(from: source, to: final, selection: edit.selection) ?? edit
+        guard let edited = edit.applying(to: source) else { return edit }
+        let document = FormattedDocument(edited)
+        func item(_ line: FormattedDocument.Line) -> (indent: Int, digits: NSRange, number: Int)? {
+            var start = line.location
+            while start < line.end, [0x20, 0x09].contains(document.text.character(at: start)) { start += 1 }
+            var end = start
+            while line.isList, end < line.end, (0x30...0x39).contains(document.text.character(at: end)) { end += 1 }
+            let digits = NSRange(location: start, length: end - start)
+            return Int(document.text.substring(with: digits)).map { (start - line.location, digits, $0) }
+        }
+        let index = document.lineIndex(at: edit.selection.location)
+        guard let new = item(document.lines[index]) else { return edit }
+        let final = NSMutableString(string: edited)
+        var (number, moved) = (new.number, 0)
+        for line in document.lines[(index + 1)...] where line.end > line.location {
+            guard let next = item(line), next.indent <= new.indent else {
+                let first = document.text.character(at: line.location)
+                if first == 0x20 || first == 0x09 { continue } // Belongs to the item above.
+                break
+            }
+            guard next.indent == new.indent, next.number == number, number < Int.max else { break }
+            number += 1
+            let digits = String(number)
+            final.replaceCharacters(in: NSRange(location: next.digits.location + moved, length: next.digits.length), with: digits)
+            moved += digits.utf16.count - next.digits.length
+        }
+        return smallest(from: source, to: final as String, selection: edit.selection) ?? edit
     }
 
     // MARK: - Visible characters
@@ -308,9 +335,14 @@ public enum FormattedEditing {
             let id = spans.count
             spans.append(span)
             let covered = Set(targets)
+            var isCovered: [Int: Bool] = [:]
             let places = targets.map { target in
-                items[target].stack.firstIndex { extent(of: $0, around: target).allSatisfy(covered.contains) }
-                    ?? items[target].stack.count
+                items[target].stack.firstIndex { span in
+                    if let known = isCovered[span] { return known }
+                    let result = extent(of: span, around: target).allSatisfy(covered.contains)
+                    isCovered[span] = result
+                    return result
+                } ?? items[target].stack.count
             }
             for (target, place) in zip(targets, places) { items[target].stack.insert(id, at: place) }
         }
@@ -564,9 +596,10 @@ public enum FormattedEditing {
             var targets = selected
             if !isOn {
                 // Take in the styled text it touches, so one span covers all of it.
+                var taken: Set<Int> = []
                 for index in [selected.first! - 1] + selected + [selected.last! + 1]
                 where region.items.indices.contains(index) {
-                    for span in region.items[index].stack where region.spans[span].style == style {
+                    for span in region.items[index].stack where region.spans[span].style == style && taken.insert(span).inserted {
                         targets += region.extent(of: span, around: index)
                     }
                 }
@@ -591,13 +624,13 @@ public enum FormattedEditing {
     ) -> Result? {
         let lines = document.lineIndex(at: selection.location)...document.lineIndex(at: NSMaxRange(selection))
         // Clearing part of a bold word has to close the bold before it.
-        let cleared: MarkdownEdit? = if action == .clearFormatting, selection.length > 0,
-            !document.lines[lines].contains(where: \.isLiteral) {
-            restyle(document, lines: lines, selection: selection) { region, selected in
+        var cleared: MarkdownEdit?
+        if action == .clearFormatting, selection.length > 0, !document.lines[lines].contains(where: \.isLiteral) {
+            cleared = restyle(document, lines: lines, selection: selection) { region, selected in
                 for target in selected { region.items[target].stack = [] }
             }?.edit
-        } else {
-            nil
+            // With no words selected there is nothing to clear, only symbols nobody sees.
+            guard cleared != nil else { return Result(edit: nil, typingStyles: nil) }
         }
         let source = cleared?.applying(to: document.source) ?? document.source
         let edit = MarkdownFormatter.apply(action, to: source, selection: cleared?.selection ?? selection)
@@ -678,13 +711,14 @@ public enum FormattedEditing {
     }
 
     /// Points the link around `selection` at `address`, makes one from the selected text, or types
-    /// the address as a new link. An empty address removes the link and keeps its text.
+    /// the address as a new link. An empty address removes the link and keeps its text. Nil where
+    /// there cannot be a link.
     public static func setLink(
         _ address: String, in document: FormattedDocument, selection: NSRange
     ) -> Result? {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         if let link = link(in: document, selection: selection) {
-            guard trimmed != link.address else { return nil }
+            guard trimmed != link.address else { return Result(edit: nil, typingStyles: nil) }
             let label = document.text.substring(with: link.label)
             let replacement = trimmed.isEmpty ? label : "[\(label)](\(escaped(trimmed)))"
             return Result(

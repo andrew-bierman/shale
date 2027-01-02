@@ -145,6 +145,8 @@ struct FormattedEditingTests {
         ("**bold|**", " x", "**bold x|**"),
         ("**|bold**", "x", "**x|bold**"),
         ("**|bold**", " ", " |**bold**"),
+        ("**a *b|***", "c", "**a *bc|***"),
+        ("**a *b** c*|", "d", "**a *b** c*d|"),
         ("# |Title", "x", "# x|Title"),
         ("[la|bel](u)", "x", "[lax|bel](u)"),
     ])
@@ -158,6 +160,56 @@ struct FormattedEditingTests {
         #expect(edited("|") { $0.toggle(.bold); $0.toggle(.italic); $0.type("x") }.replacingOccurrences(of: "|", with: "") == "***x***")
         #expect(edited("|") { $0.toggle(.bold); $0.toggle(.bold); $0.type("x") } == "x|")
         #expect(edited("**bo|ld**") { $0.toggle(.bold); $0.type("x") } == "**bo**x|**ld**")
+    }
+
+    @Test("Code pasted into an empty line of a code block stays as it is", arguments: [
+        "```\n|\n```", "```\n|", "```\na\n```\n\n```\n\n|\n```\nend",
+    ])
+    func pastingCode(note: String) {
+        let code = "x = a**2 + b**2"
+        #expect(edited(note) { $0.replace($0.selection, with: code) } == note.replacingOccurrences(of: "|", with: code + "|"))
+        let editor = Editor(note)
+        #expect(!FormattedEditing.takesLinks(in: editor.document, selection: editor.selection))
+    }
+
+    @Test("An empty line between two code blocks is not code")
+    func emptyLineBetweenBlocks() {
+        let editor = Editor("```\na\n```\n|\n```\nb\n```")
+        #expect(FormattedEditing.takesLinks(in: editor.document, selection: editor.selection))
+    }
+
+    @Test("Composed text takes the styles switched on for it")
+    func composingStyles() {
+        let typing: (Set<InlineTextStyle>, Int) = ([.bold], 2)
+        let result = FormattedEditing.repair(from: "a ", to: "a 你", typing: typing)
+        #expect(result?.edit?.applying(to: "a 你") == "a **你**")
+        #expect(FormattedEditing.repair(from: "a b", to: "a b你", typing: typing) == nil)
+    }
+
+    @Test("Styles that cross are left as text, and links hold together")
+    func crossingStyles() {
+        func visible(_ text: String) -> String { Editor(text).visible }
+        #expect(visible("**a *b** c*") == "a *b c*")
+        #expect(visible("**a *b***") == "a b")
+        #expect(visible("***a** b*") == "a b")
+        #expect(visible("***a***") == "a")
+        #expect(visible("*a [b* c](u)") == "*a b* c")
+    }
+
+    @Test("Two offsets look the same only with nothing to see between them")
+    func looksSame() {
+        for text in ["# a **b** [link](https://x.com) 👨‍👩‍👧é\n> `c`\n", "**a *b***\r\n- [ ] t", "```\nx\n```"] {
+            let document = FormattedDocument(text)
+            for first in 0...text.utf16.count {
+                for second in first...text.utf16.count {
+                    let index = document.lineIndex(at: first)
+                    let units = document.units(of: document.lines[index])
+                    let expected = index == document.lineIndex(at: second)
+                        && FormattedDocument.unitIndex(at: first, in: units) == FormattedDocument.unitIndex(at: second, in: units)
+                    #expect(document.looksSame(first, second) == expected, "\(text.debugDescription) \(first) \(second)")
+                }
+            }
+        }
     }
 
     // MARK: Deleting
@@ -185,6 +237,9 @@ struct FormattedEditingTests {
         ("[l](https://x.com)|", "|"),
         ("`c`|", "|"),
         ("👨‍👩‍👧**é**|", "👨‍👩‍👧|"),
+        ("**a *b***|", "**a** |"),
+        ("**a *b** c*|", "**a *b** c|"),
+        ("**a *b|** c*", "**a *|** c*"),
     ])
     func backspace(before: String, after: String) {
         #expect(edited(before) { $0.backspace() } == after)
@@ -227,6 +282,10 @@ struct FormattedEditingTests {
         ("- one\n- |", "- one\n|"),
         ("- on|e", "- on\n- |e"),
         ("1. one|\n2. two", "1. one\n2. |\n3. two"),
+        ("0. a|", "0. a\n1. |"),
+        ("1. a\n1. b|\n1. c", "1. a\n1. b\n2. |\n1. c"),
+        ("8. a|\n   more\n\n9. b\n10. c\n\nend", "8. a\n9. |\n   more\n\n10. b\n11. c\n\nend"),
+        ("9223372036854775807. x|", "9223372036854775807. x\n|"),
         ("- [x] done|", "- [x] done\n- [ ] |"),
         ("> quote|", "> quote\n> |"),
         ("**bo|ld**", "**bo**\n**|ld**"),
