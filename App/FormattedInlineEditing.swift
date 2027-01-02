@@ -88,20 +88,28 @@ final class FormattedInlineEditing {
         return FormattedEditing.repair(from: checked, to: source)
     }
 
-    private var deleted: (raw: String, markdown: String)?
+    /// The latest deletions, as they were and as Markdown that stands on its own. AppKit has one
+    /// store of deleted text for every window, so this is shared too.
+    private static var deletions: [(raw: String, markdown: String)] = []
 
     func noteDeletion(of range: NSRange, in source: String) {
-        deleted = (
+        guard range.length > 0 else { return }
+        Self.deletions.append((
             (source as NSString).substring(with: range), FormattedEditing.markdown(in: range, of: document(for: source))
-        )
+        ))
+        if Self.deletions.count > 50 { Self.deletions.removeFirst() }
     }
 
-    /// Deleted text as Markdown that stands on its own, or else as the words alone.
+    /// Deleted text as Markdown that stands on its own. AppKit joins deletions made in a row.
     func killed(_ raw: String) -> String {
-        if let deleted, deleted.raw == raw { return deleted.markdown }
-        let text = NSMutableString(string: raw)
-        for range in FormattedDocument(raw).hiddenRanges.reversed() { text.deleteCharacters(in: range) }
-        return text as String
+        var rest = raw[...], markdown = ""
+        while !rest.isEmpty {
+            guard let next = Self.deletions.filter({ rest.hasPrefix($0.raw) }).max(by: { $0.raw.count < $1.raw.count })
+            else { return raw }
+            markdown += next.markdown
+            rest = rest.dropFirst(next.raw.count)
+        }
+        return markdown
     }
 
     /// Hides the symbols, and draws bullets and checkboxes, over the usual styling.

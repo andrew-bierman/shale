@@ -632,6 +632,13 @@ public enum FormattedEditing {
         return nil
     }
 
+    /// Whether a link can go here. In a code block its symbols would show, so an address pasted
+    /// there stays as it is.
+    public static func takesLinks(in document: FormattedDocument, selection: NSRange) -> Bool {
+        let lines = document.lineIndex(at: selection.location)...document.lineIndex(at: NSMaxRange(selection))
+        return !document.lines[lines].contains(where: \.isLiteral)
+    }
+
     /// Points the link around `selection` at `address`, makes one from the selected text, or types
     /// the address as a new link. An empty address removes the link and keeps its text.
     public static func setLink(
@@ -650,7 +657,7 @@ public enum FormattedEditing {
                 typingStyles: nil
             )
         }
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.isEmpty, takesLinks(in: document, selection: selection) else { return nil }
         let close = "](\(escaped(trimmed)))"
         if selection.length == 0 {
             let label = trimmed.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
@@ -668,7 +675,6 @@ public enum FormattedEditing {
             )
         }
         let lines = document.lineIndex(at: selection.location)...document.lineIndex(at: NSMaxRange(selection))
-        guard !document.lines[lines].contains(where: \.isLiteral) else { return nil }
         return restyle(document, lines: lines, selection: selection) { region, selected in
             for target in selected { region.items[target].stack.removeAll { region.spans[$0].style == nil } }
             for line in runs(of: selected, in: region) {

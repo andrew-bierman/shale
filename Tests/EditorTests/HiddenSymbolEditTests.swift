@@ -44,6 +44,7 @@ final class HiddenSymbolEditTests: XCTestCase {
         window.makeKeyAndVisible()
         #endif
         view.useFormattedGlyphs()
+        view.acceptText()
         view.delegate = coordinator
         view.configure(palette: palette, isDark: false, options: InlineEditorOptions(symbols: .never))
         view.applyInlineStyling()
@@ -146,6 +147,20 @@ final class HiddenSymbolEditTests: XCTestCase {
         }
         copy("plain")
         try check("Paste at the cursor", selecting: false) { $0.paste(nil) }
+    }
+
+    func testAnAddressPastedIntoCodeStaysAsItIs() throws {
+        let code = "```\nlet a\n```\n"
+        copy("https://y.com/a")
+        for selection in [NSRange(location: 8, length: 0), NSRange(location: 8, length: 1)] {
+            let (view, _, close) = try open(code, selection)
+            view.paste(nil)
+            let deadline = Date().addingTimeInterval(1)
+            while text(of: view) == code, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+            XCTAssertEqual(text(of: view), selection.length == 0
+                ? "```\nlet https://y.com/aa\n```\n" : "```\nlet https://y.com/a\n```\n")
+            close()
+        }
     }
 
     func testFormatCommands() throws {
