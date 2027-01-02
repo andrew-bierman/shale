@@ -371,6 +371,7 @@ final class InlineMacTextView: NSTextView {
     private let formatted = FormattedInlineEditing()
     private var isMakingEdit = false
     private var isComposing = false
+    private var isYanking = false
     private var isMovingThroughSymbols = false
     private var hasFocus = false
     /// Styling waits for the mouse button: a table that turned into text under the pointer would
@@ -564,15 +565,34 @@ final class InlineMacTextView: NSTextView {
         guard hidesSymbols, !isMakingEdit, !isComposing, !hasMarkedText(),
               undoManager?.isUndoing != true, undoManager?.isRedoing != true else { return true }
         let selection = selectedRange()
+        var replacement = replacement
+        if isYanking {
+            replacement = formatted.killed(replacement)
+        } else if replacement.isEmpty {
+            formatted.noteDeletion(of: range, in: string)
+        }
         guard let result = FormattedEditing.replace(
             range, with: replacement, in: formatted.document(for: string), selection: selection,
             typingStyles: formatted.typingStyles(at: selection)
         ) else {
+            if isYanking {
+                applyMarkdownEdit(MarkdownEdit(
+                    range: range, replacement: replacement, caret: range.location + replacement.utf16.count
+                ))
+                return false
+            }
             formatted.allow(range, replacement: replacement, in: string)
             return true
         }
         apply(result)
         return false
+    }
+
+    /// Control-Y puts back what Control-K took, which AppKit keeps with any half symbols in it.
+    override func yank(_ sender: Any?) {
+        isYanking = true
+        defer { isYanking = false }
+        super.yank(sender)
     }
 
     /// The text is as the document has it.
