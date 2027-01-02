@@ -785,6 +785,27 @@ struct FormattedEditingTests {
         }
     }
 
+    @Test("Code pasted over any selection leaves the text after it as text", arguments: [
+        "Hello there\n```\ncode\n```\nafter\nrest", "one **two**\n~~~ x\na\n~~~\n```\nb\n```\n- end\nrest",
+    ])
+    func pastingCodeAnywhere(note: String) {
+        let document = FormattedDocument(note), limit = note.utf16.count - 5
+        for start in 0...limit {
+            for end in start...limit {
+                let range = document.restingSelection(NSRange(location: start, length: end - start))
+                for text in ["```\nx\n```", "a\n~~~\nx\n~~~\nb"] {
+                    var editor = Editor("")
+                    editor.source = note
+                    editor.selection = range
+                    editor.replace(range, with: text)
+                    let after = FormattedDocument(editor.source)
+                    #expect(after.lines.last?.isLiteral == false, "\(range) \(text.debugDescription): \(after.source.debugDescription)")
+                    #expect(after.codeBlocks.allSatisfy { $0.closing != nil })
+                }
+            }
+        }
+    }
+
     @Test("Symbols of styles in a cell are hidden, apart or touching", arguments: [
         ("[docs](https://x.com)**new**", "docsnew"), ("`npm i`**required**", "npm irequired"),
         ("[a](`u`)", "a"), ("[a](`u`) and more", "a and more"), ("**a** *b*", "a b"), ("[](u)", "[](u)"),

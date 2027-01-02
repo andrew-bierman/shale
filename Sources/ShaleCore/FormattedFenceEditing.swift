@@ -11,7 +11,10 @@ extension FormattedEditing {
         if range.length == 0, replacement.count == 1, let result = typedFence(replacement, at: range.location, line: index, in: document) {
             return result
         }
-        if let result = pastedBlock(replacement, over: range, in: document, selection: selection) { return result }
+        if hasFence(replacement) {
+            if range.length > 0 { return pasteOver(range, replacement, in: document) }
+            if let result = pastedBlock(replacement, at: range.location, line: index, in: document) { return result }
+        }
         guard !document.codeBlocks.isEmpty || !document.rules.isEmpty else { return nil }
         if let result = codeWithFence(range, with: replacement, in: document) { return result }
         if range.length == 0 { return insertion(replacement, at: range.location, line: index, in: document) }
@@ -33,24 +36,37 @@ extension FormattedEditing {
             ?? edit(whole, replacement, caret: whole.location + replacement.utf16.count)
     }
 
+    private static func hasFence(_ text: String) -> Bool { text.contains("```") || text.contains("~~~") }
+
+    /// Code goes in after what was selected is gone, by the rules for the place the cursor is then in.
+    private static func pasteOver(_ range: NSRange, _ text: String, in document: FormattedDocument) -> Result? {
+        let deletion = replace(range, with: "", in: document, selection: range)
+            ?? edit(range, "", caret: range.location)
+        guard let deleted = deletion.edit, let left = deleted.applying(to: document.source) else { return nothing }
+        let cursor = NSRange(location: deleted.selection.location, length: 0)
+        let paste = replace(cursor, with: text, in: FormattedDocument(left), selection: cursor)
+            ?? edit(cursor, text, caret: cursor.location + text.utf16.count)
+        guard let pasted = paste.edit, let final = pasted.applying(to: left) else { return nothing }
+        return Result(edit: smallest(from: document.source, to: final, selection: pasted.selection), typingStyles: nil)
+    }
+
     /// A fence only counts on a line of its own, so code pasted beside text gets one.
     private static func pastedBlock(
-        _ text: String, over range: NSRange, in document: FormattedDocument, selection: NSRange
+        _ text: String, at offset: Int, line index: Int, in document: FormattedDocument
     ) -> Result? {
-        guard text.contains("```") || text.contains("~~~") else { return nil }
-        let first = document.lineIndex(at: range.location), last = document.lineIndex(at: NSMaxRange(range))
-        guard block(at: first, in: document) == nil, block(at: last, in: document) == nil else { return nil }
-        let pasted = FormattedDocument(text)
-        let before = document.text.substring(with: NSRange(
-            location: document.lines[first].location, length: range.location - document.lines[first].location
-        ))
+        let line = document.lines[index], cursor = NSRange(location: offset, length: 0)
+        let newline = lineEnding(in: document), pasted = FormattedDocument(text)
+        if line.fence == .opening || line.hasPrefix, offset == line.location {
+            return edit(cursor, text + newline, caret: offset + text.utf16.count)
+        }
+        guard block(at: index, in: document) == nil else { return nil }
+        let before = document.text.substring(with: NSRange(location: line.location, length: offset - line.location))
         let breaksBefore = pasted.lines.first?.fence == .opening && !before.allSatisfy(\.isWhitespace)
-        let breaksAfter = pasted.lines.last?.fence == .closing && NSMaxRange(range) < document.lines[last].end
+        let breaksAfter = pasted.lines.last?.fence == .closing && offset < line.end
         guard breaksBefore || breaksAfter else { return nil }
-        let newline = lineEnding(in: document)
         let whole = (breaksBefore ? newline : "") + text + (breaksAfter ? newline : "")
-        return replace(range, with: whole, in: document, selection: selection)
-            ?? edit(range, whole, caret: range.location + whole.utf16.count)
+        return replace(cursor, with: whole, in: document, selection: cursor)
+            ?? edit(cursor, whole, caret: offset + whole.utf16.count)
     }
 
     /// `range` with all of a rule that it reaches into from outside: half of one shows its dashes.
