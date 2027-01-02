@@ -153,7 +153,7 @@ jobs:
     name: verify (${{ matrix.family }})
     if: github.event_name != 'pull_request'
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

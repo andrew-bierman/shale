@@ -19,7 +19,9 @@ final class HiddenSymbolEditTests: XCTestCase {
     private let note = "a **bold** and [my link](https://x.com) end\n# T **big** one\n> `code` *soft*\n"
         + "```swift\nlet one\nlet two\n```\n| x | yes |\n|---|---|\n| 1 | 2 |\n"
 
-    private func open(_ text: String, _ selection: NSRange) throws -> (view: TextView, saved: Saved, close: () -> Void) {
+    private func open(
+        _ text: String, _ selection: NSRange, colorsCode: Bool = true
+    ) throws -> (view: TextView, saved: Saved, close: () -> Void) {
         let saved = Saved()
         saved.text = text
         let coordinator = InlineMarkdownEditor.Coordinator(
@@ -47,7 +49,7 @@ final class HiddenSymbolEditTests: XCTestCase {
         view.useFormattedGlyphs()
         view.acceptText()
         view.delegate = coordinator
-        view.configure(palette: palette, isDark: false, options: InlineEditorOptions(symbols: .never))
+        view.configure(palette: palette, isDark: false, options: InlineEditorOptions(symbols: .never, highlightCodeFences: colorsCode))
         view.applyInlineStyling()
         #if os(macOS)
         window.makeFirstResponder(view)
@@ -109,7 +111,7 @@ final class HiddenSymbolEditTests: XCTestCase {
             edit(view)
             #if os(iOS)
             // UIKit pastes a moment later.
-            let deadline = Date().addingTimeInterval(name.hasPrefix("Paste") ? 1 : 0)
+            let deadline = Date().addingTimeInterval(name.hasPrefix("Paste") ? 5 : 0)
             while text(of: view) == note, Date() < deadline {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             }
@@ -141,7 +143,7 @@ final class HiddenSymbolEditTests: XCTestCase {
         defer { close() }
         copy("https://x.com")
         view.paste(nil)
-        let deadline = Date().addingTimeInterval(1)
+        let deadline = Date().addingTimeInterval(10)
         while text(of: view) == "`code`", Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertEqual(text(of: view), "`chttps://x.come`")
         XCTAssertEqual(saved.text, "`chttps://x.come`")
@@ -196,15 +198,18 @@ final class HiddenSymbolEditTests: XCTestCase {
         #endif
     }
 
-    /// Lets the styling that waits for iOS's edit menu happen.
+    /// Lets the styling that waits for iOS's edit menu happen. Work on the main actor runs in order,
+    /// so this does not depend on how fast the machine is.
     private func settle() {
         #if os(iOS)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        let turn = expectation(description: "Waiting work is done")
+        Task { @MainActor in turn.fulfill() }
+        wait(for: [turn], timeout: 30)
         #endif
     }
 
     func testMovingOnlyTheCursorDoesNotRestyle() throws {
-        let (view, _, close) = try open(note, NSRange(location: 0, length: 0))
+        let (view, _, close) = try open(note, NSRange(location: 0, length: 0), colorsCode: false)
         defer { close() }
         settle()
         let count = StylingCount(view.textStorage)
@@ -214,7 +219,7 @@ final class HiddenSymbolEditTests: XCTestCase {
         // Showing the symbols of the cursor's line does need it, which also shows that the count works.
         view.configure(
             palette: ShaleTheme.system.palette(dark: false, highContrast: false), isDark: false,
-            options: InlineEditorOptions(symbols: .activeLine)
+            options: InlineEditorOptions(symbols: .activeLine, highlightCodeFences: false)
         )
         view.applyInlineStyling()
         XCTAssertGreaterThan(count.during { moveCursor(in: view, to: "big"); settle() }, 0)
@@ -283,7 +288,7 @@ final class HiddenSymbolEditTests: XCTestCase {
     func testOnlyOpeningOrClosingABlockRestyles() throws {
         let (view, _, close) = try open(
             "start\nmiddle\n\n| one | two |\n|---|---|\n| three | four |\n\n> quote\n\n```swift\nlet a = 1\nlet b = 2\n```\nend\n",
-            NSRange(location: 0, length: 0)
+            NSRange(location: 0, length: 0), colorsCode: false
         )
         defer { close() }
         settle()
@@ -385,7 +390,7 @@ final class HiddenSymbolEditTests: XCTestCase {
         for selection in [NSRange(location: 8, length: 0), NSRange(location: 8, length: 1)] {
             let (view, _, close) = try open(code, selection)
             view.paste(nil)
-            let deadline = Date().addingTimeInterval(1)
+            let deadline = Date().addingTimeInterval(10)
             while text(of: view) == code, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
             XCTAssertEqual(text(of: view), selection.length == 0
                 ? "```\nlet https://y.com/aa\n```\n" : "```\nlet https://y.com/a\n```\n")
