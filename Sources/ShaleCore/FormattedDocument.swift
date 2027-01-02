@@ -50,6 +50,18 @@ public struct FormattedDocument: @unchecked Sendable {
             ]
         }
 
+        /// The text with both symbols.
+        var extent: NSRange { NSUnionRange(symbols[0], symbols[1]) }
+
+        /// Whether the two overlap with neither inside the text of the other.
+        func crosses(_ other: Span) -> Bool {
+            func holds(_ outer: NSRange, _ inner: NSRange) -> Bool {
+                outer.location <= inner.location && NSMaxRange(inner) <= NSMaxRange(outer)
+            }
+            return NSIntersectionRange(extent, other.extent).length > 0
+                && !holds(content, other.extent) && !holds(other.content, extent)
+        }
+
         /// Spans that Markdown does not allow to begin or end with a space.
         var isEmphasis: Bool { style.map { $0 != .code } ?? false }
     }
@@ -209,7 +221,8 @@ public struct FormattedDocument: @unchecked Sendable {
             let content = spans[italic].content
             for bold in spans.indices where spans[bold].style == .bold {
                 let other = spans[bold].content
-                if other.location + 1 == content.location, NSMaxRange(other) < NSMaxRange(content) {
+                if other.location + 1 == content.location, NSMaxRange(other) < NSMaxRange(content),
+                   spans[bold].open.first == spans[italic].open.first {
                     spans[italic].content = NSRange(location: content.location - 2, length: content.length + 2)
                     spans[bold].content = NSRange(location: other.location + 1, length: other.length - 1)
                     break
@@ -224,25 +237,20 @@ public struct FormattedDocument: @unchecked Sendable {
             }
         }
         // Links hold together before styles do.
-        let links = spans.filter { $0.style == nil }.map(\.content)
-        spans.removeAll { span in span.style != nil && links.contains { crosses($0, span.content) } }
+        let links = spans.filter { $0.style == nil }
+        spans.removeAll { span in span.style != nil && links.contains { $0.crosses(span) } }
         var kept: [Span] = []
-        var open: [NSRange] = []
+        var open: [Span] = []
         for span in spans.sorted(by: {
-            let (a, b) = ($0.content, $1.content)
+            let (a, b) = ($0.extent, $1.extent)
             return a.location != b.location ? a.location < b.location : a.length > b.length
         }) {
-            while let last = open.last, NSMaxRange(last) <= span.content.location { open.removeLast() }
-            if let last = open.last, NSMaxRange(span.content) > NSMaxRange(last) { continue }
-            open.append(span.content)
+            while let last = open.last, NSMaxRange(last.extent) <= span.extent.location { open.removeLast() }
+            if let last = open.last, last.crosses(span) { continue }
+            open.append(span)
             kept.append(span)
         }
         if kept.count < spans.count { spans = kept }
-    }
-
-    private static func crosses(_ a: NSRange, _ b: NSRange) -> Bool {
-        let shared = NSIntersectionRange(a, b).length
-        return shared > 0 && shared < a.length && shared < b.length
     }
 
     private static func splitLines(_ text: NSString) -> [Line] {

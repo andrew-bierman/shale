@@ -183,6 +183,8 @@ struct FormattedEditingTests {
         let typing: (Set<InlineTextStyle>, Int) = ([.bold], 2)
         let result = FormattedEditing.repair(from: "a ", to: "a 你", typing: typing)
         #expect(result?.edit?.applying(to: "a 你") == "a **你**")
+        let before = FormattedEditing.repair(from: "a あ", to: "a ああ", typing: typing)
+        #expect(before?.edit?.applying(to: "a ああ") == "a **あ**あ")
         #expect(FormattedEditing.repair(from: "a b", to: "a b你", typing: typing) == nil)
     }
 
@@ -194,6 +196,12 @@ struct FormattedEditingTests {
         #expect(visible("***a** b*") == "a b")
         #expect(visible("***a***") == "a")
         #expect(visible("*a [b* c](u)") == "*a b* c")
+        #expect(visible("[terms*](u) apply*") == "terms* apply*")
+        #expect(visible("~~a*~~ b*") == "a* b*")
+        #expect(visible("__*a__ b*") == "*a b*")
+        #expect(visible("**[a](`u`)**") == "a")
+        #expect(edited("[terms*](u)| apply*") { $0.backspace() } == "[terms|](u) apply*")
+        #expect(edited("__*a__ b*|") { $0.backspace() } == "__*a__ b|")
     }
 
     @Test("Two offsets look the same only with nothing to see between them")
