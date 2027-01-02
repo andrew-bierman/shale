@@ -477,7 +477,7 @@ struct FormattedEditingTests {
     @Test("Pasted styles join the styles around them", arguments: [
         ("a **bo|ld** c", "**ld**", "a **boldld** c"), ("a b|c", "**ld**", "a b**ld**c"),
         ("**bo|ld**", "*a* [t](v)", "**bo*a* [t](v)ld**"), ("[a|b](u)", "x [t](v)", "[ax tb](u)"),
-        ("`a|b`", "**ld**", "`aldb`"), ("***bold |\u{1F389}**| and*", "*a* [t](v)", "***bold a [t](v)** and*"),
+        ("`a|b`", "**ld**", "`aldb`"), ("`a|b` `c|d`", "x", "`axd`"), ("**a|b** **c|d**", "x", "**axd**"), ("***bold |\u{1F389}**| and*", "*a* [t](v)", "***bold a [t](v)** and*"),
         ("***bold |\u{1F389}**| and* __unde__", "*a* [t](v)", "***bold a [t](v)** and* __unde__"), ("|", "- **a**", "- **a**"), ("**a|**", "**b**\n**c**", "**ab**\n**c**"),
     ])
     func pastingStyles(marked: String, pasted: String, expected: String) {
