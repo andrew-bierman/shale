@@ -372,6 +372,19 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
         expect("- [ ] one\n- [x] two\n", in: editor, "A tap beside the box should leave it alone.")
     }
 
+    /// The space under a code block holds its hidden closing fence.
+    @MainActor
+    func testADoubleTapUnderACodeBlockSelectsNothing() throws {
+        let (app, editor, _) = try openFile(Self.blocks)
+        let under = editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 70, dy: 192))
+        under.tap()
+        wakeKeyboard(app)
+        under.doubleTap()
+        app.typeKey("x", modifierFlags: .command)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        expect(Self.blocks, in: editor, "There is nothing there to cut.")
+    }
+
     @MainActor
     func testALinksAddressCanBeChangedByTouch() throws {
         let (app, editor) = try openBlankNote()

@@ -344,11 +344,25 @@ struct FormattedEditingTests {
         #expect(document.codeBlocks.first?.closing == nil)
     }
 
+    @Test("A hidden closing fence cannot be selected by itself")
+    func closingFenceSelection() {
+        let document = FormattedDocument("```\nab\n```\n\nend")
+        for range in [NSRange(location: 7, length: 3), NSRange(location: 8, length: 1)] {
+            #expect(document.restingSelection(range).length == 0)
+        }
+        #expect(document.restingSelection(NSRange(location: 4, length: 2)) == NSRange(location: 4, length: 2))
+    }
+
+    /// Each case is the page width, the natural widths, the longest words and the result.
     @Test("Columns share the width they are given", arguments: [
-        ([50, 60], 200, [50, 60]), ([50, 500], 200, [50, 150]), ([300, 300, 30], 230, [100, 100, 30]),
-    ] as [([CGFloat], CGFloat, [CGFloat])])
-    func columns(natural: [CGFloat], total: CGFloat, widths: [CGFloat]) {
-        #expect(FormattedTable.columnWidths(natural: natural, total: total) == widths)
+        [[200], [50, 60], [20, 20], [50, 60]],
+        [[200], [50, 500], [20, 40], [50, 150]],
+        [[230], [300, 300, 30], [9, 9, 9], [100, 100, 30]],
+        [[200], [120, 90, 400], [90, 30, 40], [90, 55, 55]],
+        [[200], [300, 300], [300, 100], [150, 50]],
+    ] as [[[CGFloat]]])
+    func columns(sizes: [[CGFloat]]) {
+        #expect(FormattedTable.columnWidths(natural: sizes[1], longestWord: sizes[2], total: sizes[0][0]) == sizes[3])
     }
 
     @Test("Typing a code block", arguments: [

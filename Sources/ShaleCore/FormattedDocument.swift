@@ -353,6 +353,11 @@ public struct FormattedDocument: @unchecked Sendable {
         guard range.length > 0 else {
             return NSRange(location: restingOffset(range.location, from: origin), length: 0)
         }
+        let first = lines[lineIndex(at: range.location)]
+        if first.fence == .closing, NSMaxRange(range) <= first.end {
+            // A double tap under a block takes the fence for a word. There is nothing to select.
+            return NSRange(location: restingOffset(range.location, from: origin), length: 0)
+        }
         func rest(_ offset: Int) -> Int {
             let line = lines[lineIndex(at: offset)]
             if line.location == offset { return offset }
