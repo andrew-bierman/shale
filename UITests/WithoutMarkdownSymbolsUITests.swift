@@ -29,16 +29,21 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
         testDirectory = nil
     }
 
+    /// A launch with a reset clears the drafts of earlier tests.
     @MainActor
-    private func openBlankNote() throws -> (app: XCUIApplication, editor: XCUIElement) {
+    private func clearDrafts() {
         #if os(iOS)
-        // A launch with a reset clears the drafts of earlier tests.
         let clean = XCUIApplication()
         clean.launchEnvironment["SHALE_RESET_CONFIG"] = "1"
         clean.launch()
         XCTAssertTrue(clean.buttons["shale.welcome.new"].waitForExistence(timeout: 15))
         clean.terminate()
         #endif
+    }
+
+    @MainActor
+    private func openBlankNote() throws -> (app: XCUIApplication, editor: XCUIElement) {
+        clearDrafts()
         let config = try XCTUnwrap(testDirectory).appendingPathComponent("config.json")
         try Data(
             #"{"launchBehavior":"New Blank Note","defaultViewMode":"Inline","showMarkdownSymbols":"Never"}"#.utf8
@@ -196,6 +201,7 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
         try Data(text.utf8).write(to: file, options: .atomic)
         let config = directory.appendingPathComponent("config.json")
         try Data(#"{"defaultViewMode":"Inline","showMarkdownSymbols":"Never"}"#.utf8).write(to: config, options: .atomic)
+        clearDrafts()
         let app = XCUIApplication()
         app.launchEnvironment["SHALE_CONFIG_PATH"] = config.path
         app.launchEnvironment["SHALE_OPEN_FILE"] = file.path
@@ -208,12 +214,25 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
 
     /// Clicks or taps every 12 points down the page, near the start of the lines and further in.
     @MainActor
-    private func pressEverywhere(_ editor: XCUIElement, height: CGFloat) {
-        for x in [CGFloat(70), 150] {
-            for y in stride(from: CGFloat(24), to: height, by: 12) {
-                press(editor, x: x, y: y)
+    private func pressEverywhere(_ editor: XCUIElement, in app: XCUIApplication, height: CGFloat) {
+        for columns in [[CGFloat(70), 150], [150, 70]] {
+            for (index, y) in stride(from: CGFloat(24), to: height, by: 12).enumerated() {
+                #if os(iOS)
+                // Two quick taps select a word, and the menu over it would take the next tap.
+                RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+                if app.menuItems.firstMatch.exists { app.typeKey(.leftArrow, modifierFlags: []) }
+                #endif
+                press(editor, x: columns[index % 2], y: y)
             }
         }
+    }
+
+    /// The simulator drops the first Command shortcut after a launch. An arrow key wakes it up.
+    @MainActor
+    private func wakeKeyboard(_ app: XCUIApplication) {
+        #if os(iOS)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        #endif
     }
 
     @MainActor
@@ -241,7 +260,8 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
     func testClickingThroughEveryBlockLeavesTheFileAlone() throws {
         let text = Self.blocks
         let (app, editor, file) = try openFile(text)
-        pressEverywhere(editor, height: 460)
+        pressEverywhere(editor, in: app, height: 460)
+        wakeKeyboard(app)
         // The checkbox is the one thing here that a click is meant to change.
         XCTAssertEqual(
             (editor.value as? String)?.replacingOccurrences(of: "- [ ] packed", with: "- [x] packed"), text,
@@ -274,6 +294,7 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
         let text = Self.blocks
         let (app, editor, _) = try openFile(text)
         press(editor, x: 150, y: 30)
+        wakeKeyboard(app)
         app.typeKey("a", modifierFlags: .command)
         app.typeKey("c", modifierFlags: .command)
         app.typeKey(.rightArrow, modifierFlags: [])
@@ -321,6 +342,7 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
         let (app, editor) = try openBlankNote()
         app.typeText("```swift\nlet a\nlet b")
         expect("```swift\nlet a\nlet b\n```", in: editor, "The block should be closed as soon as it is opened.")
+        wakeKeyboard(app)
         app.typeKey(.downArrow, modifierFlags: .command)
         app.typeText("| a | b |\n| - | - |\n| 1 | 2 |\nend")
         let text = "```swift\nlet a\nlet b\n```\n| a | b |\n| - | - |\n| 1 | 2 |\nend"
