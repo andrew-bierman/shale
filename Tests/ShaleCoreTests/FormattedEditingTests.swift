@@ -733,8 +733,8 @@ struct FormattedEditingTests {
         ("```sw|ift\na\n```|\nafter", "`x`", "```sw|ift\na\n```|\nafter"),
         ("Hello |\nrest", "```swift\nb\n```\naf", "Hello \n```swift\nb\n```\naf|\nrest"),
         ("|bar\nrest", "fore\n```\na\n```", "fore\n```\na\n```\n|bar\nrest"),
-        ("- |\nrest", "```\na\n```", "- \n```\na\n```|\nrest"),
-        ("|\nrest", "```\na\n```", "```\na\n```|\nrest"),
+        ("- |\nrest", "```\na\n```", "- \n```\na|\n```\nrest"),
+        ("|\nrest", "```\na\n```", "```\na|\n```\nrest"),
     ])
     func fencesInCode(before: String, text: String, after: String) {
         #expect(edited(before) { $0.replace($0.selection, with: text) } == after)
