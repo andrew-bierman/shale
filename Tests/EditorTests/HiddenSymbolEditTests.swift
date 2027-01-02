@@ -132,6 +132,51 @@ final class HiddenSymbolEditTests: XCTestCase {
         XCTAssertGreaterThan(changes, 0, "\(name) should change the text.", line: line)
     }
 
+    /// Counts changes to the text or its styling.
+    private final class StylingCount: NSObject {
+        private(set) var changes = 0
+
+        init(_ storage: NSTextStorage?) {
+            super.init()
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(changed), name: NSTextStorage.didProcessEditingNotification, object: storage
+            )
+        }
+
+        @objc private func changed() { changes += 1 }
+
+        func during(_ action: () -> Void) -> Int {
+            let before = changes
+            action()
+            return changes - before
+        }
+    }
+
+    private func moveCursor(in view: TextView, to text: String) {
+        let range = NSRange(location: (self.text(of: view) as NSString).range(of: text).location, length: 0)
+        #if os(macOS)
+        view.setSelectedRange(range)
+        #else
+        view.selectedRange = range
+        #endif
+    }
+
+    func testMovingOnlyTheCursorDoesNotRestyle() throws {
+        let (view, _, close) = try open(note, NSRange(location: 0, length: 0))
+        defer { close() }
+        let count = StylingCount(view.textStorage)
+        for word in ["bold", "my link", "big", "code", "soft", "end"] {
+            XCTAssertEqual(count.during { moveCursor(in: view, to: word) }, 0, "Moving to \(word) restyled the text.")
+        }
+        // Showing the symbols of the cursor's line does need it, which also shows that the count works.
+        view.configure(
+            palette: ShaleTheme.system.palette(dark: false, highContrast: false), isDark: false,
+            options: InlineEditorOptions(symbols: .activeLine)
+        )
+        view.applyInlineStyling()
+        XCTAssertGreaterThan(count.during { moveCursor(in: view, to: "big") }, 0)
+    }
+
     private func copy(_ text: String) {
         #if os(macOS)
         NSPasteboard.general.clearContents()
