@@ -579,6 +579,7 @@ final class InlineMacTextView: NSTextView {
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        if !hasMarkedText() { formatted.startComposing(at: self.selectedRange()) }
         isComposing = true
         defer { isComposing = false }
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
@@ -1280,6 +1281,7 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate, UITextDragDel
     }
 
     override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        if markedTextRange == nil { formatted.startComposing(at: self.selectedRange) }
         isComposing = true
         defer { isComposing = false }
         super.setMarkedText(markedText, selectedRange: selectedRange)

@@ -208,6 +208,32 @@ final class HiddenSymbolEditTests: XCTestCase {
         XCTAssertGreaterThan(count.during { moveCursor(in: view, to: "big") }, 0)
     }
 
+    func testStylesSwitchedOnForComposedTextStayWithTheCursor() throws {
+        func compose(_ text: String, in view: TextView) {
+            #if os(macOS)
+            let none = NSRange(location: NSNotFound, length: 0)
+            view.setMarkedText(text, selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+            view.insertText(text, replacementRange: none)
+            #else
+            view.setMarkedText(text, selectedRange: NSRange(location: 1, length: 0))
+            view.unmarkText()
+            #endif
+        }
+        for (moves, expected) in [(false, "\u{597D}**\u{597D}**\u{597D}"), (true, "\u{597D}\u{597D}\u{597D}")] {
+            let (view, saved, close) = try open("\u{597D}\u{597D}", NSRange(location: 1, length: 0))
+            defer { close() }
+            view.applyFormat(.bold)
+            #if os(macOS)
+            if moves { view.setSelectedRange(NSRange(location: 2, length: 0)) }
+            #else
+            if moves { view.selectedRange = NSRange(location: 2, length: 0) }
+            #endif
+            compose("\u{597D}", in: view)
+            XCTAssertEqual(text(of: view), expected)
+            XCTAssertEqual(saved.text, expected)
+        }
+    }
+
     private func copy(_ text: String) {
         #if os(macOS)
         NSPasteboard.general.clearContents()
