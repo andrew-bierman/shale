@@ -148,6 +148,25 @@ targets:
         SWIFT_STRICT_CONCURRENCY: complete
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Shale
+  ShaleEditorTests:
+    type: bundle.unit-test
+    platform: auto
+    supportedDestinations:
+      - macOS
+      - iOS
+    sources:
+      - Tests/EditorTests
+    dependencies:
+      - target: Shale
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.andrewbierman.shale.editortests
+        BUNDLE_LOADER: $(TEST_HOST)
+        "TEST_HOST[sdk=iphone*]": $(BUILT_PRODUCTS_DIR)/Shale.app/Shale
+        "TEST_HOST[sdk=macosx*]": $(BUILT_PRODUCTS_DIR)/Shale.app/Contents/MacOS/Shale
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        GENERATE_INFOPLIST_FILE: YES
   ShaleQuickLookTests:
     type: bundle.unit-test
     platform: macOS
@@ -179,7 +198,9 @@ schemes:
     build:
       targets:
         Shale: all
+        ShaleEditorTests: [test]
         ShaleUITests: [test]
     test:
       targets:
+        - ShaleEditorTests
         - ShaleUITests

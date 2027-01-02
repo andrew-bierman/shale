@@ -1,0 +1,305 @@
+import ShaleCore
+import SwiftUI
+import XCTest
+@testable import Shale
+
+/// Each way the system can change the text, on the real text view with its symbols hidden: no
+/// half of a symbol may be left showing, and undo must bring the note back exactly as it was.
+@MainActor
+final class HiddenSymbolEditTests: XCTestCase {
+    #if os(macOS)
+    private typealias TextView = InlineMacTextView
+    #else
+    private typealias TextView = InlineMobileTextView
+    #endif
+
+    /// Keeps what the editor reports, as the document would.
+    private final class Saved { var text = "" }
+
+    private let note = "a **bold** and [my link](https://x.com) end\n# T **big** one\n> `code` *soft*\n"
+        + "```swift\nlet one\nlet two\n```\n| x | yes |\n|---|---|\n| 1 | 2 |\n"
+
+    private func open(_ text: String, _ selection: NSRange) throws -> (view: TextView, saved: Saved, close: () -> Void) {
+        let saved = Saved()
+        saved.text = text
+        let coordinator = InlineMarkdownEditor.Coordinator(
+            text: Binding(get: { saved.text }, set: { saved.text = $0 })
+        )
+        let frame = CGRect(x: 0, y: 0, width: 360, height: 500)
+        let palette = ShaleTheme.system.palette(dark: false, highContrast: false)
+        #if os(macOS)
+        let view = TextView(frame: frame)
+        view.allowsUndo = true
+        view.string = text
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        #else
+        let view = TextView(textKit1Frame: frame)
+        view.smartInsertDeleteType = .no
+        view.text = text
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(view)
+        window.makeKeyAndVisible()
+        #endif
+        view.useFormattedGlyphs()
+        view.delegate = coordinator
+        view.configure(palette: palette, isDark: false, options: InlineEditorOptions(symbols: .never))
+        view.applyInlineStyling()
+        #if os(macOS)
+        window.makeFirstResponder(view)
+        view.setSelectedRange(selection)
+        #else
+        view.becomeFirstResponder()
+        view.selectedRange = selection
+        #endif
+        // The text view only holds its delegate weakly.
+        return (view, saved, {
+            withExtendedLifetime(coordinator) {}
+            #if os(macOS)
+            window.orderOut(nil)
+            #else
+            window.isHidden = true
+            #endif
+        })
+    }
+
+    private func text(of view: TextView) -> String {
+        #if os(macOS)
+        view.string
+        #else
+        view.text
+        #endif
+    }
+
+    private func visible(_ source: String) -> String {
+        let text = NSMutableString(string: source), document = FormattedDocument(source)
+        // A checkbox is drawn over its `[ ]`.
+        let drawn = document.hiddenRanges + document.checkboxes.map(\.range)
+        for range in drawn.sorted(by: { $0.location > $1.location }) { text.deleteCharacters(in: range) }
+        return text as String
+    }
+
+    /// Runs one edit on every selection that starts or ends at a place worth trying.
+    private func check(
+        _ name: String, selecting: Bool = true, line: UInt = #line, _ edit: (TextView) -> Void
+    ) throws {
+        let source = note as NSString
+        func range(_ text: String) -> NSRange { source.range(of: text) }
+        let bold = range("bold"), link = range("my link"), big = range("big"), code = range("code"), soft = range("soft")
+        let first = range("let one"), second = range("let two"), cell = range("yes")
+        let selections = selecting
+            ? [
+                bold, NSRange(location: bold.location + 2, length: 2), NSRange(location: bold.location + 2, length: 8),
+                link, NSUnionRange(range("and"), NSRange(location: link.location, length: 2)),
+                big, code, soft, NSUnionRange(NSRange(location: bold.location + 1, length: 1), big),
+                NSUnionRange(NSRange(location: big.location + 1, length: 1), NSRange(location: soft.location, length: 2)),
+                first, NSUnionRange(soft, first), NSUnionRange(NSRange(location: first.location + 2, length: 1), second),
+                NSUnionRange(second, cell), cell,
+            ]
+            : [bold, link, big, code, soft, first, second, cell].flatMap {
+                [$0.location, $0.location + 1, NSMaxRange($0)].map { NSRange(location: $0, length: 0) }
+            }
+        var changes = 0
+        for selection in selections {
+            let (view, saved, close) = try open(note, selection)
+            edit(view)
+            #if os(iOS)
+            // UIKit pastes a moment later.
+            let deadline = Date().addingTimeInterval(name.hasPrefix("Paste") ? 1 : 0)
+            while text(of: view) == note, Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            }
+            #endif
+            let after = text(of: view), place = "\(name) at \(selection)"
+            if after != note { changes += 1 }
+            XCTAssertFalse(
+                visible(after).contains { "*`[]()".contains($0) },
+                "\(place) left a symbol: \(after.debugDescription)", line: line
+            )
+            XCTAssertEqual(saved.text, after, "\(place) should reach the document.", line: line)
+            let undo = try XCTUnwrap(view.undoManager)
+            var steps = 0
+            while undo.canUndo, steps < 10 { undo.undo(); steps += 1 }
+            XCTAssertEqual(text(of: view), note, "Undo should bring the note back after \(place).", line: line)
+            XCTAssertEqual(saved.text, note, "Undo should reach the document after \(place).", line: line)
+            while undo.canRedo, steps > 0 { undo.redo(); steps -= 1 }
+            XCTAssertEqual(text(of: view), after, "Redo should repeat \(place).", line: line)
+            close()
+        }
+        XCTAssertGreaterThan(changes, 0, "\(name) should change the text.", line: line)
+    }
+
+    private func copy(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
+    }
+
+    func testCut() throws { try check("Cut") { $0.cut(nil) } }
+
+    func testPaste() throws {
+        for text in ["plain", "two\nlines", "https://y.com/a"] {
+            copy(text)
+            try check("Paste \(text.debugDescription)") { $0.paste(nil) }
+        }
+        copy("plain")
+        try check("Paste at the cursor", selecting: false) { $0.paste(nil) }
+    }
+
+    func testFormatCommands() throws {
+        for action in MarkdownFormatAction.allCases where action != .link && action != .codeBlock {
+            try check("\(action)") { $0.applyFormat(action) }
+        }
+    }
+
+    #if os(macOS)
+    func testTypingAndInputMethods() throws {
+        for text in ["x", " ", "\u{1F389}"] {
+            try check("Typing") { $0.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            try check("Typing", selecting: false) {
+                $0.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+        }
+        // Corrections, dictation and the emoji picker name the text they replace.
+        try check("Replacing a word", selecting: false) { view in
+            let word = view.selectionRange(forProposedRange: view.selectedRange(), granularity: .selectByWord)
+            view.insertText("fixed", replacementRange: word)
+        }
+    }
+
+    func testDeletingAndMovingByKey() throws {
+        let commands: [(String, (InlineMacTextView) -> Void)] = [
+            ("Delete", { $0.deleteBackward(nil) }), ("Forward Delete", { $0.deleteForward(nil) }),
+            ("Option-Delete", { $0.deleteWordBackward(nil) }), ("Option-Forward Delete", { $0.deleteWordForward(nil) }),
+            ("Command-Delete", { $0.deleteToBeginningOfLine(nil) }), ("To end of line", { $0.deleteToEndOfLine(nil) }),
+            ("Control-K", { $0.deleteToEndOfParagraph(nil) }),
+            ("To start of paragraph", { $0.deleteToBeginningOfParagraph(nil) }),
+            ("Control-T", { $0.transpose(nil) }), ("Return", { $0.insertNewline(nil) }), ("Tab", { $0.insertTab(nil) }),
+            ("Upper case", { $0.uppercaseWord(nil) }), ("Capitals", { $0.capitalizeWord(nil) }),
+        ]
+        for (name, command) in commands {
+            try check(name, selecting: false) { view in
+                command(view)
+                // Some of these do nothing at some places.
+                if name == "Control-T" || name == "Capitals" { view.insertText("x", replacementRange: view.selectedRange()) }
+            }
+        }
+        try check("Delete a selection") { $0.deleteBackward(nil) }
+        try check("Cut and yank") { $0.deleteToEndOfParagraph(nil); $0.yank(nil) }
+    }
+
+    func testSymbolsShownKeepSeveralSelections() throws {
+        let (view, _, close) = try open("one\ntwo\n", NSRange(location: 0, length: 0))
+        let two = [NSValue(range: NSRange(location: 0, length: 1)), NSValue(range: NSRange(location: 4, length: 1))]
+        view.selectedRanges = two
+        XCTAssertEqual(view.selectedRanges.count, 1)
+        view.configure(
+            palette: ShaleTheme.system.palette(dark: false, highContrast: false), isDark: false,
+            options: InlineEditorOptions(symbols: .always)
+        )
+        view.selectedRanges = two
+        XCTAssertEqual(view.selectedRanges, two)
+        close()
+    }
+
+    func testDroppingMovedText() throws {
+        for (word, target) in [("bold", "end"), ("end", "bold"), ("my link", "one"), ("soft", "a **")] {
+            let source = note as NSString
+            let (view, saved, close) = try open(note, source.range(of: word))
+            let drop = Drop(view: view, offset: NSMaxRange(source.range(of: target)))
+            XCTAssertNotEqual(view.draggingEntered(drop), [])
+            _ = view.draggingUpdated(drop)
+            if view.prepareForDragOperation(drop), view.performDragOperation(drop) { view.concludeDragOperation(drop) }
+            let after = text(of: view)
+            print("DROP \(word) on \(target): \(after.debugDescription)")
+            XCTAssertNotEqual(after, note)
+            XCTAssertFalse(visible(after).contains { "*`[]()".contains($0) }, after)
+            XCTAssertEqual(saved.text, after)
+            while view.undoManager?.canUndo == true { view.undoManager?.undo() }
+            XCTAssertEqual(text(of: view), note)
+            close()
+        }
+    }
+
+    /// Text dragged within the editor.
+    private final class Drop: NSObject, NSDraggingInfo {
+        private let view: NSTextView, point: NSPoint
+        let draggingPasteboard = NSPasteboard(name: .init("shale.test.drag"))
+
+        @MainActor init(view: NSTextView, offset: Int) {
+            self.view = view
+            let glyph = view.layoutManager!.glyphIndexForCharacter(at: offset)
+            let rect = view.layoutManager!.boundingRect(
+                forGlyphRange: NSRange(location: glyph, length: 1), in: view.textContainer!
+            )
+            let origin = view.textContainerOrigin
+            point = view.convert(NSPoint(x: rect.minX + origin.x + 1, y: rect.midY + origin.y), to: nil)
+            _ = view.writeSelection(to: draggingPasteboard, types: [.string])
+        }
+
+        var draggingDestinationWindow: NSWindow? { view.window }
+        var draggingSourceOperationMask: NSDragOperation { [.move, .copy, .generic] }
+        var draggingLocation: NSPoint { point }
+        var draggedImageLocation: NSPoint { point }
+        var draggedImage: NSImage? { nil }
+        var draggingSource: Any? { view }
+        var draggingSequenceNumber: Int { 7 }
+        var draggingFormation = NSDraggingFormation.none
+        var animatesToDestination = false
+        var numberOfValidItemsForDrop = 1
+        var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+        func slideDraggedImage(to screenPoint: NSPoint) {}
+        func resetSpringLoading() {}
+        func enumerateDraggingItems(
+            options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+            searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+            using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+        ) {}
+    }
+    #else
+    func testTyping() throws {
+        for text in ["x", " ", "\n", "\u{1F389}"] {
+            try check("Typing") { $0.insertText(text) }
+            try check("Typing", selecting: false) { $0.insertText(text) }
+        }
+    }
+
+    func testDelete() throws {
+        try check("Delete", selecting: false) { $0.deleteBackward() }
+        try check("Delete a selection") { $0.deleteBackward() }
+    }
+
+    /// Corrections, suggestions and dictation name the text they replace.
+    func testReplacing() throws {
+        for text in ["fixed", "", "two words"] {
+            try check("Replacing a selection") { $0.replace($0.selectedTextRange!, withText: text) }
+            try check("Replacing a word", selecting: false) { view in
+                let cursor = view.selectedTextRange!.start
+                let backward = UITextDirection(rawValue: UITextStorageDirection.backward.rawValue)
+                let word = view.tokenizer.rangeEnclosingPosition(cursor, with: .word, inDirection: backward)
+                    ?? view.textRange(from: cursor, to: cursor)!
+                view.replace(word, withText: text)
+            }
+        }
+    }
+
+    /// Option-Delete and Command-Delete ask the delegate about the word or line, then replace it.
+    func testDeletingAWordOrALine() throws {
+        for unit in [UITextGranularity.word, .line] {
+            try check("Deleting a \(unit == .word ? "word" : "line")", selecting: false) { view in
+                let cursor = view.selectedTextRange!.start
+                let backward = UITextDirection(rawValue: UITextStorageDirection.backward.rawValue)
+                guard let start = view.tokenizer.position(from: cursor, toBoundary: unit, inDirection: backward),
+                      let range = view.textRange(from: start, to: cursor) else { return }
+                view.replace(range, withText: "")
+            }
+        }
+    }
+    #endif
+}

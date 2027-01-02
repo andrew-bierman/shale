@@ -538,6 +538,47 @@ struct FormattedEditingTests {
         }
     }
 
+    /// Nothing a person reads in these has a symbol in it, so a symbol that shows was left behind.
+    @Test("No edit of any selection leaves half a symbol", arguments: [
+        "a **bold** and [my *soft* link](https://x.com) end", "# T **b**\n- [ ] ~~old~~ x\n> `code` q\n\nlast",
+        "a **b** c\n```swift\nlet a\n\nlet b\n```\n> q\n---\nend",
+    ])
+    func everySelection(source: String) throws {
+        let document = FormattedDocument(source)
+        func check(_ result: FormattedEditing.Result?, _ plain: MarkdownEdit?, _ note: String) throws {
+            guard let edit = result == nil ? plain : result?.edit else { return }
+            let after = try #require(edit.applying(to: source))
+            // A list item made into a heading shows its box as text, as Markdown has it.
+            let visible = Editor(after).visible
+                .replacingOccurrences(of: "[ ]", with: "")
+            #expect(!visible.contains { "*`~[]()".contains($0) }, "\(note) -> \(after.debugDescription)")
+            // Undo puts back what the edit says it took.
+            let undo = MarkdownEdit(
+                range: NSRange(location: edit.range.location, length: edit.replacement.utf16.count),
+                replacement: (source as NSString).substring(with: edit.range), caret: 0
+            )
+            #expect(undo.applying(to: after) == source, "\(note)")
+        }
+        for start in 0...source.utf16.count {
+            for end in start...source.utf16.count {
+                let range = document.restingSelection(NSRange(location: start, length: end - start))
+                let note = "\(range) from \(start)..<\(end)"
+                for text in ["", "x", "two words", "one\ntwo"] where range.length > 0 || !text.isEmpty {
+                    try check(
+                        FormattedEditing.replace(range, with: text, in: document, selection: range),
+                        MarkdownEdit(range: range, replacement: text, caret: 0), "\(note) \(text.debugDescription)"
+                    )
+                }
+                guard range.length > 0 else { continue }
+                for action in [MarkdownFormatAction.clearFormatting, .highlight, .heading(2), .blockquote, .bulletList] {
+                    try check(FormattedEditing.format(action, in: document, selection: range), nil, "\(note) \(action)")
+                }
+                let link = FormattedEditing.setLink("https://y.com", in: document, selection: range)
+                try check(link, nil, "\(note) link")
+            }
+        }
+    }
+
     @Test("A long document stays quick to type in")
     func speed() {
         let source = String(repeating: Self.samples[0], count: 2_000)
