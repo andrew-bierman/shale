@@ -343,10 +343,11 @@ struct InlineMarkdownEditor: NSViewRepresentable {
         }
 
         func textView(
-            _ textView: NSTextView, willChangeSelectionFromCharacterRange old: NSRange, toCharacterRange new: NSRange
-        ) -> NSRange {
+            _ textView: NSTextView, willChangeSelectionFromCharacterRanges old: [NSValue],
+            toCharacterRanges new: [NSValue]
+        ) -> [NSValue] {
             guard !isSyncing, let editor = textView as? InlineMacTextView else { return new }
-            return editor.restingSelection(new)
+            return editor.restingSelections(new)
         }
     }
 }
@@ -452,6 +453,7 @@ final class InlineMacTextView: NSTextView {
             pasteAsPlainText(sender)
             return
         }
+        if hidesSymbols { return setLink(pasted, selection: selectedRange(), in: formatted.document(for: string)) }
         applyMarkdownEdit(edit)
     }
 
@@ -528,7 +530,14 @@ final class InlineMacTextView: NSTextView {
         formatted.setTypingStyles(result.typingStyles, at: selectedRange().location)
     }
 
-    func restingSelection(_ range: NSRange) -> NSRange {
+    /// An edit in several places at once cannot be made around hidden symbols, so there is one
+    /// selection while they are hidden.
+    func restingSelections(_ ranges: [NSValue]) -> [NSValue] {
+        guard hidesSymbols, let first = ranges.first else { return ranges }
+        return [NSValue(range: restingSelection(first.rangeValue))]
+    }
+
+    private func restingSelection(_ range: NSRange) -> NSRange {
         guard hidesSymbols, !isMovingThroughSymbols, !hasMarkedText(), range.location != NSNotFound,
               NSMaxRange(range) <= string.utf16.count else { return range }
         return formatted.document(for: string).restingSelection(range)
@@ -599,6 +608,10 @@ final class InlineMacTextView: NSTextView {
         )
     }
 
+    private func setLink(_ address: String, selection: NSRange, in document: FormattedDocument) {
+        if let result = FormattedEditing.setLink(address, in: document, selection: selection) { apply(result) }
+    }
+
     private func editLink() {
         guard let window else { return }
         let document = formatted.document(for: string)
@@ -618,7 +631,7 @@ final class InlineMacTextView: NSTextView {
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response != .alertSecondButtonReturn, self.string == document.source else { return }
             let address = response == .alertThirdButtonReturn ? "" : field.stringValue
-            if let result = FormattedEditing.setLink(address, in: document, selection: selection) { self.apply(result) }
+            self.setLink(address, selection: selection, in: document)
             self.focusEditor()
         }
     }
@@ -635,6 +648,10 @@ final class InlineMacTextView: NSTextView {
                 ) else { return NSSound.beep() }
                 return apply(result)
             }
+            if let result = FormattedEditing.format(
+                action, in: formatted.document(for: string), selection: selectedRange()
+            ) { apply(result) }
+            return
         }
         let edit = MarkdownFormatter.apply(action, to: string, selection: selectedRange())
         applyMarkdownEdit(edit)
@@ -1230,7 +1247,40 @@ final class InlineMobileTextView: UITextView {
     override func cut(_ sender: Any?) {
         guard hidesSymbols, isEditable, selectedRange.length > 0 else { return super.cut(sender) }
         copy(sender)
-        deleteBackward()
+        edit(selectedRange, replacement: "") { super.deleteBackward() }
+    }
+
+    // MARK: Edits that do not ask the delegate
+    //
+    // UIKit asks `shouldChangeTextIn` about typing, pasting and dropping, but not about edits made
+    // by calling the text view. Those go through the same check here, so none can get past it.
+    // Asking twice is harmless: an edit that was allowed once is allowed again.
+
+    private func edit(_ range: NSRange, replacement: String, plain: () -> Void) {
+        if allowsPlainEdit(in: range, replacement: replacement) { plain() }
+    }
+
+    override func insertText(_ text: String) {
+        edit(selectedRange, replacement: text) { super.insertText(text) }
+    }
+
+    override func deleteBackward() {
+        var range = selectedRange
+        if range.length == 0, range.location > 0 {
+            range = (text as NSString).rangeOfComposedCharacterSequence(at: range.location - 1)
+        }
+        edit(range, replacement: "") { super.deleteBackward() }
+    }
+
+    override func replace(_ range: UITextRange, withText text: String) {
+        let target = NSRange(
+            location: offset(from: beginningOfDocument, to: range.start), length: offset(from: range.start, to: range.end)
+        )
+        edit(target, replacement: text) { super.replace(range, withText: text) }
+    }
+
+    private func setLink(_ address: String, selection: NSRange, in document: FormattedDocument) {
+        if let result = FormattedEditing.setLink(address, in: document, selection: selection) { apply(result) }
     }
 
     private func editLink() {
@@ -1252,7 +1302,7 @@ final class InlineMobileTextView: UITextView {
         }
         func finish(_ address: String) {
             guard text == document.source else { return }
-            if let result = FormattedEditing.setLink(address, in: document, selection: selection) { apply(result) }
+            setLink(address, selection: selection, in: document)
             focusEditor()
         }
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
@@ -1278,6 +1328,10 @@ final class InlineMobileTextView: UITextView {
                 ) { apply(result) }
                 return
             }
+            if let result = FormattedEditing.format(
+                action, in: formatted.document(for: text), selection: selectedRange
+            ) { apply(result) }
+            return
         }
         applyMarkdownEdit(MarkdownFormatter.apply(action, to: text, selection: selectedRange))
     }
@@ -1290,6 +1344,7 @@ final class InlineMobileTextView: UITextView {
             super.paste(sender)
             return
         }
+        if hidesSymbols { return setLink(pasted, selection: selectedRange, in: formatted.document(for: text)) }
         applyMarkdownEdit(edit)
     }
 

@@ -89,6 +89,17 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
         discard(app)
     }
 
+    @MainActor
+    func testCuttingTakesTheHiddenSymbolsToo() throws {
+        let (app, editor) = try openBlankNote()
+        app.typeText("a **bold** c")
+        for _ in 0..<2 { app.typeKey(.leftArrow, modifierFlags: []) }
+        for _ in 0..<4 { app.typeKey(.leftArrow, modifierFlags: .shift) }
+        app.typeKey("x", modifierFlags: .command)
+        expect("a  c", in: editor, "Cutting a bold word should not leave its symbols behind.")
+        discard(app)
+    }
+
     #if os(macOS)
     @MainActor
     func testArrowsShortcutsCopyAndUndo() throws {

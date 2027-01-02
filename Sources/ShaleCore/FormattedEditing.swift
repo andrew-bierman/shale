@@ -290,12 +290,15 @@ public enum FormattedEditing {
             let length = markdown().utf16.count
             let first = document.lineIndex(at: range.location)
             let last = document.lineIndex(at: range.location + length)
-            guard let other = Region(document, lines: first...last), other.prefix == prefix,
-                  other.items.count == items.count else { return false }
-            return zip(items, other.items).enumerated().allSatisfy { index, pair in
+            guard let other = Region(document, lines: first...last), other.prefix.hasPrefix(prefix) else { return false }
+            // Spaces left at the start of a heading or list item count as part of its symbols.
+            let spaces = other.prefix.dropFirst(prefix.count)
+            guard spaces.isEmpty || !prefix.isEmpty && items.prefix(spaces.count).allSatisfy({ $0.isSpace && !$0.isBreak }),
+                  other.items.count == items.count - spaces.count else { return false }
+            return zip(items.dropFirst(spaces.count), other.items).enumerated().allSatisfy { index, pair in
                 let (mine, theirs) = pair
                 guard mine.text == theirs.text, mine.nextPrefix == theirs.nextPrefix else { return false }
-                if except?.contains(index) == true { return true }
+                if except?.contains(index + spaces.count) == true { return true }
                 return styles(mine.stack) == other.styles(theirs.stack)
                     && links(mine.stack) == other.links(theirs.stack)
             }
@@ -489,6 +492,26 @@ public enum FormattedEditing {
                 region.add(.init(kind: .style(style), open: ticks, close: ticks), to: line)
             }
         }
+    }
+
+    /// A format command that is not one of the styles above. Nil when there is nothing to change.
+    public static func format(
+        _ action: MarkdownFormatAction, in document: FormattedDocument, selection: NSRange
+    ) -> Result? {
+        let lines = document.lineIndex(at: selection.location)...document.lineIndex(at: NSMaxRange(selection))
+        // Clearing part of a bold word has to close the bold before it.
+        let cleared: MarkdownEdit? = if action == .clearFormatting, selection.length > 0,
+            !document.lines[lines].contains(where: \.isLiteral) {
+            restyle(document, lines: lines, selection: selection) { region, selected in
+                for target in selected { region.items[target].stack = [] }
+            }?.edit
+        } else {
+            nil
+        }
+        let source = cleared?.applying(to: document.source) ?? document.source
+        let edit = MarkdownFormatter.apply(action, to: source, selection: cleared?.selection ?? selection)
+        guard cleared != nil, let result = edit.applying(to: source) else { return Result(edit: edit, typingStyles: nil) }
+        return Result(edit: smallest(from: document.source, to: result, selection: edit.selection), typingStyles: nil)
     }
 
     /// Splits item indices where a line ends.
