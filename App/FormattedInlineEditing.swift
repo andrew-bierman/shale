@@ -114,6 +114,8 @@ final class FormattedInlineEditing {
     /// An edit the system was told it may make.
     func allow(_ range: NSRange, replacement: String, in source: String) {
         checked = (source as NSString).replacingCharacters(in: range, with: replacement)
+        // Kept by offset, which this edit may move.
+        typingStyles = nil
     }
 
     /// The edit that puts right a change nobody asked about.

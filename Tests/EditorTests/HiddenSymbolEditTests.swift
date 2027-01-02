@@ -249,6 +249,21 @@ final class HiddenSymbolEditTests: XCTestCase {
         XCTAssertEqual(text(of: view), note)
     }
 
+    func testStylesSwitchedOnAreForgottenWhenTypingElsewhere() throws {
+        let (view, _, close) = try open("hello ", NSRange(location: 6, length: 0))
+        defer { close() }
+        view.applyFormat(.bold)
+        moveCursor(in: view, to: "hello")
+        for letter in "abcdefg" {
+            #if os(macOS)
+            view.insertText(String(letter), replacementRange: view.selectedRange())
+            #else
+            view.insertText(String(letter))
+            #endif
+        }
+        XCTAssertEqual(text(of: view), "abcdefghello ")
+    }
+
     func testStylesSwitchedOnForComposedTextStayWithTheCursor() throws {
         func compose(_ text: String, in view: TextView) {
             #if os(macOS)
