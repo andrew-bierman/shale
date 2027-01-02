@@ -32,6 +32,17 @@ private struct Editor {
         return text as String
     }
 
+    /// What a person reads of part of `text`.
+    func reading(_ text: String, from start: Int = 0, upTo end: Int? = nil) -> String {
+        let document = FormattedDocument(text)
+        // A checkbox is drawn over its `[x]`.
+        let hidden = document.hiddenRanges + document.checkboxes.map(\.range)
+        let units = Array(text.utf16)
+        return String(decoding: (start..<(end ?? units.count)).filter { offset in
+            !hidden.contains { NSLocationInRange(offset, $0) }
+        }.map { units[$0] }, as: UTF16.self)
+    }
+
     mutating func apply(_ result: FormattedEditing.Result) {
         if let edit = result.edit {
             source = (source as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
@@ -261,6 +272,7 @@ struct FormattedEditingTests {
         #expect(set("see [the m|ap](https://a.com) ok", "https://b.com") == "see [the map|](https://b.com) ok")
         #expect(set("see [the m|ap](https://a.com) ok", "") == "see the map| ok")
         #expect(set("see |the map| ok", "https://b.com") == "see [|the map|](https://b.com) ok")
+        #expect(set("a `co|de` b", "https://b.com") == "a `code`[https://b.com](https://b.com)| b")
         #expect(set("see |", "https://b.com") == "see [https://b.com](https://b.com)|")
         #expect(FormattedEditing.linkAddress(in: Editor("a|b").document, selection: NSRange(location: 1, length: 0)) == nil)
     }
@@ -476,6 +488,19 @@ struct FormattedEditingTests {
         }
     }
 
+    @Test("Upper case and swapped letters keep their symbols")
+    func lettersInPlace() {
+        #expect(edited("a **|bold**") { $0.replace(NSRange(location: 2, length: 8), with: "**BOLD**") } == "a **BOLD**|")
+        func transposed(_ marked: String) -> String {
+            edited(marked) { editor in
+                if let result = FormattedEditing.transpose(at: editor.selection.location, in: editor.document) { editor.apply(result) }
+            }
+        }
+        #expect(transposed("a**|b**") == "b**a|**")
+        #expect(transposed("a **bo|ld**") == "a **blo|d**")
+        #expect(transposed("|ab") == "|ab")
+    }
+
     // MARK: Everything at once
 
     private struct Random: RandomNumberGenerator {
@@ -576,6 +601,121 @@ struct FormattedEditingTests {
                 let link = FormattedEditing.setLink("https://y.com", in: document, selection: range)
                 try check(link, nil, "\(note) link")
             }
+        }
+    }
+
+    /// Notes with every kind of styling, and no symbol in the words a person reads.
+    private static let styledNotes = [
+        "# Trip *plan* one\n\nWe leave **Friday after work** and _get_ ~~back~~ late `now`.\n\n- Tent\n- **Stove** with `two` cans\n",
+        "A [camp *ground* map](https://example.com/a_b) and ~~old~~ **new *mixed* text** here.\r\n\r\n> A **quote**\r\n> two\r\n",
+        "- [ ] one **b**\n- [x] **two**\n  - deep [link](u)\n\n1. first\n2. *second*\n\n## ***both*** ways\n",
+        "Emoji \u{1F469}\u{200D}\u{1F680} **bold \u{1F389}** and __under__ `a b` [**x**](https://y.com) end",
+        "Say **hi**\n```swift\nlet a\n\nlet b\n```\n> q **r**\n>> deep\n---\n| x | yes |\n|---|---|\n| 1 | 2 |\nend *now*\n",
+    ]
+
+    /// Without the bullets and numbers that a list adds.
+    private static func words(_ text: String) -> String {
+        text.filter { !$0.isWhitespace && !$0.isNumber && !"-.[]".contains($0) }
+    }
+
+    private static func symbols(in source: String) -> String {
+        let document = FormattedDocument(source)
+        let text = NSMutableString(string: source)
+        for range in (document.hiddenRanges + document.checkboxes.map(\.range)).sorted(by: { $0.location > $1.location }) {
+            text.deleteCharacters(in: range)
+        }
+        return String((text as String).filter { "*_`~[]()#>".contains($0) })
+    }
+
+    /// Typing, deleting, replacing, pasting and formatting, hundreds of times over, each undone.
+    @Test("Random edits leave no half symbols, touch nothing else and undo exactly", arguments: 1...60, [true, false])
+    func randomEditsAndUndo(seed: Int, hidden: Bool) throws {
+        var random = Random(state: UInt64(seed) &* 0xD134_2543_DE82_EF95)
+        for note in Self.styledNotes {
+            var editor = Editor(note)
+            var undo: [(edit: MarkdownEdit, source: String)] = []
+            for step in 0..<40 {
+                let before = editor.source, text = before as NSString
+                func place(_ offset: Int) -> Int {
+                    guard offset < text.length else { return text.length }
+                    let isInLineEnding = offset > 0 && text.character(at: offset) == 0x0A && text.character(at: offset - 1) == 0x0D
+                    return isInLineEnding ? offset - 1 : text.rangeOfComposedCharacterSequence(at: offset).location
+                }
+                let start = place(Int.random(in: 0...text.length, using: &random))
+                let end = Bool.random(using: &random) ? start : max(start, place(start + Int.random(in: 0...25, using: &random)))
+                var range = NSRange(location: start, length: end - start)
+                let document = FormattedDocument(before)
+                if hidden { range = document.restingSelection(range) }
+                let kind = Int.random(in: 0..<8, using: &random)
+                var edit: MarkdownEdit?
+                var typed = ""
+                switch kind {
+                case 0...4:
+                    typed = ["", "x", " ", "two words", "\n", "one\ntwo", "\u{1F389}"].randomElement(using: &random)!
+                    guard range.length > 0 || !typed.isEmpty else { continue }
+                    let plain = MarkdownEdit(range: range, replacement: typed, caret: range.location + typed.utf16.count)
+                    edit = plain
+                    if hidden, let result = FormattedEditing.replace(range, with: typed, in: document, selection: range) {
+                        edit = result.edit
+                    }
+                    if hidden, Bool.random(using: &random) {
+                        // The same edit, made by something that did not ask first.
+                        let slipped = try #require(plain.applying(to: before))
+                        let repaired = FormattedEditing.repair(from: before, to: slipped)?.edit?.applying(to: slipped) ?? slipped
+                        #expect(Self.symbols(in: repaired) == "", "repair of \(before.debugDescription) \(range) \(typed.debugDescription)")
+                    }
+                case 5:
+                    let style = InlineTextStyle.allCases.randomElement(using: &random)!
+                    let action = [InlineTextStyle.bold: MarkdownFormatAction.bold, .italic: .italic, .code: .inlineCode][style] ?? .strikethrough
+                    edit = hidden
+                        ? FormattedEditing.toggle(style, in: document, selection: range)?.edit
+                        : MarkdownFormatter.apply(action, to: before, selection: range)
+                case 6:
+                    edit = hidden
+                        ? FormattedEditing.setLink("https://z.com", in: document, selection: range)?.edit
+                        : MarkdownFormatter.pasteURL("https://z.com", into: before, selection: range)
+                default:
+                    let action = [MarkdownFormatAction.clearFormatting, .blockquote, .bulletList, .heading(2)].randomElement(using: &random)!
+                    edit = hidden
+                        ? FormattedEditing.format(action, in: document, selection: range)?.edit
+                        : MarkdownFormatter.apply(action, to: before, selection: range)
+                }
+                guard let edit else { continue }
+                let after = try #require(edit.applying(to: before))
+                let what: Comment = "seed \(seed) step \(step) kind \(kind) \(typed.debugDescription) at \(range): \(before.debugDescription) -> \(after.debugDescription)"
+                // Outside the lines it was made on, an edit changes nothing.
+                let first = text.lineRange(for: NSRange(location: range.location, length: 0)).location
+                let last = NSMaxRange(text.lineRange(for: NSRange(location: NSMaxRange(range), length: 0)))
+                if kind < 7 {
+                    #expect(after.utf16.starts(with: text.substring(to: first).utf16), what)
+                    // A new item in a numbered list renumbers the ones after it.
+                    func unnumbered(_ text: String) -> [Character] { text.filter { !$0.isNumber }.reversed() }
+                    #expect(unnumbered(after).starts(with: unnumbered(text.substring(from: last))), what)
+                }
+                if hidden {
+                    if kind != 7 { #expect(Self.symbols(in: after) == "", what) }
+                    // The words that were not selected are all still there, in order.
+                    if kind <= 4 {
+                        let old = Editor("").reading(before, upTo: range.location), rest = Editor("").reading(before, from: NSMaxRange(range))
+                        #expect(Self.words(Editor("").reading(after)) == Self.words(old + typed + rest), what)
+                    }
+                }
+                let inverse = MarkdownEdit(
+                    range: NSRange(location: edit.range.location, length: edit.replacement.utf16.count),
+                    replacement: text.substring(with: edit.range), caret: 0
+                )
+                #expect(inverse.applying(to: after) == before, what)
+                // A heading made of a list item shows the item's symbols, so it is not built on.
+                guard kind < 7 else { continue }
+                undo.append((inverse, before))
+                editor.source = after
+            }
+            var source = editor.source
+            for (edit, before) in undo.reversed() {
+                source = try #require(edit.applying(to: source))
+                #expect(source == before)
+            }
+            #expect(source == note)
         }
     }
 

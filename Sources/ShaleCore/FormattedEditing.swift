@@ -26,6 +26,7 @@ public enum FormattedEditing {
         typingStyles: Set<InlineTextStyle>? = nil
     ) -> Result? {
         guard range.location >= 0, NSMaxRange(range) <= document.text.length else { return nil }
+        if keepsSymbols(range, replacement, in: document) { return nil }
         if let result = fenceEdit(range, with: replacement, in: document, selection: selection) { return result }
         let isCursor = selection.length == 0
         if replacement.isEmpty {
@@ -40,6 +41,48 @@ public enum FormattedEditing {
         if range.length == 0, isBreak(replacement),
            let result = lineBreak(replacement, at: range.location, in: document) { return result }
         return replaceVisible(range, with: replacement, in: document, typingStyles: typingStyles)
+    }
+
+    /// Whether the new text has the same hidden symbols in the same places, as when a word is made
+    /// upper case.
+    private static func keepsSymbols(_ range: NSRange, _ replacement: String, in document: FormattedDocument) -> Bool {
+        let new = replacement as NSString
+        guard range.length > 0, new.length == range.length else { return false }
+        let hidden = document.hiddenRanges.map { NSIntersectionRange($0, range) }.filter { $0.length > 0 }
+        return !hidden.isEmpty && hidden.allSatisfy {
+            new.substring(with: NSRange(location: $0.location - range.location, length: $0.length))
+                == document.text.substring(with: $0)
+        }
+    }
+
+    /// Control-T: swaps the characters on either side of the cursor, and leaves hidden symbols
+    /// between them where they are.
+    public static func transpose(at cursor: Int, in document: FormattedDocument) -> Result? {
+        let units = document.units(of: document.lines[document.lineIndex(at: cursor)])
+        let second = min(FormattedDocument.unitIndex(at: cursor, in: units), units.count - 1)
+        guard second > 0 else { return nil }
+        let (left, right) = (units[second - 1], units[second])
+        let end = NSMaxRange(left.range)
+        let between = document.text.substring(with: NSRange(location: end, length: right.range.location - end))
+        return Result(
+            edit: MarkdownEdit(
+                range: NSUnionRange(left.range, right.range), replacement: right.text + between + left.text,
+                caret: NSMaxRange(right.range)
+            ),
+            typingStyles: nil
+        )
+    }
+
+    /// The edit that puts right a change already made without asking `replace`, or nil when it did
+    /// no harm.
+    public static func repair(from old: String, to new: String) -> Result? {
+        guard old != new, let change = smallest(from: old, to: new, selection: NSRange()) else { return nil }
+        let result = replace(
+            change.range, with: change.replacement, in: FormattedDocument(old), selection: change.range
+        )
+        guard let result, let wanted = result.edit?.applying(to: old) ?? Optional(old), wanted != new else { return nil }
+        let caret = result.edit?.selection ?? NSRange(location: change.range.location, length: 0)
+        return Result(edit: smallest(from: new, to: wanted, selection: caret), typingStyles: result.typingStyles)
     }
 
     private static func deleteBackward(_ range: NSRange, in document: FormattedDocument, cursor: Int) -> Result? {
@@ -305,6 +348,15 @@ public enum FormattedEditing {
             }
         }
 
+        /// Whether the lines still say the same, with no symbol showing among the words.
+        func hasSameWords(as document: FormattedDocument) -> Bool {
+            let end = document.lineIndex(at: range.location + markdown().utf16.count)
+            let text = document.lines[document.lineIndex(at: range.location)...end].map { line in
+                document.units(of: line).map(\.text).joined()
+            }.joined()
+            return text.filter { !$0.isWhitespace } == items.map(\.text).joined().filter { !$0.isWhitespace }
+        }
+
         private func links(_ stack: [Int]) -> [String] {
             stack.compactMap { spans[$0].style == nil ? spans[$0].close : nil }
         }
@@ -385,6 +437,7 @@ public enum FormattedEditing {
                 }
             },
         ]
+        var broken: Result?
         for attempt in attempts {
             var candidate = region
             attempt(&candidate)
@@ -404,11 +457,16 @@ public enum FormattedEditing {
                 continue
             }
             let except = isPlainText ? nil : start..<cursor
-            guard hasBreak || candidate.readsBack(in: source, as: FormattedDocument(source), except: except) else { continue }
             let selection = NSRange(location: region.range.location + offset, length: 0)
-            return Result(edit: smallest(from: document.source, to: source, selection: selection), typingStyles: carried)
+            let result = Result(edit: smallest(from: document.source, to: source, selection: selection), typingStyles: carried)
+            let written = FormattedDocument(source)
+            if candidate.readsBack(in: source, as: written, except: except) { return result }
+            guard hasBreak else { continue }
+            // A line break can make new paragraphs, so the lines may differ, but not what they say.
+            if candidate.hasSameWords(as: written) { return result }
+            broken = broken ?? result
         }
-        return nil
+        return broken
     }
 
     private static func isBreak(_ text: String) -> Bool { text == "\n" || text == "\r\n" || text == "\r" }
@@ -604,9 +662,14 @@ public enum FormattedEditing {
         if selection.length == 0 {
             let label = trimmed.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
             let replacement = "[\(label)\(close)"
+            // Code shows a link's symbols, so the link goes after it.
+            let line = document.lines[document.lineIndex(at: selection.location)]
+            let code = document.stack(at: selection.location, in: line).map { line.spans[$0] }.first { $0.style == .code }
+            let place = code.map { NSMaxRange($0.content) + $0.close.utf16.count } ?? selection.location
             return Result(
                 edit: MarkdownEdit(
-                    range: selection, replacement: replacement, caret: selection.location + replacement.utf16.count
+                    range: NSRange(location: place, length: 0), replacement: replacement,
+                    caret: place + replacement.utf16.count
                 ),
                 typingStyles: nil
             )
