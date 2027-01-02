@@ -120,7 +120,7 @@ final class FormattedInlineEditing {
                 .inlineDisplayGlyph: box.isChecked ? "\u{2611}" : "\u{2610}",
             ], range: NSRange(location: box.range.location, length: 1))
         }
-        styleCodeEdges(document, in: storage, options: options, palette: palette)
+        styleCodeEdges(document, in: storage, cursor: cursor, options: options, palette: palette)
         for quote in document.quotes where NSMaxRange(quote.range) <= storage.length {
             let indent = CGFloat(quote.depth) * InlineDecoration.quoteIndent
             storage.addAttribute(.inlineDecoration, value: InlineDecoration(.quote(depth: quote.depth), color: palette.text), range: quote.range)
@@ -131,9 +131,12 @@ final class FormattedInlineEditing {
         }
         for rule in document.rules where NSMaxRange(rule) <= storage.length {
             if let cursor, cursor.location >= rule.location, NSMaxRange(cursor) <= NSMaxRange(rule) { continue }
-            storage.addAttributes([
-                .foregroundColor: InlineColor.clear, .inlineDecoration: InlineDecoration(.rule, color: palette.text),
-            ], range: rule)
+            // Too small to see, as selected text is drawn in a color of its own.
+            storage.addAttributes(hidden, range: rule)
+            storage.addAttribute(.inlineDecoration, value: InlineDecoration(.rule, color: palette.text), range: rule)
+            setParagraph(in: storage, range: rule) {
+                $0.minimumLineHeight = Self.lineHeight(.systemFont(ofSize: options.fontSize))
+            }
         }
         styleTables(document, in: storage, cursor: cursor, hidden: hidden, options: options, palette: palette)
         // A line with nothing but hidden symbols would be too short to show the cursor.
@@ -184,16 +187,22 @@ final class FormattedInlineEditing {
 
     /// The opening fence's line holds the language. The closing one is the space under the code.
     private func styleCodeEdges(
-        _ document: FormattedDocument, in storage: NSTextStorage, options: InlineEditorOptions, palette: EditorPalette
+        _ document: FormattedDocument, in storage: NSTextStorage, cursor: NSRange?,
+        options: InlineEditorOptions, palette: EditorPalette
     ) {
         let label = InlineFont.systemFont(ofSize: max(10, options.fontSize * 0.75), weight: .medium)
         for block in document.codeBlocks where NSMaxRange(block.range) <= storage.length {
             storage.addAttributes(
                 [.font: label, .foregroundColor: palette.text.withAlphaComponent(0.55)], range: block.language
             )
+            // With no language to show, the line is only the space over the code, until the cursor
+            // is there to type one.
+            let hasCursor = cursor.map { $0.location >= block.opening.location && NSMaxRange($0) <= NSMaxRange(block.opening) }
+            let isSpace = block.language.length == 0 && hasCursor != true
             setParagraph(in: storage, range: block.opening) {
-                $0.minimumLineHeight = Self.lineHeight(label) + 6
-                $0.lineSpacing = 2
+                $0.minimumLineHeight = isSpace ? 8 : Self.lineHeight(label) + 6
+                if isSpace { $0.maximumLineHeight = 8 }
+                $0.lineSpacing = isSpace ? 0 : 2
             }
             guard let closing = block.closing else { continue }
             let endsText = NSMaxRange(closing) == storage.length

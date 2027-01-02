@@ -270,7 +270,10 @@ final class InlineLayoutManager: NSLayoutManager {
     /// Where the cursor goes for a click on a drawn table: the end of the cell's text.
     func tableOffset(at point: CGPoint) -> Int? {
         guard let storage = textStorage, let container = textContainers.first, numberOfGlyphs > 0 else { return nil }
-        let index = characterIndexForGlyph(at: glyphIndex(for: point, in: container))
+        // The hidden text has next to no width, so the nearest character is often the line break.
+        var lineGlyphs = NSRange()
+        _ = lineFragmentRect(forGlyphAt: glyphIndex(for: point, in: container), effectiveRange: &lineGlyphs)
+        let index = characterIndexForGlyph(at: lineGlyphs.location)
         guard index < storage.length,
               let decoration = storage.attribute(.inlineDecoration, at: index, effectiveRange: nil) as? InlineDecoration,
               case .table(let look) = decoration.kind,

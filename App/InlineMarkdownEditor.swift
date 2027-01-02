@@ -367,6 +367,9 @@ final class InlineMacTextView: NSTextView {
     private var isMakingEdit = false
     private var isMovingThroughSymbols = false
     private var hasFocus = false
+    /// Styling waits for the mouse button: a table that turned into text under the pointer would
+    /// make a click select text.
+    private var isTrackingMouse = false
     private var lastStyledFocus = false
 
     var onCompositionEnd: (() -> Void)?
@@ -506,12 +509,15 @@ final class InlineMacTextView: NSTextView {
             }
         }
         let previous = selectedRange().location
+        isTrackingMouse = hidesSymbols
         super.mouseDown(with: event)
+        isTrackingMouse = false
         if let tableOffset, selectedRange().length == 0 {
             setSelectedRange(NSRange(location: tableOffset, length: 0))
         } else {
             settleCursor(from: previous)
         }
+        applyInlineStyling()
     }
 
     // MARK: - Hidden Markdown symbols
@@ -746,7 +752,7 @@ final class InlineMacTextView: NSTextView {
     }
 
     func applyInlineStyling(force: Bool = false) {
-        guard !isApplyingStyling, !hasMarkedText(), let storage = textStorage, let palette else { return }
+        guard !isApplyingStyling, !isTrackingMouse, !hasMarkedText(), let storage = textStorage, let palette else { return }
         let source = string
         let selection = selectedRange()
         if !force && hasFocus == lastStyledFocus && source == lastStyledSource && palette == lastStyledPalette && options == lastStyledOptions {

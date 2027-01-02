@@ -209,17 +209,32 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
     /// Clicks or taps every 12 points down the page, near the start of the lines and further in.
     @MainActor
     private func pressEverywhere(_ editor: XCUIElement, height: CGFloat) {
-        let origin = editor.coordinate(withNormalizedOffset: .zero)
         for x in [CGFloat(70), 150] {
             for y in stride(from: CGFloat(24), to: height, by: 12) {
-                let point = origin.withOffset(CGVector(dx: x, dy: y))
-                #if os(macOS)
-                point.click()
-                #else
-                point.tap()
-                #endif
+                press(editor, x: x, y: y)
             }
         }
+    }
+
+    @MainActor
+    private func press(_ editor: XCUIElement, x: CGFloat, y: CGFloat) {
+        let point = editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+        #if os(macOS)
+        point.click()
+        #else
+        point.tap()
+        #endif
+    }
+
+    @MainActor
+    func testClickingATableCellPutsTheCursorInIt() throws {
+        let (app, editor, _) = try openFile("| a | b |\n|---|---|\n| 1 | 2 |\n\nend\n")
+        press(editor, x: 42, y: 66)
+        app.typeText("x")
+        expect("| a | b |\n|---|---|\n| 1x | 2 |\n\nend\n", in: editor, "Typing should go after the cell's text.")
+        backspace(in: app)
+        expect("| a | b |\n|---|---|\n| 1 | 2 |\n\nend\n", in: editor, "One click should not select anything.")
+        discard(app)
     }
 
     @MainActor
@@ -258,7 +273,7 @@ final class WithoutMarkdownSymbolsUITests: XCTestCase {
     func testSelectAllCopyUndoAndFindWorkAcrossBlocks() throws {
         let text = Self.blocks
         let (app, editor, _) = try openFile(text)
-        editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 150, dy: 30)).press(forDuration: 0.1)
+        press(editor, x: 150, y: 30)
         app.typeKey("a", modifierFlags: .command)
         app.typeKey("c", modifierFlags: .command)
         app.typeKey(.rightArrow, modifierFlags: [])
