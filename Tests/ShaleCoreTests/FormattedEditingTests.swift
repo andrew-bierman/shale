@@ -514,6 +514,8 @@ struct FormattedEditingTests {
         ("```\nco|de\n```\naf|ter", "```\ncox|\n```\nter"),
         ("```\na\n```|\naf|ter", "```\na\n```\nx|ter"),
         ("```\na\n|```\naf|ter", "```\na\n```\nx|ter"),
+        ("```\na\n|```\n|```\nb\n```\nrest", "```\na\n```\nx|\n```\nb\n```\nrest"),
+        ("```\na\n```|\n|```\nb\n```\nrest", "```\na\n```\nx|\n```\nb\n```\nrest"),
         ("```\na\n```|\n|", "```\na\n```\nx|"),
         ("```\na\n```|\n```\nb|b\n```", "```\na\n```\nx|\n```\nb\n```"),
     ])
@@ -719,6 +721,12 @@ struct FormattedEditingTests {
         ("````\n``|\nb\n````", "`", "````\n```|\nb\n````"),
         ("```|swift|\na\n```\nrest", "`", "```|swift|\na\n```\nrest"),
         ("```|swift|\na\n```\nrest", "`x`", "```|swift|\na\n```\nrest"),
+        ("```sw|ift\na\n```\naf|ter", "`x`", "```sw|ift\na\n```\naf|ter"),
+        ("```sw|ift\na\n```|\nafter", "`x`", "```sw|ift\na\n```|\nafter"),
+        ("Hello |\nrest", "```swift\nb\n```\naf", "Hello \n```swift\nb\n```\naf|\nrest"),
+        ("|bar\nrest", "fore\n```\na\n```", "fore\n```\na\n```\n|bar\nrest"),
+        ("- |\nrest", "```\na\n```", "- \n```\na\n```|\nrest"),
+        ("|\nrest", "```\na\n```", "```\na\n```|\nrest"),
     ])
     func fencesInCode(before: String, text: String, after: String) {
         #expect(edited(before) { $0.replace($0.selection, with: text) } == after)

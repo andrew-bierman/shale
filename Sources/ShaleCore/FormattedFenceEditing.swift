@@ -11,6 +11,7 @@ extension FormattedEditing {
         if range.length == 0, replacement.count == 1, let result = typedFence(replacement, at: range.location, line: index, in: document) {
             return result
         }
+        if let result = pastedBlock(replacement, over: range, in: document, selection: selection) { return result }
         guard !document.codeBlocks.isEmpty || !document.rules.isEmpty else { return nil }
         if let result = codeWithFence(range, with: replacement, in: document) { return result }
         if range.length == 0 { return insertion(replacement, at: range.location, line: index, in: document) }
@@ -23,12 +24,33 @@ extension FormattedEditing {
         }
         let line = document.lines[index]
         if line.fence == .opening, range.location > line.location, let block = block(at: index, in: document),
-           NSMaxRange(range) < NSMaxRange(block.range), replacement.contains(block.marker) { return nothing }
+           range.location > line.contentStart || NSMaxRange(range) < NSMaxRange(block.range) || block.closing == nil,
+           replacement.contains(block.marker) { return nothing }
         let whole = selection.length == 0 ? range : wholeRules(range, in: document)
         if let result = aroundFences(whole, with: replacement, in: document) { return result }
         guard whole != range else { return nil }
         return replaceVisible(whole, with: replacement, in: document)
             ?? edit(whole, replacement, caret: whole.location + replacement.utf16.count)
+    }
+
+    /// A fence only counts on a line of its own, so code pasted beside text gets one.
+    private static func pastedBlock(
+        _ text: String, over range: NSRange, in document: FormattedDocument, selection: NSRange
+    ) -> Result? {
+        guard text.contains("```") || text.contains("~~~") else { return nil }
+        let first = document.lineIndex(at: range.location), last = document.lineIndex(at: NSMaxRange(range))
+        guard block(at: first, in: document) == nil, block(at: last, in: document) == nil else { return nil }
+        let pasted = FormattedDocument(text)
+        let before = document.text.substring(with: NSRange(
+            location: document.lines[first].location, length: range.location - document.lines[first].location
+        ))
+        let breaksBefore = pasted.lines.first?.fence == .opening && !before.allSatisfy(\.isWhitespace)
+        let breaksAfter = pasted.lines.last?.fence == .closing && NSMaxRange(range) < document.lines[last].end
+        guard breaksBefore || breaksAfter else { return nil }
+        let newline = lineEnding(in: document)
+        let whole = (breaksBefore ? newline : "") + text + (breaksAfter ? newline : "")
+        return replace(range, with: whole, in: document, selection: selection)
+            ?? edit(range, whole, caret: range.location + whole.utf16.count)
     }
 
     /// `range` with all of a rule that it reaches into from outside: half of one shows its dashes.
@@ -319,9 +341,11 @@ extension FormattedEditing {
         // From the last part to the first, so that the places of the others hold.
         var source = document.source
         var caret = start
+        // Nor may what is typed between two blocks share a line with the second.
+        let below = document.lines[document.lineIndex(at: NSMaxRange(parts[target]))]
+        let needsBreak = startsAtFence
+            || typesAfterBlock && below.fence == .opening && below.location == NSMaxRange(parts[target])
         for (index, part) in parts.enumerated().reversed() {
-            let needsBreak = startsAtFence
-                || typesAfterBlock && kept.count > 1 && kept[1].location == NSMaxRange(kept[0])
             let text = index != target ? "" : needsBreak ? replacement + lineEnding(in: document) : replacement
             guard part.length > 0 || !text.isEmpty else { continue }
             let plain = MarkdownEdit(range: part, replacement: text, caret: part.location + text.utf16.count)
