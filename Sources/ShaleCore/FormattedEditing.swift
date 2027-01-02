@@ -425,10 +425,8 @@ public enum FormattedEditing {
             for index in inserted.indices where !hasBreak { inserted[index].stack = around }
         }
         region.items.insert(contentsOf: inserted, at: start)
-        if inserted.isEmpty || styled != nil {
-            region.joinSpans(at: start)
-            region.joinSpans(at: start + inserted.count)
-        }
+        region.joinSpans(at: start)
+        region.joinSpans(at: start + inserted.count)
         region.trimSpans()
 
         // A space typed at the end of a bold word goes outside it, but the next word is still bold.
