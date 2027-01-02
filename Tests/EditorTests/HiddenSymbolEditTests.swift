@@ -136,6 +136,37 @@ final class HiddenSymbolEditTests: XCTestCase {
         XCTAssertGreaterThan(changes, 0, "\(name) should change the text.", line: line)
     }
 
+    func testAnAddressPastedOverPartOfCodeIsPasted() throws {
+        let (view, saved, close) = try open("`code`", NSRange(location: 2, length: 2))
+        defer { close() }
+        copy("https://x.com")
+        view.paste(nil)
+        let deadline = Date().addingTimeInterval(1)
+        while text(of: view) == "`code`", Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(text(of: view), "`chttps://x.come`")
+        XCTAssertEqual(saved.text, "`chttps://x.come`")
+    }
+
+    func testTextThatOnlyDiffersInHowAccentsAreWrittenIsReadAgain() throws {
+        let (view, _, close) = try open("\u{E9} **b**", NSRange(location: 0, length: 0))
+        defer { close() }
+        #if os(macOS)
+        view.string = "e\u{301} **b**"
+        #else
+        view.text = "e\u{301} **b**"
+        #endif
+        view.acceptText()
+        view.applyInlineStyling()
+        #if os(macOS)
+        view.setSelectedRange(NSRange(location: 6, length: 0))
+        view.deleteBackward(nil)
+        #else
+        view.selectedRange = NSRange(location: 6, length: 0)
+        view.deleteBackward()
+        #endif
+        XCTAssertTrue(text(of: view).utf16.elementsEqual("e\u{301} ".utf16), text(of: view).debugDescription)
+    }
+
     /// Counts changes to the text or its styling.
     private final class StylingCount: NSObject {
         private(set) var changes = 0
@@ -380,6 +411,18 @@ final class HiddenSymbolEditTests: XCTestCase {
             try check("Typing") { $0.insertText(text) }
             try check("Typing", selecting: false) { $0.insertText(text) }
         }
+    }
+
+    func testDraggedTextIsMarkdown() throws {
+        let (view, _, close) = try open(note, NSRange(location: 0, length: 0))
+        defer { close() }
+        let item = try XCTUnwrap(view.dragItems(for: NSRange(location: 6, length: 11)).first)
+        let loaded = expectation(description: "dragged text")
+        item.itemProvider.loadObject(ofClass: NSString.self) { object, _ in
+            XCTAssertEqual(object as? String, "**ld** and [m](https://x.com)")
+            loaded.fulfill()
+        }
+        wait(for: [loaded], timeout: 5)
     }
 
     func testDelete() throws {

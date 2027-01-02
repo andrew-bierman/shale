@@ -63,6 +63,11 @@ final class InlineGlyphDelegate: NSObject, NSLayoutManagerDelegate {
     }
 }
 
+extension String {
+    /// `==` also holds for an é written in two different ways, whose lengths differ.
+    func isSameText(as other: String) -> Bool { self == other && utf16.count == other.utf16.count }
+}
+
 /// What the inline editor needs to remember to edit text whose Markdown symbols are hidden.
 /// Shared by the Mac and iOS text views.
 @MainActor
@@ -76,7 +81,7 @@ final class FormattedInlineEditing {
     private var tableStyle: (options: InlineEditorOptions, palette: EditorPalette)?
 
     func document(for source: String) -> FormattedDocument {
-        if let cached, cached.source == source { return cached }
+        if let cached, cached.source.isSameText(as: source) { return cached }
         let document = FormattedDocument(source)
         cached = document
         return document
@@ -108,7 +113,7 @@ final class FormattedInlineEditing {
     /// The edit that puts right a change nobody asked about.
     func repair(_ source: String) -> FormattedEditing.Result? {
         guard let checked, !checked.utf16.elementsEqual(source.utf16) else { return nil }
-        return FormattedEditing.repair(from: checked, to: source)
+        return FormattedEditing.repair(from: checked, to: source, typing: typingStyles)
     }
 
     /// The latest deletions, as they were and as Markdown that stands on its own. AppKit has one
@@ -127,7 +132,8 @@ final class FormattedInlineEditing {
     func killed(_ raw: String) -> String {
         var rest = raw[...], markdown = ""
         while !rest.isEmpty {
-            guard let next = Self.deletions.filter({ rest.hasPrefix($0.raw) }).max(by: { $0.raw.count < $1.raw.count })
+            // The latest of two that read the same.
+            guard let next = Self.deletions.reversed().filter({ rest.hasPrefix($0.raw) }).max(by: { $0.raw.count < $1.raw.count })
             else { return raw }
             markdown += next.markdown
             rest = rest.dropFirst(next.raw.count)

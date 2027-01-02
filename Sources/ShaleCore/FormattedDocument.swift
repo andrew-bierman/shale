@@ -42,6 +42,14 @@ public struct FormattedDocument: @unchecked Sendable {
             return nil
         }
 
+        var symbols: [NSRange] {
+            let (opening, closing) = (open.utf16.count, close.utf16.count)
+            return [
+                NSRange(location: content.location - opening, length: opening),
+                NSRange(location: NSMaxRange(content), length: closing),
+            ]
+        }
+
         /// Spans that Markdown does not allow to begin or end with a space.
         var isEmphasis: Bool { style.map { $0 != .code } ?? false }
     }
@@ -138,8 +146,6 @@ public struct FormattedDocument: @unchecked Sendable {
             case .syntaxMarker:
                 if let span = Self.span(at: index, in: runs, text: text) {
                     lines[lineIndex].spans.append(span)
-                    hidden.append(run.range)
-                    hidden.append(runs[index + 2].range)
                     index += 3
                     continue
                 }
@@ -159,7 +165,10 @@ public struct FormattedDocument: @unchecked Sendable {
             }
             index += 1
         }
-        for index in lines.indices where lines[index].spans.count > 1 { Self.nest(&lines[index].spans) }
+        for index in lines.indices where !lines[index].spans.isEmpty {
+            if lines[index].spans.count > 1 { Self.nest(&lines[index].spans) }
+            hidden += lines[index].spans.flatMap(\.symbols)
+        }
         codeBlocks = FormattedCodeBlock.find(in: &lines, fenced: fenced, text: text, hidden: &hidden)
         quotes = FormattedQuote.find(quoteDepths, in: lines)
         tables = tableLines.compactMap { [lines, text] in FormattedTable(lines: lines[$0], text: text) }
@@ -192,19 +201,48 @@ public struct FormattedDocument: @unchecked Sendable {
         )
     }
 
-    /// In `***a** b*` the styler takes the first two asterisks for the bold, which is the inner of
-    /// the two. Gives the first one to the italics, so that the one is inside the other.
+    /// Puts spans that begin or end together inside one another. In `***a** b*` and `**a *b***` the
+    /// styler gives the outer span the symbol nearest the words. Spans that cross, as in
+    /// `**a *b** c*`, cannot both be styles, so the later one is left as plain text.
     private static func nest(_ spans: inout [Span]) {
-        for outer in spans.indices where spans[outer].style == .italic {
-            let end = NSMaxRange(spans[outer].content)
-            guard let inner = spans.indices.first(where: {
-                spans[$0].style == .bold && spans[$0].content.location + 1 == spans[outer].content.location
-                    && NSMaxRange(spans[$0].content) < end
-            }) else { continue }
-            let bold = spans[inner].content
-            spans[outer].content = NSRange(location: bold.location - 1, length: end - bold.location + 1)
-            spans[inner].content = NSRange(location: bold.location + 1, length: bold.length - 1)
+        for italic in spans.indices where spans[italic].style == .italic {
+            let content = spans[italic].content
+            for bold in spans.indices where spans[bold].style == .bold {
+                let other = spans[bold].content
+                if other.location + 1 == content.location, NSMaxRange(other) < NSMaxRange(content) {
+                    spans[italic].content = NSRange(location: content.location - 2, length: content.length + 2)
+                    spans[bold].content = NSRange(location: other.location + 1, length: other.length - 1)
+                    break
+                }
+                if other.location < content.location, content.location < NSMaxRange(other),
+                   NSMaxRange(other) + 2 == NSMaxRange(content),
+                   spans[bold].close.first == spans[italic].close.first {
+                    spans[italic].content.length -= 2
+                    spans[bold].content.length += 1
+                    break
+                }
+            }
         }
+        // Links hold together before styles do.
+        let links = spans.filter { $0.style == nil }.map(\.content)
+        spans.removeAll { span in span.style != nil && links.contains { crosses($0, span.content) } }
+        var kept: [Span] = []
+        var open: [NSRange] = []
+        for span in spans.sorted(by: {
+            let (a, b) = ($0.content, $1.content)
+            return a.location != b.location ? a.location < b.location : a.length > b.length
+        }) {
+            while let last = open.last, NSMaxRange(last) <= span.content.location { open.removeLast() }
+            if let last = open.last, NSMaxRange(span.content) > NSMaxRange(last) { continue }
+            open.append(span.content)
+            kept.append(span)
+        }
+        if kept.count < spans.count { spans = kept }
+    }
+
+    private static func crosses(_ a: NSRange, _ b: NSRange) -> Bool {
+        let shared = NSIntersectionRange(a, b).length
+        return shared > 0 && shared < a.length && shared < b.length
     }
 
     private static func splitLines(_ text: NSString) -> [Line] {
@@ -412,10 +450,20 @@ public struct FormattedDocument: @unchecked Sendable {
 
     /// Whether two offsets are the same place on screen.
     public func looksSame(_ first: Int, _ second: Int) -> Bool {
-        let index = lineIndex(at: first)
-        guard index == lineIndex(at: second) else { return false }
-        let units = units(of: lines[index])
-        return Self.unitIndex(at: first, in: units) == Self.unitIndex(at: second, in: units)
+        let line = lines[lineIndex(at: first)]
+        guard line.location == lines[lineIndex(at: second)].location else { return false }
+        // Only looks at what is between them: this is asked at every step past a long address.
+        let end = min(max(first, second), line.end)
+        var offset = max(min(first, second), line.contentStart)
+        while offset < end {
+            if let hidden = hiddenRange(containing: offset) {
+                offset = NSMaxRange(hidden)
+                continue
+            }
+            let whole = NSMaxRange(text.rangeOfComposedCharacterSequence(at: offset))
+            return end < min(whole, nextHidden(after: offset) ?? whole)
+        }
+        return true
     }
 
     /// Where a click or an arrow key leaves the cursor: text typed there takes the style of the

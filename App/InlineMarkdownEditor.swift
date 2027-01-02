@@ -465,9 +465,10 @@ final class InlineMacTextView: NSTextView {
             return
         }
         if hidesSymbols {
-            let document = formatted.document(for: string)
-            guard FormattedEditing.takesLinks(in: document, selection: selectedRange()) else { return pasteAsPlainText(sender) }
-            return setLink(pasted, selection: selectedRange(), in: document)
+            guard let result = FormattedEditing.setLink(
+                pasted, in: formatted.document(for: string), selection: selectedRange()
+            ) else { return pasteAsPlainText(sender) }
+            return apply(result)
         }
         applyMarkdownEdit(edit)
     }
@@ -742,7 +743,7 @@ final class InlineMacTextView: NSTextView {
         if address != nil { alert.addButton(withTitle: String(localized: "Remove Link")) }
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response != .alertSecondButtonReturn, self.string == document.source else { return }
+            guard let self, response != .alertSecondButtonReturn, self.string.isSameText(as: document.source) else { return }
             let address = response == .alertThirdButtonReturn ? "" : field.stringValue
             self.setLink(address, selection: selection, in: document)
             self.focusEditor()
@@ -844,7 +845,7 @@ final class InlineMacTextView: NSTextView {
         guard !isApplyingStyling, !isTrackingMouse, !hasMarkedText(), let storage = textStorage, let palette else { return }
         let source = string
         let selection = selectedRange()
-        if !force && hasFocus == lastStyledFocus && source == lastStyledSource && palette == lastStyledPalette && options == lastStyledOptions {
+        if !force && hasFocus == lastStyledFocus && source.isSameText(as: lastStyledSource) && palette == lastStyledPalette && options == lastStyledOptions {
             if selection == lastStyledSelection { return }
             // Only the symbols of the active line, or a block that opens around the cursor, depend on
             // where the cursor is. Restyling for nothing also moves the text under iOS's edit menu,
@@ -859,7 +860,7 @@ final class InlineMacTextView: NSTextView {
         isApplyingStyling = true
         defer { isApplyingStyling = false }
 
-        if source != lastStyledSource {
+        if !source.isSameText(as: lastStyledSource) {
             // Folds are kept by line number, so an edit above one has to carry it along.
             foldedStartLines = EditorFolding.remapStartLines(foldedStartLines, from: lastStyledSource, to: source)
         }
@@ -1188,7 +1189,7 @@ private extension UIViewController {
     var topmostPresented: UIViewController { presentedViewController?.topmostPresented ?? self }
 }
 
-final class InlineMobileTextView: UITextView, UITextPasteDelegate {
+final class InlineMobileTextView: UITextView, UITextPasteDelegate, UITextDragDelegate {
     private var palette: EditorPalette?
     private var isDark = false
     private var options = InlineEditorOptions()
@@ -1268,6 +1269,7 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate {
         self.options = options
         updateInsetsForViewport()
         pasteDelegate = hidesSymbols ? self : nil
+        textDragDelegate = hidesSymbols ? self : nil
         tintColor = palette.accent
     }
 
@@ -1444,6 +1446,18 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate {
         UIPasteboard.general.string = FormattedEditing.markdown(in: selectedRange, of: formatted.document(for: text))
     }
 
+    /// Drags the same Markdown that `copy` takes.
+    func textDraggableView(
+        _ textDraggableView: UIView & UITextDraggable, itemsForDrag dragRequest: any UITextDragRequest
+    ) -> [UIDragItem] {
+        dragItems(for: characterRange(dragRequest.dragRange))
+    }
+
+    func dragItems(for range: NSRange) -> [UIDragItem] {
+        let markdown = FormattedEditing.markdown(in: range, of: formatted.document(for: text))
+        return [UIDragItem(itemProvider: NSItemProvider(object: markdown as NSString))]
+    }
+
     override func cut(_ sender: Any?) {
         guard hidesSymbols, isEditable, selectedRange.length > 0 else { return super.cut(sender) }
         copy(sender)
@@ -1520,7 +1534,7 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate {
             field.accessibilityLabel = String(localized: "Link address")
         }
         func finish(_ address: String) {
-            guard text == document.source else { return }
+            guard text.isSameText(as: document.source) else { return }
             setLink(address, selection: selection, in: document)
             focusEditor()
         }
@@ -1564,9 +1578,10 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate {
             return
         }
         if hidesSymbols {
-            let document = formatted.document(for: text)
-            guard FormattedEditing.takesLinks(in: document, selection: selectedRange) else { return super.paste(sender) }
-            return setLink(pasted, selection: selectedRange, in: document)
+            guard let result = FormattedEditing.setLink(
+                pasted, in: formatted.document(for: text), selection: selectedRange
+            ) else { return super.paste(sender) }
+            return apply(result)
         }
         applyMarkdownEdit(edit)
     }
@@ -1597,7 +1612,7 @@ final class InlineMobileTextView: UITextView, UITextPasteDelegate {
         guard !isApplyingStyling, markedTextRange == nil, let palette else { return }
         let source = text ?? ""
         let selection = selectedRange
-        if isFirstResponder == lastStyledFocus && source == lastStyledSource
+        if isFirstResponder == lastStyledFocus && source.isSameText(as: lastStyledSource)
             && palette == lastStyledPalette && options == lastStyledOptions {
             if selection == lastStyledSelection { return }
             // Only the symbols of the active line, or a block that opens around the cursor, depend on
