@@ -76,7 +76,9 @@ public enum FormattedEditing {
     public static func repair(
         from old: String, to new: String, typing: (styles: Set<InlineTextStyle>, offset: Int)? = nil
     ) -> Result? {
-        guard !old.utf16.elementsEqual(new.utf16), let change = smallest(from: old, to: new, selection: NSRange()) else { return nil }
+        guard !old.utf16.elementsEqual(new.utf16),
+              let change = typing.flatMap({ inserted(at: $0.offset, from: old, to: new) })
+                ?? smallest(from: old, to: new, selection: NSRange()) else { return nil }
         let result = replace(
             change.range, with: change.replacement, in: FormattedDocument(old), selection: change.range,
             typingStyles: change.range == NSRange(location: typing?.offset ?? -1, length: 0) ? typing?.styles : nil
@@ -85,6 +87,17 @@ public enum FormattedEditing {
               !wanted.utf16.elementsEqual(new.utf16) else { return nil }
         let caret = result.edit?.selection ?? NSRange(location: change.range.location, length: 0)
         return Result(edit: smallest(from: new, to: wanted, selection: caret), typingStyles: result.typingStyles)
+    }
+
+    /// The change from `old` to `new`, if it only adds text at `offset`.
+    private static func inserted(at offset: Int, from old: String, to new: String) -> MarkdownEdit? {
+        let (a, b) = (old as NSString, new as NSString)
+        let length = b.length - a.length
+        guard length > 0, (0...a.length).contains(offset) else { return nil }
+        let text = b.substring(with: NSRange(location: offset, length: length))
+        let range = NSRange(location: offset, length: 0)
+        guard a.replacingCharacters(in: range, with: text).utf16.elementsEqual(new.utf16) else { return nil }
+        return MarkdownEdit(range: range, replacement: text, caret: offset)
     }
 
     private static func deleteBackward(_ range: NSRange, in document: FormattedDocument, cursor: Int) -> Result? {
