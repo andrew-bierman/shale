@@ -632,6 +632,10 @@ struct FormattedEditingTests {
         editor.selection = NSRange(location: 27, length: 6)
         editor.replace(editor.selection, with: "")
         #expect(editor.source == "| a | b |\n|---|---|\n| 1 | 2[my *link*](u)\n")
+        editor.source = "x [link](u)\n| a | b |\n|---|---|\n"
+        editor.selection = NSRange(location: 5, length: 9)
+        editor.replace(editor.selection, with: "")
+        #expect(editor.source == "x [li](u)a | b |\n|---|---|\n")
     }
 
     @Test("Pasted styles join the styles around them", arguments: [
